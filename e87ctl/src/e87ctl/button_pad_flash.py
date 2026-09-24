@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import csv
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -110,16 +111,19 @@ def flash_button_pad(
     mode = "FULL PROVISION" if recovery else "ORDINARY REFLASH"
     if not confirm(mode, port, manifest_path):
         raise ButtonPadFlashError("operator declined flash confirmation")
-    # Check the saved artifact again at the last possible point before writing.
-    try:
-        load_firmware_manifest(manifest_path)
-    except FirmwareArtifactError as error:
-        raise ButtonPadFlashError(str(error)) from None
     with tempfile.TemporaryDirectory(prefix="e87-pad-") as temporary:
-        images = [
-            (image.offset, manifest_path.parent / image.filename)
-            for image in manifest.images
-        ]
+        staged_manifest = Path(temporary) / manifest_path.name
+        try:
+            shutil.copyfile(manifest_path, staged_manifest)
+            for image in manifest.images:
+                shutil.copyfile(manifest_path.parent / image.filename,
+                                Path(temporary) / image.filename)
+            staged = load_firmware_manifest(staged_manifest)
+        except OSError:
+            raise ButtonPadFlashError("could not stage firmware artifact") from None
+        except FirmwareArtifactError as error:
+            raise ButtonPadFlashError(str(error)) from None
+        images = [(image.offset, Path(temporary) / image.filename) for image in staged.images]
         device_id = None
         if recovery:
             device_id, entries = _identity(recovery)
