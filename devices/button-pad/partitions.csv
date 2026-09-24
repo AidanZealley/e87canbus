@@ -1,0 +1,8 @@
+# Name, Type, SubType, Offset, Size, Flags
+nvs,data,nvs,0x009000,0x006000,
+otadata,data,ota,0x00f000,0x002000,
+phy_init,data,phy,0x011000,0x001000,
+e87id,data,nvs,0x012000,0x010000,
+e87cfg,data,nvs,0x022000,0x010000,
+ota_0,app,ota_0,0x040000,0x3c0000,
+ota_1,app,ota_1,0x400000,0x3c0000,

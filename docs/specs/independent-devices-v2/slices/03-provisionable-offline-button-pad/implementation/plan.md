@@ -1,11 +1,11 @@
 # Provisionable offline button pad implementation plan
 
-Status: draft; implementation has not started.
+Status: Workstream 1 software accepted provisionally; H1, H2 and H3 physical gates remain pending.
 
 ## Orchestration record
 
-- Integration branch: `TBD` (create from `main`)
-- Starting commit: `TBD`
+- Integration branch: `feature/provisionable-offline-button-pad`
+- Starting commit: `627198196d3867714b956605b61f6ac4f907ca4b`
 - Specification approved at commit: `TBD` (the workflow request approves the Slice 03 draft as the implementation source)
 - Review command: `claude -p "<review brief>" --model claude-opus-5-5 --effort medium --permission-mode plan`
 - Started: `TBD`
@@ -14,13 +14,15 @@ Status: draft; implementation has not started.
 
 | # | Workstream | Depends on | Status |
 |---:|---|---|---|
-| 1 | [Local firmware and CAN reception](01-local-firmware.md) | Accepted Slice 02 | Not started |
+| 1 | [Local firmware and CAN reception](01-local-firmware.md) | Accepted Slice 02 | Accepted |
 | 2 | [Build and verify firmware artifacts](02-firmware-artifacts.md) | 1 | Not started |
 | 3 | [Provision and reflash the pad](03-provision-and-reflash.md) | 2 | Not started |
 | Final | [Whole-feature review](final-review.md) | 1-3 | Not started |
 
 The lead updates its row at each transition: `Not started`, `Implementing`, `Review`,
 `Remediation`, `Closure review`, `Blocked`, or `Accepted`. Only one workstream is active.
+Workstream 1 acceptance covers its reviewed software candidate. H1 remains a physical gate before
+Slice 03 completion, along with H2 and H3.
 
 ## Why these boundaries
 
@@ -73,7 +75,7 @@ handoff. It confirms no obsolete AVR upload material remains and preserves coord
 
 | Gate | Owner and placement | Status | Candidate and required evidence | Resume condition |
 |---|---|---|---|---|
-| H1 hardware facts | 1, before pin-dependent implementation | Pending | Assembled PCB revision, measured NeoTrellis I2C pins and logical-to-physical map, safe brightness measurement and bench wiring | User supplies measurements or an agent with the assembled hardware records them |
+| H1 hardware facts | 1, before Slice 03 completion; provisional software acceptance authorized | Pending | Assembled PCB revision, actual cable continuity and polarity, SDA/SCL idle voltage, logical-to-physical key map, full-white current, safe brightness ceiling and bench wiring | User supplies measurements or an agent with the assembled hardware records them |
 | H2 local bench behavior | 3, after closure and before acceptance | Pending | Firmware build flashed to the board; offline boot, valid/invalid scene power-cycle, assigned/unassigned feedback, 100 kbit/s standard-frame reception, no CAN transmission | Recorded bench observations pass; failures enter the gate troubleshooting loop |
 | H3 flash behavior | 3, after closure and before acceptance | Pending | Manifest and images on the confirmed 8 MB board; repeated ordinary flash preserving `e87id`/`e87cfg`, full provision replacing identity and clearing config, read-back or equivalent evidence | Recorded flash observations pass; failures enter the gate troubleshooting loop |
 
@@ -85,12 +87,12 @@ data, public contracts, or another accepted workstream.
 
 ## Escalations
 
-Empty until a lead blocks. Each entry records the decision needed, options, recommendation,
-evidence, what it unblocks, and the user's answer. The resuming lead moves lasting decisions to
-its handoff and, when later workstreams depend on them, the log below, then removes the entry.
+None. H1 remains pending under External validation gates.
 
 ## Decision and drift log
 
 | Date | Decision or drift | Reason | Approved by | Affected workstreams |
 |---|---|---|---|---|
 | 2026-09-24 | Specify `e87ctl firmware flash button-pad` for ordinary reflash | A verified, confirmed reflash must omit both persistent partitions; the product spec requires reflash behavior but does not name its operator command | Aidan | 3 |
+| 2026-09-24 | Select GPIO32 SDA and GPIO33 SCL for a custom V1.1 FPC cable; prepare candidate firmware before H1 measurements | Aidan authorized the cable choice; assembled wiring, key orientation and current remain unverified and gate acceptance | Aidan | 1, 2, 3 |
+| 2026-09-24 | Accept Workstream 1's reviewed software candidate provisionally; keep H1, H2 and H3 pending before Slice 03 completion | Aidan authorized sequential software work after successful build, native tests and closure review; intended wiring and LED estimates are not measured evidence | Aidan | 1, 2, 3 |
