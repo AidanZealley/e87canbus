@@ -15,7 +15,7 @@ Status: Workstream 1 software accepted provisionally; H1, H2 and H3 physical gat
 | # | Workstream | Depends on | Status |
 |---:|---|---|---|
 | 1 | [Local firmware and CAN reception](01-local-firmware.md) | Accepted Slice 02 | Accepted |
-| 2 | [Build and verify firmware artifacts](02-firmware-artifacts.md) | 1 | Not started |
+| 2 | [Build and verify firmware artifacts](02-firmware-artifacts.md) | 1 | Accepted |
 | 3 | [Provision and reflash the pad](03-provision-and-reflash.md) | 2 | Not started |
 | Final | [Whole-feature review](final-review.md) | 1-3 | Not started |
 

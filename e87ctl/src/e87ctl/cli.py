@@ -15,6 +15,7 @@ from e87ctl.environment import (
     load_environment,
     repository_root,
 )
+from e87ctl.firmware import FirmwareArtifactError, build_button_pad
 from e87ctl.macos import SystemDiskutil
 from e87ctl.provision import (
     ProvisionCommandError,
@@ -43,6 +44,12 @@ def _parser() -> argparse.ArgumentParser:
 
     build = image_commands.add_parser("build", help="Build a Raspberry Pi host image")
     build.add_argument("role", choices=("coordinator", "console"))
+
+    firmware = commands.add_parser("firmware", help="Manage device firmware")
+    firmware_commands = firmware.add_subparsers(dest="firmware_command", required=True)
+    firmware_build = firmware_commands.add_parser("build", help="Build device firmware")
+    firmware_build.add_argument("target", choices=("button-pad",))
+    firmware_build.add_argument("--output", type=Path, metavar="DIRECTORY")
 
     installation = commands.add_parser("installation", help="Manage an installation")
     installation_commands = installation.add_subparsers(dest="installation_command", required=True)
@@ -263,6 +270,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not isinstance(role, str):
             raise AssertionError("image build role was not parsed")
         return _build_image(role)
+    if arguments.command == "firmware":
+        try:
+            manifest = build_button_pad(arguments.output)
+        except (FirmwareArtifactError, OSError, subprocess.CalledProcessError) as error:
+            print(f"error: firmware build failed: {error}", file=sys.stderr)
+            return 1
+        print(f"Firmware manifest: {manifest}")
+        return 0
     if arguments.command == "installation":
         output = getattr(arguments, "output", None)
         json_output = getattr(arguments, "json", None)

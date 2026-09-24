@@ -1,6 +1,6 @@
 # Workstream 2: build and verify firmware artifacts
 
-Status: not started. `WS2-FLASH-LAYOUT-01` is resolved in [plan.md](plan.md).
+Status: accepted. `WS2-FLASH-LAYOUT-01` is resolved in [plan.md](plan.md).
 
 ## Task packet
 
@@ -57,34 +57,52 @@ tree or ignored. Tests should cover actual malformed artifact boundaries, not ev
 ## Implementation handoff
 
 - Base commit: `627198196d3867714b956605b61f6ac4f907ca4b`
-- Outcome: Paused before writing the artifact contract because the accepted partition table
-  conflicts with the images PlatformIO requires for first flash.
-- Files changed: `TBD`
-- Decisions: `TBD`
-- Verification: `TBD`
-- Known limitations or external checks: PlatformIO metadata lists `boot_app0.bin` at `0xe000`
-  (8192 bytes), while `nvs` spans `0x9000` through `0xefff` and `otadata` starts at `0xf000`.
-  It also lists application offset `0x10000`, while `ota_0` starts at `0x40000`. A manifest
-  accepting either overlap or application offset would authorize an invalid physical flash.
-  Workstream 1 corrected this layout and reaccepted it after independent review. Consume the
-  corrected partition table and PlatformIO metadata when implementation resumes.
-- Specification drift: `TBD`
+- Outcome: `e87ctl firmware build button-pad` builds with PlatformIO, copies its four flash images
+  to an ignored artifact directory, and writes a manifest that can be validated on later reads.
+- Files changed: `.gitignore`, `e87ctl/src/e87ctl/cli.py`, `e87ctl/src/e87ctl/firmware.py`,
+  `e87ctl/tests/test_firmware.py`, this packet, and `plan.md`.
+- Decisions: PlatformIO metadata supplies source paths and offsets. The validator requires the
+  accepted fixed offsets, ESP32 8 MB image headers, the checked-in partition layout and checksum,
+  image lengths, SHA-256 digests, and nonoverlapping flash ranges. It exposes
+  `load_firmware_manifest(path)` for Workstream 3. The default output is a fresh directory under
+  ignored `artifacts/firmware/`; `--output` selects a new directory.
+- Verification: `uv run pytest -q e87ctl/tests` passed 143 tests. `uv run ruff check e87ctl`
+  and `uv run mypy` passed. The real build produced bootloader at `0x1000`, partition
+  table at `0x8000`, OTA initializer at `0xe000`, and application at `0x40000`; the saved artifact
+  passed `load_firmware_manifest` after the final validation changes.
+- Known limitations or external checks: Physical flash behavior remains H3 in Workstream 3.
+- Specification drift: None.
 
 ## Independent review
 
-- Reviewer: `TBD`
-- Verdict: `TBD`
-- Required findings: `TBD`
-- Optional observations: `TBD`
-- Questions: `TBD`
+- Reviewer: Claude Opus 5.5, medium effort, read-only independent review.
+- Verdict: Accept.
+- Required findings: None.
+- Optional observations: Direct overlap and image-header tests were missing; the build checked
+  the generated partition image twice. The CSV parser could report malformed build configuration
+  poorly; malformed PlatformIO metadata could also produce a traceback. `--output` is checked
+  after the PlatformIO build, and the test fixture repeats partition types. The plan status still
+  said Not started. The test and duplicate-check observations informed the single remediation pass;
+  the plan status is corrected here. The remaining error-message and fixture suggestions do not affect
+  valid artifacts or flash safety, so they are deferred.
+- Questions: Workstream 3 should decide how to keep image files stable between final validation
+  and `esptool` invocation. The Python module invocation uses the same pinned PlatformIO package
+  as `uv run pio` under `uv run e87ctl`.
 
 ## Resolution
 
-- Finding dispositions: `TBD`
-- Simplification/deletion pass: `TBD`
-- Final verification: `TBD`
+- Finding dispositions: No Required findings. Added tests that rehash an overlapping bootloader
+  and wrong ESP32 image headers. Removed the duplicate generated partition check. Other Optional
+  observations remain deferred as described above.
+- Simplification/deletion pass: Removed the duplicate partition validation in the build path;
+  retained the checked-in CSV check because it verifies the source layout before invoking
+  PlatformIO. No obsolete firmware build code or host-package dependency was added.
+- Final verification: `uv run pytest -q e87ctl/tests` passed 143 tests; `uv run ruff check e87ctl`,
+  `uv run mypy`, and `git diff --check` passed. The real build and saved-artifact read passed.
 
 ## Closure review
 
-- Verdict: `TBD`
-- Remaining required findings: `TBD`
+- Verdict: Accept, from a fresh Claude Opus 5.5 medium read-only closure review.
+- Remaining required findings: None. The reviewer verified the new tests reach their intended
+  checks and the removed duplicate check leaves saved-artifact validation intact. It ran the
+  firmware tests, 13 passed.
