@@ -1,5 +1,5 @@
 # Devices
 
-The coordinator panel is the only firmware project currently checked in. The old button-pad and
-Servotronic CAN firmware projects have been removed. Later slices add independent devices with
-their own configuration and control paths.
+The coordinator panel and ESP32 button pad are separate firmware projects. The old AVR button-pad
+and Servotronic CAN projects have been removed. See [button-pad](button-pad/README.md) for its
+partition layout, flashing commands and bench checks.

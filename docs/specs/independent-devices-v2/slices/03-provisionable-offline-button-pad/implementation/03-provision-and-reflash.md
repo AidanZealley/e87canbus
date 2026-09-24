@@ -1,6 +1,6 @@
 # Workstream 3: provision and reflash the pad
 
-Status: not started.
+Status: software accepted provisionally; H2 and H3 physical gates pending.
 
 ## Task packet
 
@@ -85,34 +85,64 @@ evidence separately.
 - Required evidence: H2 boot, scene, press, received-frame and no-transmit observations; H3
   detected chip and flash size, image offsets, partition read-back or hashes, fresh identity,
   empty config, and operator confirmation result.
-- Attempts and lasting decisions: `TBD`
+- Attempts and lasting decisions: no physical attempt is recorded. Aidan authorized provisional
+  software acceptance while H1, H2 and H3 remain required before Slice 03 completion.
 - Resume condition: H2 and H3 physical observations pass; otherwise use README gate retry rules.
 
 ## Implementation handoff
 
-- Base commit: `TBD`
-- Outcome: `TBD`
-- Files changed: `TBD`
-- Decisions: `TBD`
-- Verification: `TBD`
-- Known limitations or external checks: `TBD`
-- Specification drift: `TBD`
+- Base commit: `a560cd9`.
+- Outcome: added confirmed full provision and ordinary reflash commands, fresh certificate and
+  versioned NVS identity generation, board checks, a bench-only `e87cfg` writer, and operator docs.
+- Files changed: `e87ctl/src/e87ctl/button_pad_flash.py`, `device_certificate.py`,
+  `provisioning.py`, `cli.py`, `tests/test_button_pad_flash.py`,
+  `scripts/write-button-pad-scene-fixture.py`, a coordinator auth test, dependency files, and
+  device READMEs.
+- Decisions: Espressif's NVS generator creates `e87id`. Full provision writes an all-FF
+  `e87cfg` image in the same esptool operation; ordinary reflash uses only manifest images.
+  The `e87id` namespace holds schema version 1, Wi-Fi settings, CA, key, certificate, and initial
+  Unix clock floor. Certificate SAN alone carries device role and ID.
+- Verification: `uv run pytest -q e87ctl/tests hosts/tests/test_button_pad_provisioning_auth.py`
+  passed 147 tests; `uv run ruff check e87ctl hosts/tests`, `uv run mypy`, script mypy with
+  `MYPYPATH=e87ctl/src`, and `uv run lint-imports` passed. Fake esptool tests cover board
+  rejection, declined confirmation, and exact image offsets. Coordinator auth accepts the
+  generated certificate through its proxy-header path.
+- Known limitations or external checks: H2 and H3 require the physical board, microSD removal,
+  termination measurement, active CAN acknowledging node, and recorded read-back evidence.
+- Obsolete source search: `rg --files devices e87ctl | rg -i 'avr|atmega|button.?pad.*upload'`
+  and `rg -n 'avrdude|atmega|arduino:avr|button-pad.*upload' devices e87ctl pyproject.toml`
+  returned no paths or matches. The coordinator-panel project remains in `devices/`.
+- Specification drift: none identified.
 
 ## Independent review
 
-- Reviewer: `TBD`
-- Verdict: `TBD`
-- Required findings: `TBD`
-- Optional observations: `TBD`
-- Questions: `TBD`
+- Reviewer: Claude Opus 5.5, medium effort, read-only independent review against `a560cd9`.
+- Verdict: provisional software acceptance after one Required fix; H1, H2 and H3 remain physical
+  gates.
+- Required findings: R1, button-pad copied Slice 02 certificate issuance and skipped the shared
+  validator. The copy had already diverged on ten-year validity and CN convention.
+- Optional observations: esptool output is hidden during writes; tests could cover more of the
+  real NVS and manifest flow; the parser test belonged under `hosts/tests`; the fixture lacked a
+  `.py` extension; the bench fixture assumes the correct partition table; chip regex and CLI
+  flag handling could be simpler; the handoff needed the base hash.
+- Questions: parser test location and whether confirmation should list every offset. The test
+  now lives under `hosts/tests`; current confirmation names the mode and persistent partitions.
 
 ## Resolution
 
-- Finding dispositions: `TBD`
-- Simplification/deletion pass: `TBD`
-- Final verification: `TBD`
+- Finding dispositions: accepted R1. One shared role-aware issuer and validator now serve
+  coordinator, console and button-pad. Issuance validates its own result. Moved the parser test
+  to `hosts/tests`, checked exact offsets, added `.py` to the fixture and recorded the base hash.
+  Other Optional observations remain nonblocking for provisional software acceptance. Hardware
+  read-back and operation logs remain H3 evidence.
+- Simplification/deletion pass: removed the duplicate button-pad certificate builder and the old
+  Pi-only leaf helpers; the common profile owns one role table and one validity calculation.
+- Final verification: 147 focused tests, Ruff, project mypy, fixture mypy, import contracts, and
+  `git diff --check` passed after remediation.
 
 ## Closure review
 
-- Verdict: `TBD`
-- Remaining required findings: `TBD`
+- Verdict: Accept for provisional software acceptance. Claude Opus 5.5 medium effort read-only
+  closure review confirmed one shared certificate profile preserves Pi behavior and validates
+  button-pad issuance. H1, H2 and H3 remain physical gates.
+- Remaining required findings: none.

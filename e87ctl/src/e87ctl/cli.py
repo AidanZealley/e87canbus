@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
 
+from e87ctl.button_pad_flash import ButtonPadFlashError, flash_button_pad
 from e87ctl.environment import (
     environment_path,
     environment_value,
@@ -50,6 +51,10 @@ def _parser() -> argparse.ArgumentParser:
     firmware_build = firmware_commands.add_parser("build", help="Build device firmware")
     firmware_build.add_argument("target", choices=("button-pad",))
     firmware_build.add_argument("--output", type=Path, metavar="DIRECTORY")
+    firmware_flash = firmware_commands.add_parser("flash", help="Reflash a device")
+    firmware_flash.add_argument("target", choices=("button-pad",))
+    firmware_flash.add_argument("--firmware", type=Path, required=True, metavar="MANIFEST")
+    firmware_flash.add_argument("--port", required=True, metavar="SERIAL")
 
     installation = commands.add_parser("installation", help="Manage an installation")
     installation_commands = installation.add_subparsers(dest="installation_command", required=True)
@@ -65,8 +70,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     create.add_argument("--json", action="store_true", help="Print a machine-readable summary")
 
-    provision = commands.add_parser("provision", help="Prepare a Raspberry Pi SD card")
-    provision.add_argument("role", choices=("coordinator", "console"))
+    provision = commands.add_parser("provision", help="Provision a device or Raspberry Pi SD card")
+    provision.add_argument("role", choices=("coordinator", "console", "button-pad"))
     provision.add_argument(
         "--installation",
         type=Path,
@@ -75,6 +80,8 @@ def _parser() -> argparse.ArgumentParser:
         help="Recovery package to read; defaults to $E87CTL_INSTALLATION",
     )
     provision.add_argument("--image", type=Path, metavar="MANIFEST")
+    provision.add_argument("--firmware", type=Path, metavar="MANIFEST")
+    provision.add_argument("--port", metavar="SERIAL")
     provision.add_argument("--disk", metavar="DISK")
     provision.add_argument(
         "--profile",
@@ -138,6 +145,15 @@ def _create_installation(output: Path | None, json_output: bool) -> int:
 
 
 def _provision(arguments: argparse.Namespace) -> int:
+    if arguments.role == "button-pad":
+        if arguments.installation is None or arguments.firmware is None or arguments.port is None:
+            print(
+                "error: button-pad needs --firmware, --port and "
+                "--installation or E87CTL_INSTALLATION",
+                file=sys.stderr,
+            )
+            return 1
+        return _flash_pad(arguments.firmware, arguments.port, arguments.installation)
     if sys.platform != "darwin":
         print("error: provisioning is supported only on macOS", file=sys.stderr)
         return 1
@@ -224,6 +240,34 @@ def _provision(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _flash_pad(firmware: Path, port: str, installation: Path | None = None) -> int:
+    print("Remove the microSD card from the button-pad before connecting or flashing.")
+
+    def confirm(mode: str, serial: str, manifest: Path) -> bool:
+        print(f"{mode}: {serial}, firmware {manifest}")
+        if mode == "FULL PROVISION":
+            print("This replaces e87id with a fresh identity and clears e87cfg.")
+        else:
+            print("This preserves e87id and e87cfg.")
+        try:
+            return input(f"Type '{mode}' to continue: ") == mode
+        except EOFError:
+            return False
+
+    try:
+        device_id = flash_button_pad(
+            manifest_path=firmware, port=port, installation_path=installation, confirm=confirm,
+        )
+    except ButtonPadFlashError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    if device_id:
+        print(f"Provisioned button-pad {device_id}")
+    else:
+        print("Reflashed button-pad; identity and configuration were preserved")
+    return 0
+
+
 def _trust(arguments: argparse.Namespace, *, remove: bool) -> int:
     if sys.platform != "darwin":
         print("error: certificate trust management is supported only on macOS", file=sys.stderr)
@@ -271,6 +315,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise AssertionError("image build role was not parsed")
         return _build_image(role)
     if arguments.command == "firmware":
+        if arguments.firmware_command == "flash":
+            return _flash_pad(arguments.firmware, arguments.port)
         try:
             manifest = build_button_pad(arguments.output)
         except (FirmwareArtifactError, OSError, subprocess.CalledProcessError) as error:

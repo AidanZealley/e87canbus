@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ipaddress
 import os
 import secrets
 import tempfile
@@ -15,7 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import pkcs12
-from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from cryptography.x509.oid import NameOID
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
 from e87ctl.application import ApplicationArtifact
@@ -37,8 +36,9 @@ from e87ctl.artifacts import (
     validate_application_archive,
     validate_provisioning_archive,
 )
+from e87ctl.device_certificate import issue_device_certificate, validate_device_certificate
 from e87ctl.identity import derive_installation_id, parse_installation_id
-from e87ctl.installation import hash_operator_password
+from e87ctl.installation import hash_operator_password, installation_ca_validity
 from e87ctl.recovery import RecoveryPackage
 
 _DEVICE_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -207,11 +207,10 @@ def validate_provisioning_bundle(
                     raise ValueError("device key is invalid")
                 device_private_key = client_key
                 device_certificate = client_certificate
-            _validate_leaf(
-                device_certificate,
-                device_private_key,
-                ca,
-                configuration,
+            validate_device_certificate(
+                device_certificate, device_private_key, ca,
+                installation_id=configuration.installation_id, role=configuration.role,
+                device_id=configuration.device_id, common_name=configuration.hostname,
                 created_at=manifest.created_at,
             )
             application_manifest = _validate_embedded_application(
@@ -255,7 +254,7 @@ def _validate_public_ca(
         ec.ECDSA(hashes.SHA256()),
     )
     authority_created_at = certificate.not_valid_before_utc + timedelta(hours=24)
-    if certificate.not_valid_after_utc != _add_years(authority_created_at, 20):
+    if certificate.not_valid_after_utc != installation_ca_validity(authority_created_at)[1]:
         raise ValueError("installation authority validity is invalid")
     constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints)
     usage = certificate.extensions.get_extension_for_class(x509.KeyUsage)
@@ -288,7 +287,10 @@ def _provisioning_entries(
     application_path: Path,
     created_at: datetime,
 ) -> dict[str, _ProvisioningEntry]:
-    private_key, certificate = _create_leaf(recovery, configuration, created_at)
+    private_key, certificate = issue_device_certificate(
+        recovery, role=configuration.role, device_id=configuration.device_id,
+        common_name=configuration.hostname, created_at=created_at,
+    )
     entries: dict[str, _ProvisioningEntry] = {
         "application.tar.gz": application_path,
         "identity/installation-ca.pem": recovery.installation_ca_certificate.encode("ascii"),
@@ -327,148 +329,6 @@ def _provisioning_entries(
             }
         )
     return entries
-
-
-def _create_leaf(
-    recovery: RecoveryPackage,
-    configuration: DeviceConfiguration,
-    created_at: datetime,
-) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
-    authority = recovery.authority
-    private_key = ec.generate_private_key(ec.SECP256R1())
-    expires_at = _add_years(created_at, 10)
-    ca_expires = authority.certificate.not_valid_after_utc
-    identity = (
-        f"urn:e87canbus:device:v1:{configuration.installation_id}:"
-        f"{configuration.role}:{configuration.device_id}"
-    )
-    alternative_names: list[x509.GeneralName] = [x509.UniformResourceIdentifier(identity)]
-    eku = ExtendedKeyUsageOID.CLIENT_AUTH
-    if configuration.role == "coordinator":
-        alternative_names.extend(
-            [
-                x509.IPAddress(ipaddress.ip_address("10.42.0.1")),
-                x509.DNSName(configuration.hostname),
-                x509.DNSName("e87.local"),
-            ]
-        )
-        eku = ExtendedKeyUsageOID.SERVER_AUTH
-    subject_key_identifier = x509.SubjectKeyIdentifier.from_public_key(private_key.public_key())
-    certificate = (
-        x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, configuration.hostname)]))
-        .issuer_name(authority.certificate.subject)
-        .public_key(private_key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(created_at - timedelta(hours=24))
-        .not_valid_after(min(expires_at, ca_expires))
-        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(
-            x509.KeyUsage(
-                digital_signature=True,
-                content_commitment=False,
-                key_encipherment=False,
-                data_encipherment=False,
-                key_agreement=False,
-                key_cert_sign=False,
-                crl_sign=False,
-                encipher_only=False,
-                decipher_only=False,
-            ),
-            critical=True,
-        )
-        .add_extension(x509.SubjectAlternativeName(alternative_names), critical=False)
-        .add_extension(x509.ExtendedKeyUsage([eku]), critical=False)
-        .add_extension(subject_key_identifier, critical=False)
-        .add_extension(
-            x509.AuthorityKeyIdentifier.from_issuer_public_key(authority.private_key.public_key()),
-            critical=False,
-        )
-        .sign(authority.private_key, hashes.SHA256())
-    )
-    return private_key, certificate
-
-
-def _validate_leaf(
-    certificate: x509.Certificate,
-    private_key: ec.EllipticCurvePrivateKey,
-    ca: x509.Certificate,
-    configuration: DeviceConfiguration,
-    *,
-    created_at: datetime,
-) -> None:
-    certificate_key = certificate.public_key()
-    if not isinstance(certificate_key, ec.EllipticCurvePublicKey) or not isinstance(
-        certificate_key.curve, ec.SECP256R1
-    ):
-        raise ValueError("device certificate key is invalid")
-    if private_key.public_key().public_numbers() != certificate_key.public_numbers():
-        raise ValueError("device certificate key pair does not match")
-    ca_key = ca.public_key()
-    if not isinstance(ca_key, ec.EllipticCurvePublicKey):
-        raise ValueError("installation CA key is invalid")
-    ca_key.verify(
-        certificate.signature,
-        certificate.tbs_certificate_bytes,
-        ec.ECDSA(hashes.SHA256()),
-    )
-    if certificate.issuer != ca.subject:
-        raise ValueError("device certificate issuer is invalid")
-    if not isinstance(certificate.signature_hash_algorithm, hashes.SHA256):
-        raise ValueError("device certificate signature is invalid")
-    if certificate.not_valid_before_utc != created_at - timedelta(hours=24) or (
-        certificate.not_valid_after_utc != min(_add_years(created_at, 10), ca.not_valid_after_utc)
-    ):
-        raise ValueError("device certificate validity is invalid")
-    identity = (
-        f"urn:e87canbus:device:v1:{configuration.installation_id}:"
-        f"{configuration.role}:{configuration.device_id}"
-    )
-    san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    if san.get_values_for_type(x509.UniformResourceIdentifier) != [identity]:
-        raise ValueError("device identity SAN is invalid")
-    expected_eku = (
-        ExtendedKeyUsageOID.SERVER_AUTH
-        if configuration.role == "coordinator"
-        else ExtendedKeyUsageOID.CLIENT_AUTH
-    )
-    extended_usage = certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-    if extended_usage != x509.ExtendedKeyUsage([expected_eku]):
-        raise ValueError("device certificate role is invalid")
-    constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints)
-    usage = certificate.extensions.get_extension_for_class(x509.KeyUsage)
-    subject_key_identifier = certificate.extensions.get_extension_for_class(
-        x509.SubjectKeyIdentifier
-    )
-    authority_key_identifier = certificate.extensions.get_extension_for_class(
-        x509.AuthorityKeyIdentifier
-    )
-    if (
-        not constraints.critical
-        or constraints.value.ca
-        or not usage.critical
-        or not usage.value.digital_signature
-        or usage.value.content_commitment
-        or usage.value.key_encipherment
-        or usage.value.data_encipherment
-        or usage.value.key_agreement
-        or usage.value.key_cert_sign
-        or usage.value.crl_sign
-        or subject_key_identifier.critical
-        or subject_key_identifier.value
-        != x509.SubjectKeyIdentifier.from_public_key(certificate_key)
-        or authority_key_identifier.critical
-        or authority_key_identifier.value
-        != x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key)
-    ):
-        raise ValueError("device certificate key usage is invalid")
-    if len(certificate.extensions) != 6:
-        raise ValueError("device certificate has unexpected extensions")
-    if configuration.role == "coordinator":
-        if san.get_values_for_type(x509.IPAddress) != [ipaddress.ip_address("10.42.0.1")]:
-            raise ValueError("coordinator IP SAN is invalid")
-        if san.get_values_for_type(x509.DNSName) != [configuration.hostname, "e87.local"]:
-            raise ValueError("coordinator hostname SAN is invalid")
 
 
 def _network_profile(role: Role, recovery: RecoveryPackage) -> str:
@@ -558,13 +418,6 @@ def _validate_embedded_application(
         return validate_application_archive(Path(temporary_name), expected_role=expected_role)
     finally:
         Path(temporary_name).unlink(missing_ok=True)
-
-
-def _add_years(value: datetime, years: int) -> datetime:
-    try:
-        return value.replace(year=value.year + years)
-    except ValueError:
-        return value.replace(year=value.year + years, month=2, day=28)
 
 
 def _device_password() -> str:
