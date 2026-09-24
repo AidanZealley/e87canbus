@@ -66,17 +66,19 @@ Both roles use this 8 MB partition contract:
 
 | Name | Type | Offset | Size | Purpose |
 |---|---|---:|---:|---|
-| `nvs` | data, NVS | `0x009000` | `0x006000` | ESP-IDF runtime data |
-| `otadata` | data, OTA | `0x00f000` | `0x002000` | Application selection metadata |
-| `phy_init` | data, PHY | `0x011000` | `0x001000` | Radio calibration initialization |
+| `nvs` | data, NVS | `0x009000` | `0x005000` | ESP-IDF runtime data |
+| `otadata` | data, OTA | `0x00e000` | `0x002000` | Application selection metadata and PlatformIO's OTA initialization image |
+| `phy_init` | data, PHY | `0x010000` | `0x001000` | Radio calibration initialization |
 | `e87id` | data, NVS | `0x012000` | `0x010000` | Provisioned identity and Wi-Fi credentials |
 | `e87cfg` | data, NVS | `0x022000` | `0x010000` | Last accepted device configuration |
 | `ota_0` | app, OTA 0 | `0x040000` | `0x3c0000` | Active application image |
 | `ota_1` | app, OTA 1 | `0x400000` | `0x3c0000` | Reserved second application image |
 
-The application partitions are 64 KiB aligned. The unused alignment gap before `ota_0` and the
-final 256 KiB remain unallocated. This work does not add a filesystem partition or network firmware
-update.
+PlatformIO's Arduino ESP32 build places the bootloader at `0x1000`, the partition table at
+`0x8000`, and its 8 KiB OTA initialization image at `0xe000`. The application upload offset is
+set explicitly to the `ota_0` start at `0x40000`. The application partitions are 64 KiB aligned.
+The gaps from `0x11000` to `0x12000` and before `ota_0`, and the final 256 KiB, remain unallocated.
+This work does not add a filesystem partition or network firmware update.
 
 The microSD card is separate from internal flash and is not part of device operation or
 provisioning. The vendor requires removing it while flashing. `e87ctl` must report that instruction
@@ -97,4 +99,3 @@ output hardware still requires its own verified safe-state and electrical design
 - [Vendor README at the checked revision](https://github.com/WeActStudio/WeActStudio.CAN485DevBoardV1_ESP32/blob/0865d397b931602d10bc740aa135b3a2c782340a/README.md)
 - [V1.1 schematic](https://github.com/WeActStudio/WeActStudio.CAN485DevBoardV1_ESP32/blob/0865d397b931602d10bc740aa135b3a2c782340a/Hardware/WeAct-CAN485DevBoardV1_ESP32_V1.1%20SchDoc.pdf)
 - [Vendor TWAI example](https://github.com/WeActStudio/WeActStudio.CAN485DevBoardV1_ESP32/blob/0865d397b931602d10bc740aa135b3a2c782340a/Examples/Arduino/CAN_TWAI/CAN_TWAI.ino)
-

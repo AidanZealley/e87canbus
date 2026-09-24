@@ -142,3 +142,26 @@ results. Physical behavior remains pending at H2 in Workstream 3.
 - Slice 03 cannot be called complete until those physical gates pass and the README records
   measured facts. Any hardware-driven firmware correction must receive targeted verification and
   review if it changes accepted behavior or contracts.
+
+## Flash layout correction after Workstream 2 escalation
+
+- Workstream 2 found that PlatformIO places an 8 KiB OTA initialization image at `0xe000`, across
+  the original `nvs` and `otadata` boundary. Its metadata also used `0x10000` for the application
+  while `ota_0` begins at `0x40000`.
+- `nvs` now ends at `0xe000`, `otadata` spans `0xe000` to `0x10000`, and `phy_init` occupies
+  `0x10000` to `0x11000`. The `e87id` and `e87cfg` offsets and sizes are unchanged. PlatformIO's
+  application upload offset is explicitly `0x40000`.
+- Verification after correction: ESP32 build and all three native tests passed. PlatformIO metadata
+  reports images at `0x1000` (17,536 bytes), `0x8000` (3,072 bytes) and `0xe000` (8,192 bytes),
+  with application offset `0x40000`. The built application is 311,504 bytes, within `ota_0`.
+  Decoding the generated partition image confirms every offset and size in the corrected table.
+  No image overlaps `e87id` or `e87cfg`.
+- Review: The corrected bounds keep the partition image before `nvs`, the OTA initialization image
+  exactly inside `otadata`, and the application within `ota_0`. This resolves
+  `WS2-FLASH-LAYOUT-01` for Workstream 2's artifact implementation. Hardware flashing remains H3.
+- Independent review: Claude Opus 5.5, medium effort, read-only plan mode, 2026-09-24. Verdict:
+  Accept. No Required findings. It confirmed generated image boundaries, 8 MB image headers,
+  partition alignment, `ota_0` boot selection and unchanged persistent partitions. The stale
+  Workstream 2 blocked status was an Optional finding and is corrected in the plan and its packet.
+- Decision: Reaccept the corrected Workstream 1 software boundary. H1 and H3 still require
+  physical evidence; neither blocks Workstream 2's artifact implementation.

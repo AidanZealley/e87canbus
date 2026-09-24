@@ -57,6 +57,11 @@ PlatformIO invocation work. Workstream 3 owns provisioning code, CLI, tests and 
 `e87ctl/`; it may fix manifest validation through the Workstream 2 owner with an explicit recorded
 handoff. It confirms no obsolete AVR upload material remains and preserves coordinator-panel.
 
+Workstream 2 found that the accepted Workstream 1 flash layout conflicted with PlatformIO's actual
+first-flash images. Workstream 1 corrected and independently reviewed the partition table,
+application upload offset, and board reference. Workstream 2 resumes with the corrected table and
+upload metadata.
+
 ## Whole-feature acceptance
 
 - The accepted Slice 02 coordinator contract remains intact; no project-device CAN protocol returns.
@@ -87,12 +92,17 @@ data, public contracts, or another accepted workstream.
 
 ## Escalations
 
-None. H1 remains pending under External validation gates.
+| ID | Owner | Blocking evidence | Required resolution |
+|---|---|---|---|
+| WS2-FLASH-LAYOUT-01, resolved 2026-09-24 | Workstream 1 | PlatformIO metadata originally placed `boot_app0.bin` at `0xe000` across `nvs` and `otadata`, and the application at `0x10000` before `ota_0`. | Aidan authorized correction using verified image locations and sizes. Workstream 1 placed `otadata` at `0xe000`, set the application offset to `0x40000`, preserved `e87id` and `e87cfg`, rebuilt, decoded the partition image, and received an Accept verdict with no Required findings from Claude Opus 5.5. Workstream 2 may resume. |
+
+H1 remains pending under External validation gates.
 
 ## Decision and drift log
 
 | Date | Decision or drift | Reason | Approved by | Affected workstreams |
 |---|---|---|---|---|
+| 2026-09-24 | Correct and reaccept Workstream 1 flash layout; resolve `WS2-FLASH-LAYOUT-01` | PlatformIO images overlapped the original table and its default application upload offset missed `ota_0`; build, metadata, partition decoding and independent review now agree | Aidan authorized correction; Workstream 1 lead reaccepted | 1, 2, 3 |
 | 2026-09-24 | Specify `e87ctl firmware flash button-pad` for ordinary reflash | A verified, confirmed reflash must omit both persistent partitions; the product spec requires reflash behavior but does not name its operator command | Aidan | 3 |
 | 2026-09-24 | Select GPIO32 SDA and GPIO33 SCL for a custom V1.1 FPC cable; prepare candidate firmware before H1 measurements | Aidan authorized the cable choice; assembled wiring, key orientation and current remain unverified and gate acceptance | Aidan | 1, 2, 3 |
 | 2026-09-24 | Accept Workstream 1's reviewed software candidate provisionally; keep H1, H2 and H3 pending before Slice 03 completion | Aidan authorized sequential software work after successful build, native tests and closure review; intended wiring and LED estimates are not measured evidence | Aidan | 1, 2, 3 |

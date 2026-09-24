@@ -1,6 +1,6 @@
 # Workstream 2: build and verify firmware artifacts
 
-Status: not started.
+Status: not started. `WS2-FLASH-LAYOUT-01` is resolved in [plan.md](plan.md).
 
 ## Task packet
 
@@ -56,12 +56,18 @@ tree or ignored. Tests should cover actual malformed artifact boundaries, not ev
 
 ## Implementation handoff
 
-- Base commit: `TBD`
-- Outcome: `TBD`
+- Base commit: `627198196d3867714b956605b61f6ac4f907ca4b`
+- Outcome: Paused before writing the artifact contract because the accepted partition table
+  conflicts with the images PlatformIO requires for first flash.
 - Files changed: `TBD`
 - Decisions: `TBD`
 - Verification: `TBD`
-- Known limitations or external checks: `TBD`
+- Known limitations or external checks: PlatformIO metadata lists `boot_app0.bin` at `0xe000`
+  (8192 bytes), while `nvs` spans `0x9000` through `0xefff` and `otadata` starts at `0xf000`.
+  It also lists application offset `0x10000`, while `ota_0` starts at `0x40000`. A manifest
+  accepting either overlap or application offset would authorize an invalid physical flash.
+  Workstream 1 corrected this layout and reaccepted it after independent review. Consume the
+  corrected partition table and PlatformIO metadata when implementation resumes.
 - Specification drift: `TBD`
 
 ## Independent review
