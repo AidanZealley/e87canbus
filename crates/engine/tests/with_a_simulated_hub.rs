@@ -1,65 +1,17 @@
 //! The engine and the hub talking over a real socket.
 
+mod common;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus, CanId, Frame};
+use common::{bus, connected, frame, hub, repository, until};
+use e87_core::can::{Access, Bus, CanId};
 use e87_core::catalogue::{Confidence, Message, Messages};
-use e87_core::hub::HubRole;
-use e87_core::module::Node;
-use e87_core::module::Value;
 use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Command, CommandError, Connection, Engine, ModuleRequest, Project, State};
-use e87_hub::server::{Identity, serve};
-use e87_hub::simulated::Simulated;
-use tokio::net::TcpListener;
-use tokio::sync::watch;
+use e87_core::module::{Node, Value};
+use e87_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project};
 use tokio::time::timeout;
-
-async fn hub() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let (buses, received) = Simulated::start();
-    let identity = Identity {
-        name: "Test hub".into(),
-        role: HubRole::Simulated,
-    };
-    tokio::spawn(serve(listener, identity, buses, received));
-    address
-}
-
-fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-async fn connected(address: &str) -> Engine {
-    let engine = Engine::start(Project::open(repository()).unwrap());
-    let address = address.to_owned();
-    engine.run(Command::Connect { address }).await.unwrap();
-    until(&engine, |state| bus(state, Bus::Kcan).is_some()).await;
-    engine
-}
-
-async fn until(engine: &Engine, wanted: impl Fn(&State) -> bool) -> Arc<State> {
-    let mut state: watch::Receiver<Arc<State>> = engine.state();
-    timeout(
-        Duration::from_secs(5),
-        state.wait_for(|state| wanted(state)),
-    )
-    .await
-    .expect("the state never arrived")
-    .unwrap()
-    .clone()
-}
-
-fn bus(state: &State, bus: Bus) -> Option<&e87_core::hub::BusStatus> {
-    match &state.connection {
-        Connection::Connected { buses, .. } => buses.iter().find(|status| status.bus == bus),
-        _ => None,
-    }
-}
 
 async fn refusal(engine: &Engine, command: Command) -> String {
     engine.run(command).await.unwrap();
@@ -72,11 +24,7 @@ async fn refusal(engine: &Engine, command: Command) -> String {
 
 fn send(bus: Bus, id: u16, data: &str) -> Command {
     Command::Send {
-        frames: vec![Frame {
-            bus,
-            id: CanId::new(id),
-            data: data.parse().unwrap(),
-        }],
+        frames: vec![frame(bus, id, data)],
     }
 }
 
@@ -235,7 +183,10 @@ async fn losing_the_hub_answers_whoever_was_waiting() {
         engine.run(Command::Disconnect).await
     };
     let (read, left) = tokio::join!(read, leave);
-    assert_eq!((read, left), (Err(CommandError::Interrupted), Ok(())));
+    assert_eq!(
+        (read, left),
+        (Err(CommandError::Interrupted), Ok(Done::Done))
+    );
 }
 
 #[tokio::test]

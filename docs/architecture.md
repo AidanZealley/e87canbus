@@ -37,10 +37,23 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 5. Steering assistance is off unless road speed is current and plausible.
 6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
 7. Lost frames are counted and shown, never hidden.
+8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
+   session, and only while access allows them. The engine enforces this.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
 units act on.
+
+## Sessions
+
+A session is one sitting with the car: a title, a goal and numbered entries. People and agents add
+markers, notes, findings and requests to the same list. An agent asks for something with `Ask`. The
+person marks each try against that request, then answers it. Asking with frames asks permission to
+send them, and a yes approves exactly those frames until the session ends.
+
+Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
+arriving through `e87` speaks for an agent, so a command cannot claim to be someone else. An agent
+may read a module but not change it.
 
 ## Module ids on K-CAN
 

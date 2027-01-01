@@ -1,13 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use e87_core::action::Action;
-use e87_core::can::{Bus, CanId, TimedFrame};
+use e87_core::can::{Access, Bus, CanId, TimedFrame};
 use e87_core::catalogue::{Messages, Units};
 use e87_core::hub::{BusStatus, HubRole};
 use e87_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize};
 
 use crate::modules::Modules;
+use crate::session::{Session, SessionInfo};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
@@ -24,6 +25,11 @@ pub struct State {
     /// Everything a button can be pointed at, including other modules' commands.
     pub actions: Vec<Action>,
     pub definitions: Vec<Definition>,
+    pub session: Option<Session>,
+    /// Every session on disk, newest first, including the open one.
+    pub sessions: Vec<SessionInfo>,
+    /// Ids to draw attention to on every screen.
+    pub highlights: BTreeSet<(Bus, CanId)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,6 +100,17 @@ impl Trace {
 }
 
 impl State {
+    /// What the hub currently allows on a bus.
+    pub fn access(&self, bus: Bus) -> Access {
+        let Connection::Connected { buses, .. } = &self.connection else {
+            return Access::Listen;
+        };
+        buses
+            .iter()
+            .find(|status| status.bus == bus)
+            .map_or(Access::Listen, |status| status.access)
+    }
+
     pub fn definition(&self, module: &Announcement) -> Option<&Definition> {
         self.definitions
             .iter()

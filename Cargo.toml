@@ -17,6 +17,7 @@ e87-core = { path = "crates/core" }
 e87-engine = { path = "crates/engine" }
 e87-hub = { path = "crates/hub" }
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
+jiff = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
