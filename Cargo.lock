@@ -1730,6 +1730,7 @@ dependencies = [
  "e87-core",
  "e87-hub",
  "espflash",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "thiserror 2.0.31",

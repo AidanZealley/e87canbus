@@ -102,6 +102,22 @@ pub enum ModuleRequest {
     },
 }
 
+impl ModuleRequest {
+    /// Anything but looking. Only a person may ask for it.
+    pub(crate) fn changes_the_module(&self) -> bool {
+        match self {
+            Self::Identify | Self::ReadSettings | Self::ReadReadings => false,
+            Self::Try { .. }
+            | Self::SetAccess { .. }
+            | Self::Save
+            | Self::Revert
+            | Self::Defaults
+            | Self::Restart
+            | Self::Install { .. } => true,
+        }
+    }
+}
+
 impl Module {
     pub(crate) fn new(status: ModuleStatus) -> Self {
         Self {
