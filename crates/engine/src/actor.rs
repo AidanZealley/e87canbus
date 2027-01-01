@@ -1,16 +1,14 @@
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Bus, TimedFrame};
+use e87_core::can::{Access, Bus, TimedFrame};
 use e87_core::hub::{FromHub, ToHub};
 use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{ANNOUNCE_TIMEOUT_MS, Announcement, Node};
 use tokio::sync::{broadcast, mpsc, watch};
-use tokio::time::{Instant, MissedTickBehavior, interval};
+use tokio::time::{MissedTickBehavior, interval};
 
 use crate::link::{Link, LinkEvent};
-use crate::modules::{Module, ModuleStatus};
+use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Modules, Sessions};
 use crate::project::Project;
 use crate::state::{Connection, HubInfo, State, Trace};
 use crate::{Command, CommandError, Engine, Reply};
@@ -22,7 +20,8 @@ pub fn start(project: Project) -> Engine {
     let (state, state_view) = watch::channel(Arc::new(State {
         connection: Connection::Disconnected,
         refusal: None,
-        modules: BTreeMap::new(),
+        modules: Modules::new(),
+        usb: false,
         messages: project.messages.clone(),
         units: project.units.clone(),
         actions: project.actions.clone(),
@@ -37,9 +36,9 @@ pub fn start(project: Project) -> Engine {
         frames: frames.downgrade(),
     };
     let actor = Actor {
+        modules: Sessions::new(project.definitions.clone().into(), project.firmware()),
         project,
         link: None,
-        announced: BTreeMap::new(),
         latest: Trace::default(),
         trace_changed: false,
         state,
@@ -53,8 +52,7 @@ pub fn start(project: Project) -> Engine {
 struct Actor {
     project: Project,
     link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
-    /// When each module last announced itself, by this computer's clock.
-    announced: BTreeMap<Node, Instant>,
+    modules: Sessions,
     latest: Trace,
     trace_changed: bool,
     state: watch::Sender<Arc<State>>,
@@ -70,9 +68,14 @@ impl Actor {
             tokio::select! {
                 command = inbox.recv() => {
                     let Some((command, reply)) = command else { return };
-                    // The caller may have stopped waiting, which is fine.
-                    let _ = reply.send(self.obey(command));
+                    if let Command::Module { address, request } = command {
+                        self.ask_module(address, request, reply);
+                    } else {
+                        // The caller may have stopped waiting, which is fine.
+                        let _ = reply.send(self.obey(command));
+                    }
                 }
+                happened = self.modules.next() => self.module_did(happened),
                 Some(event) = next_event(&mut self.link) => self.heard(event),
                 _ = refresh.tick() => self.refresh(),
             }
@@ -107,15 +110,65 @@ impl Actor {
             Command::RemoveMessage { bus, id } => {
                 self.edit_messages(|messages| messages.remove(bus, id))
             }
-            Command::Module { address, .. } => {
-                if !self.state.borrow().modules.contains_key(&address) {
-                    return Err(CommandError::NoModule(address));
+            Command::UseUsb { on } => {
+                self.modules.use_usb(on);
+                self.change(|state| {
+                    state.usb = on;
+                    if !on {
+                        state.modules.retain(|address, _| is_can(address));
+                    }
+                });
+                Ok(())
+            }
+            Command::Module { .. } => unreachable!("answered by the module's own task"),
+        }
+    }
+
+    fn ask_module(&mut self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
+        if is_can(&address) && !self.may_send_to_modules() {
+            let _ = reply.send(Err(CommandError::NeedsAccess));
+            return;
+        }
+        self.modules.ask(address, request, reply);
+    }
+
+    fn may_send_to_modules(&self) -> bool {
+        matches!(&self.state.borrow().connection, Connection::Connected { buses, .. }
+            if buses.iter().any(|it| it.bus == Bus::Kcan && it.access >= Access::Modules))
+    }
+
+    fn module_did(&mut self, happened: Happened) {
+        match happened {
+            Happened::Said(address, event) => {
+                let mut finished = None;
+                self.change(|state| {
+                    if let Some(module) = state.modules.get_mut(&address) {
+                        finished = module.apply(event);
+                    }
+                });
+                if let Some((reply, result)) = finished {
+                    let _ = reply.send(result);
                 }
-                Err(CommandError::Failed(
-                    "talking to modules is not available yet".into(),
-                ))
+            }
+            Happened::Ports(now) => {
+                let added = self.modules.match_ports(&now);
+                self.change(|state| {
+                    state
+                        .modules
+                        .retain(|address, _| is_can(address) || now.contains(address));
+                });
+                for address in added {
+                    self.add_module(address);
+                }
             }
         }
+    }
+
+    fn add_module(&self, address: ModuleAddress) {
+        self.change(|state| {
+            let module = Module::new(ModuleStatus::Asking);
+            state.modules.insert(address, module);
+        });
     }
 
     fn ask(&mut self, request: ToHub) -> Result<(), CommandError> {
@@ -191,19 +244,10 @@ impl Actor {
     fn record(&mut self, frames: Vec<TimedFrame>) {
         for frame in &frames {
             self.latest.record(*frame);
-            if frame.frame.bus == Bus::Kcan
-                && let Some(node) = Node::from_announce_id(frame.frame.id)
-                && let Some(announcement) = Announcement::decode(frame.frame.data.as_slice())
+            if let Some((link, _)) = &self.link
+                && let Some(address) = self.modules.hear(frame, &link.requests())
             {
-                self.announced.insert(node, Instant::now());
-                self.change(|state| {
-                    let status = ModuleStatus::Online { announcement };
-                    state
-                        .modules
-                        .entry(ModuleAddress::Can(node))
-                        .or_insert_with(|| Module::new(ModuleStatus::Asking))
-                        .status = status;
-                });
+                self.add_module(address);
             }
         }
         self.trace_changed = true;
@@ -216,34 +260,15 @@ impl Actor {
             self.trace.send_replace(Arc::new(self.latest.clone()));
             self.trace_changed = false;
         }
-        let limit = Duration::from_millis(ANNOUNCE_TIMEOUT_MS);
-        let quiet: Vec<Node> = self
-            .announced
-            .iter()
-            .filter(|(_, at)| at.elapsed() > limit)
-            .map(|(node, _)| *node)
-            .collect();
-        for node in quiet {
-            self.announced.remove(&node);
-            self.change(|state| {
-                if let Some(module) = state.modules.get_mut(&ModuleAddress::Can(node))
-                    && let Some(&announcement) = module.announcement()
-                {
-                    module.status = ModuleStatus::Offline { announcement };
-                }
-            });
-        }
     }
 
     /// Live values from one hub must never be shown as another's.
     fn forget_hub(&mut self) {
         self.latest = Trace::default();
         self.trace_changed = true;
-        self.announced.clear();
+        self.modules.forget_hub();
         self.change(|state| {
-            state
-                .modules
-                .retain(|address, _| matches!(address, ModuleAddress::Usb(_)));
+            state.modules.retain(|address, _| !is_can(address));
             state.refusal = None;
         });
     }
@@ -251,6 +276,10 @@ impl Actor {
     fn change(&self, edit: impl FnOnce(&mut State)) {
         self.state.send_modify(|state| edit(Arc::make_mut(state)));
     }
+}
+
+fn is_can(address: &ModuleAddress) -> bool {
+    matches!(address, ModuleAddress::Can(_))
 }
 
 async fn next_event(link: &mut Option<(Link, mpsc::Receiver<LinkEvent>)>) -> Option<LinkEvent> {

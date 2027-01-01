@@ -7,6 +7,8 @@ use e87_core::catalogue::{Actions, Messages, Units};
 use e87_core::module::Definition;
 use thiserror::Error;
 
+use crate::modules::Firmware;
+
 /// The repository's data files, which are also the app's database.
 #[derive(Debug, Clone)]
 pub struct Project {
@@ -56,6 +58,10 @@ impl Project {
             .ancestors()
             .find(|folder| folder.join("car/messages.toml").is_file())
             .map(Path::to_path_buf)
+    }
+
+    pub(crate) fn firmware(&self) -> Firmware {
+        Firmware::in_project(&self.root)
     }
 
     pub(crate) fn save_messages(&self, messages: &Messages) -> Result<(), ProjectError> {

@@ -17,6 +17,8 @@ pub struct State {
     /// Modules heard since connecting, whether or not they are still there, and USB boards that
     /// are plugged in now.
     pub modules: Modules,
+    /// Whether boards plugged in by USB are being looked for.
+    pub usb: bool,
     pub messages: Messages,
     pub units: Units,
     /// Everything a button can be pointed at, including other modules' commands.

@@ -3,12 +3,28 @@
 //! Both kinds speak the same requests, so everything here works the same way for either. The one
 //! exception is what only a cable can do: [`ModuleRequest::Install`] and the debug log need USB.
 
-use std::collections::{BTreeMap, VecDeque};
+mod install;
+mod line;
+mod session;
+mod usb;
 
-use e87_core::can::Access;
+use std::collections::{BTreeMap, VecDeque};
+use std::future::poll_fn;
+use std::sync::Arc;
+use std::task::Poll;
+
+use e87_core::can::{Access, Bus, TimedFrame};
+use e87_core::hub::ToHub;
 use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Announcement, Value};
+use e87_core::module::{Announcement, Definition, Node, Value};
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+pub(crate) use install::Firmware;
+use session::{Event, Job, Session};
+use usb::Ports;
+
+use crate::{CommandError, Reply};
 
 /// Log lines kept for each module.
 pub const LOG_LINES: usize = 200;
@@ -19,8 +35,9 @@ pub const LOG_LINES: usize = 200;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Module {
     pub status: ModuleStatus,
-    /// By setting id. Empty until [`ModuleRequest::ReadSettings`], then kept up to date: the
-    /// engine reads them again after a revert, defaults or a restart.
+    /// By setting id. Empty until [`ModuleRequest::ReadSettings`], then kept up to date, also
+    /// after a revert, defaults or a requested restart. Empty again when the module restarted by
+    /// itself or something else was plugged in, so read them whenever they are missing.
     pub settings: BTreeMap<u16, Value>,
     /// By reading id, as of the last [`ModuleRequest::ReadReadings`].
     pub readings: BTreeMap<u16, Value>,
@@ -95,6 +112,29 @@ impl Module {
         }
     }
 
+    /// Applies what the session said. Answers to a caller are not state, so they come back.
+    pub(crate) fn apply(&mut self, event: Event) -> Option<(Reply, Result<(), CommandError>)> {
+        match event {
+            Event::Status(status) => self.status = status,
+            Event::Settings(values) => self.settings = values,
+            Event::Setting(id, value) => {
+                // Until they have been read, one value on its own would look like all of them.
+                if !self.settings.is_empty() {
+                    self.settings.insert(id, value);
+                }
+            }
+            Event::Readings(values) => self.readings = values,
+            Event::Log(line) => {
+                if self.log.len() == LOG_LINES {
+                    self.log.pop_front();
+                }
+                self.log.push_back(line);
+            }
+            Event::Finished(reply, result) => return Some((reply, result)),
+        }
+        None
+    }
+
     /// What it last said about itself, if it ever has.
     pub fn announcement(&self) -> Option<&Announcement> {
         match &self.status {
@@ -112,3 +152,111 @@ impl Module {
 
 /// Every module the engine knows about.
 pub type Modules = BTreeMap<ModuleAddress, Module>;
+
+/// The engine's side of every conversation. Each entry in the state has one session here, and
+/// both go together.
+pub(crate) struct Sessions {
+    definitions: Arc<[Definition]>,
+    firmware: Firmware,
+    open: BTreeMap<ModuleAddress, Session>,
+    /// Looking for boards, for as long as this is here.
+    ports: Option<Ports>,
+}
+
+pub(crate) enum Happened {
+    Said(ModuleAddress, Event),
+    /// The boards plugged in now.
+    Ports(Vec<ModuleAddress>),
+}
+
+impl Sessions {
+    pub fn new(definitions: Arc<[Definition]>, firmware: Firmware) -> Self {
+        Self {
+            definitions,
+            firmware,
+            open: BTreeMap::new(),
+            ports: None,
+        }
+    }
+
+    /// Waits for the next thing any module or port does.
+    pub async fn next(&mut self) -> Happened {
+        poll_fn(|cx| {
+            if let Some(ports) = &mut self.ports
+                && let Poll::Ready(Some(now)) = ports.changes.poll_recv(cx)
+            {
+                let now = now.into_iter().map(ModuleAddress::Usb).collect();
+                return Poll::Ready(Happened::Ports(now));
+            }
+            for (address, session) in &mut self.open {
+                if let Poll::Ready(Some(event)) = session.events.poll_recv(cx) {
+                    return Poll::Ready(Happened::Said(address.clone(), event));
+                }
+            }
+            Poll::Pending
+        })
+        .await
+    }
+
+    pub fn ask(&self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
+        match self.open.get(&address) {
+            Some(session) => session.ask(Job { request, reply }),
+            None => {
+                let _ = reply.send(Err(CommandError::NoModule(address)));
+            }
+        }
+    }
+
+    /// Passes on a frame if a module sent it. Returns an address heard for the first time.
+    pub fn hear(&mut self, frame: &TimedFrame, hub: &mpsc::Sender<ToHub>) -> Option<ModuleAddress> {
+        let (frame, sent) = (frame.frame, frame.sent);
+        if sent || frame.bus != Bus::Kcan {
+            return None;
+        }
+        let announced = Node::from_announce_id(frame.id);
+        let node = announced.or_else(|| Node::from_response_id(frame.id))?;
+        let address = ModuleAddress::Can(node);
+        let new = !self.open.contains_key(&address);
+        if new {
+            announced.filter(|_| Announcement::decode(frame.data.as_slice()).is_some())?;
+            let session = Session::over_can(node, hub.clone(), self.definitions.clone());
+            self.open.insert(address.clone(), session);
+        }
+        self.open[&address].hear(frame.id, frame.data);
+        new.then_some(address)
+    }
+
+    /// Ends every conversation that went through the hub.
+    pub fn forget_hub(&mut self) {
+        self.open
+            .retain(|address, _| matches!(address, ModuleAddress::Usb(_)));
+    }
+
+    pub fn use_usb(&mut self, on: bool) {
+        if on {
+            self.ports.get_or_insert_with(Ports::watch);
+        } else {
+            self.ports = None;
+            self.match_ports(&[]);
+        }
+    }
+
+    /// Starts and ends sessions until there is one for each board plugged in. Returns the new
+    /// ones.
+    pub fn match_ports(&mut self, now: &[ModuleAddress]) -> Vec<ModuleAddress> {
+        self.open
+            .retain(|address, _| matches!(address, ModuleAddress::Can(_)) || now.contains(address));
+        let mut added = Vec::new();
+        for address in now {
+            if let ModuleAddress::Usb(port) = address
+                && !self.open.contains_key(address)
+            {
+                let (definitions, firmware) = (self.definitions.clone(), self.firmware.clone());
+                let session = Session::over_usb(port.clone(), definitions, firmware);
+                self.open.insert(address.clone(), session);
+                added.push(address.clone());
+            }
+        }
+        added
+    }
+}

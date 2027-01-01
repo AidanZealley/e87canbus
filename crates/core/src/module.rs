@@ -6,6 +6,7 @@
 
 pub mod curve;
 mod definition;
+pub mod isotp;
 pub mod uds;
 pub mod usb;
 
@@ -70,7 +71,15 @@ impl Node {
     }
 
     pub fn from_announce_id(id: CanId) -> Option<Self> {
-        let number = id.raw().checked_sub(ANNOUNCE)?;
+        Self::from_id(id, ANNOUNCE)
+    }
+
+    pub fn from_response_id(id: CanId) -> Option<Self> {
+        Self::from_id(id, RESPONSE)
+    }
+
+    fn from_id(id: CanId, base: u16) -> Option<Self> {
+        let number = id.raw().checked_sub(base)?;
         u8::try_from(number).ok()?.try_into().ok()
     }
 }
@@ -104,7 +113,8 @@ pub struct Announcement {
     pub unsaved: bool,
     /// One bit per fault in the definition file.
     pub faults: u8,
-    /// Increases by one per announcement, so a restart or a lost frame is visible.
+    /// Increases by one a second, from 0 when the module starts. It goes from 255 to 1, so 0
+    /// always means a restart. Any other jump is a restart or lost frames.
     pub counter: u8,
 }
 

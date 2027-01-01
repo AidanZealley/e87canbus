@@ -51,6 +51,11 @@ pub enum Command {
         bus: Bus,
         id: CanId,
     },
+    /// Look for ESP32 boards plugged in by USB, or let go of them so another program can use
+    /// their ports. Off at first, because opening a port can restart the board.
+    UseUsb {
+        on: bool,
+    },
     /// Ask one module something and wait for its answer.
     Module {
         address: ModuleAddress,
@@ -100,7 +105,13 @@ impl Engine {
             .send((command, reply))
             .await
             .map_err(|_| CommandError::Stopped)?;
-        answer.await.map_err(|_| CommandError::Stopped)?
+        answer.await.unwrap_or_else(|_| {
+            Err(if self.commands.is_closed() {
+                CommandError::Stopped
+            } else {
+                CommandError::Interrupted
+            })
+        })
     }
 
     /// Connection, modules and known messages. Changes a few times a second at most.

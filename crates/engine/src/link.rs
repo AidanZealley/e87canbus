@@ -31,6 +31,11 @@ impl Link {
         (Self { requests, task }, heard)
     }
 
+    /// For a module's own task, which sends through the hub for as long as this link is open.
+    pub fn requests(&self) -> mpsc::Sender<ToHub> {
+        self.requests.clone()
+    }
+
     /// Queues a request. It is lost if the connection drops, never sent late after a reconnect.
     pub fn send(&self, request: ToHub) -> Result<(), String> {
         self.requests
