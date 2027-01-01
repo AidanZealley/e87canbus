@@ -6,17 +6,20 @@
 
 mod actor;
 mod link;
+mod modules;
 mod project;
 mod state;
 
+pub use modules::{LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
-pub use state::{Connection, HubInfo, ModuleSeen, State, Trace, TraceRow};
+pub use state::{Connection, HubInfo, State, Trace, TraceRow};
 
 use std::sync::Arc;
 
 use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
 use e87_core::catalogue::Message;
 use e87_core::hub::RepeatingFrame;
+use e87_core::module::uds::ModuleAddress;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -48,12 +51,26 @@ pub enum Command {
         bus: Bus,
         id: CanId,
     },
+    /// Ask one module something and wait for its answer.
+    Module {
+        address: ModuleAddress,
+        request: ModuleRequest,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Error, Serialize, Deserialize)]
 pub enum CommandError {
     #[error("not connected to a hub")]
     NotConnected,
+    #[error("there is no module at {0}")]
+    NoModule(ModuleAddress),
+    /// The hub only listens until asked, so the module could not be sent a request.
+    #[error("allow sending to modules on K-CAN first")]
+    NeedsAccess,
+    #[error("the module did not answer")]
+    NoAnswer,
+    #[error("the module or hub was disconnected before it answered")]
+    Interrupted,
     #[error("{0}")]
     Failed(String),
     #[error("the engine has stopped")]

@@ -4,13 +4,15 @@ use std::time::Duration;
 
 use e87_core::can::{Bus, TimedFrame};
 use e87_core::hub::{FromHub, ToHub};
+use e87_core::module::uds::ModuleAddress;
 use e87_core::module::{ANNOUNCE_TIMEOUT_MS, Announcement, Node};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::link::{Link, LinkEvent};
+use crate::modules::{Module, ModuleStatus};
 use crate::project::Project;
-use crate::state::{Connection, HubInfo, ModuleSeen, State, Trace};
+use crate::state::{Connection, HubInfo, State, Trace};
 use crate::{Command, CommandError, Engine, Reply};
 
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
@@ -105,6 +107,14 @@ impl Actor {
             Command::RemoveMessage { bus, id } => {
                 self.edit_messages(|messages| messages.remove(bus, id))
             }
+            Command::Module { address, .. } => {
+                if !self.state.borrow().modules.contains_key(&address) {
+                    return Err(CommandError::NoModule(address));
+                }
+                Err(CommandError::Failed(
+                    "talking to modules is not available yet".into(),
+                ))
+            }
         }
     }
 
@@ -187,11 +197,12 @@ impl Actor {
             {
                 self.announced.insert(node, Instant::now());
                 self.change(|state| {
-                    let seen = ModuleSeen {
-                        announcement,
-                        online: true,
-                    };
-                    state.modules.insert(node, seen);
+                    let status = ModuleStatus::Online { announcement };
+                    state
+                        .modules
+                        .entry(ModuleAddress::Can(node))
+                        .or_insert_with(|| Module::new(ModuleStatus::Asking))
+                        .status = status;
                 });
             }
         }
@@ -215,8 +226,10 @@ impl Actor {
         for node in quiet {
             self.announced.remove(&node);
             self.change(|state| {
-                if let Some(module) = state.modules.get_mut(&node) {
-                    module.online = false;
+                if let Some(module) = state.modules.get_mut(&ModuleAddress::Can(node))
+                    && let Some(&announcement) = module.announcement()
+                {
+                    module.status = ModuleStatus::Offline { announcement };
                 }
             });
         }
@@ -228,7 +241,9 @@ impl Actor {
         self.trace_changed = true;
         self.announced.clear();
         self.change(|state| {
-            state.modules.clear();
+            state
+                .modules
+                .retain(|address, _| matches!(address, ModuleAddress::Usb(_)));
             state.refusal = None;
         });
     }

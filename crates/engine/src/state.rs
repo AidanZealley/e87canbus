@@ -4,16 +4,19 @@ use e87_core::action::Action;
 use e87_core::can::{Bus, CanId, TimedFrame};
 use e87_core::catalogue::{Messages, Units};
 use e87_core::hub::{BusStatus, HubRole};
-use e87_core::module::{Announcement, Definition, Node};
+use e87_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize};
+
+use crate::modules::Modules;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub connection: Connection,
     /// The hub's most recent refusal, until the next command succeeds in reaching it.
     pub refusal: Option<String>,
-    /// Modules heard since connecting, whether or not they are still there.
-    pub modules: BTreeMap<Node, ModuleSeen>,
+    /// Modules heard since connecting, whether or not they are still there, and USB boards that
+    /// are plugged in now.
+    pub modules: Modules,
     pub messages: Messages,
     pub units: Units,
     /// Everything a button can be pointed at, including other modules' commands.
@@ -42,12 +45,6 @@ pub struct HubInfo {
     pub name: String,
     pub version: String,
     pub role: HubRole,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModuleSeen {
-    pub announcement: Announcement,
-    pub online: bool,
 }
 
 /// One row per id, as a sniffer shows it.

@@ -9,6 +9,7 @@ use e87_core::can::{Access, Bus, CanId, Frame};
 use e87_core::catalogue::{Confidence, Message, Messages};
 use e87_core::hub::HubRole;
 use e87_core::module::Node;
+use e87_core::module::uds::ModuleAddress;
 use e87_engine::{Command, CommandError, Connection, Engine, Project, State};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
@@ -81,12 +82,15 @@ fn send(bus: Bus, id: u16, data: &str) -> Command {
 #[tokio::test]
 async fn live_traffic_and_modules_appear() {
     let engine = connected(&hub().await).await;
-    let pad = Node::new(1);
+    let pad = ModuleAddress::Can(Node::new(1));
     let state = until(&engine, |state| state.modules.contains_key(&pad)).await;
-    let module = state.modules[&pad];
-    assert!(module.online);
+    let module = &state.modules[&pad];
+    assert!(module.is_online());
     assert_eq!(
-        state.definition(&module.announcement).unwrap().key,
+        state
+            .definition(module.announcement().unwrap())
+            .unwrap()
+            .key,
         "button-pad"
     );
 
