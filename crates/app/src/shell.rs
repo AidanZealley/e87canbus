@@ -1,5 +1,7 @@
 //! The window around every page: what is plugged in, where to go, and anything wrong.
 
+use std::path::PathBuf;
+
 use e87_core::can::{Access, Bus};
 use e87_core::hub::HubRole;
 use e87_engine::{Command, Connection};
@@ -27,6 +29,7 @@ use gpui_kit::{
 };
 
 use crate::car::{CarPage, OpenBus};
+use crate::docs::Docs;
 use crate::hub_dialog;
 use crate::live::{self, Live};
 use crate::preferences::{Appearance, Preferences};
@@ -34,12 +37,16 @@ use crate::problems::{Problem, frames, grouped, problems};
 use crate::shortcut;
 use crate::sniffer::Sniffer;
 
-actions!(e87, [ShowCar, ShowSniffer, StopSending, ChangeHub]);
+actions!(
+    e87,
+    [ShowCar, ShowSniffer, ShowDocs, StopSending, ChangeHub]
+);
 
 pub fn bind_keys(cx: &mut App) {
     let keys = [
         shortcut("secondary-1", ShowCar, None, cx),
         shortcut("secondary-2", ShowSniffer, None, cx),
+        shortcut("secondary-3", ShowDocs, None, cx),
         shortcut("secondary-.", StopSending, None, cx),
         shortcut("secondary-k", ChangeHub, None, cx),
     ];
@@ -50,6 +57,7 @@ pub fn bind_keys(cx: &mut App) {
 enum Page {
     Car,
     Sniffer,
+    Docs,
 }
 
 pub struct Shell {
@@ -58,6 +66,7 @@ pub struct Shell {
     page: Page,
     car: Entity<CarPage>,
     sniffer: Entity<Sniffer>,
+    docs: Entity<Docs>,
     /// Keeps the keyboard when no control has it, so shortcuts always work.
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -66,12 +75,14 @@ pub struct Shell {
 impl Shell {
     pub fn new(
         live: Entity<Live>,
+        project: PathBuf,
         preferences: Preferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let car = cx.new(|cx| CarPage::new(live.clone(), cx));
         let sniffer = cx.new(|cx| Sniffer::new(live.clone(), window, cx));
+        let docs = cx.new(|cx| Docs::new(project, window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -98,6 +109,7 @@ impl Shell {
             page: Page::Car,
             car,
             sniffer,
+            docs,
             focus,
             _subscriptions,
         }
@@ -105,6 +117,9 @@ impl Shell {
 
     fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
+        if page == Page::Docs {
+            self.docs.update(cx, |docs, cx| docs.read(window, cx));
+        }
         self.take_focus(window, cx);
         cx.notify();
     }
@@ -117,6 +132,7 @@ impl Shell {
         );
         match self.page {
             Page::Sniffer if connected => window.focus(&self.sniffer.focus_handle(cx), cx),
+            Page::Docs => window.focus(&self.docs.focus_handle(cx), cx),
             Page::Car | Page::Sniffer => window.focus(&self.focus, cx),
         }
     }
@@ -257,7 +273,8 @@ impl Shell {
                 SidebarGroup::new("Explore").child(
                     SidebarMenu::new()
                         .child(item(Page::Car, "Car", IconName::CarFront, cx))
-                        .child(item(Page::Sniffer, "Sniffer", IconName::AudioWaveform, cx)),
+                        .child(item(Page::Sniffer, "Sniffer", IconName::AudioWaveform, cx))
+                        .child(item(Page::Docs, "Docs", IconName::BookOpen, cx)),
                 ),
             )
     }
@@ -316,12 +333,13 @@ impl Shell {
     }
 
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        match &self.live.read(cx).state().connection {
-            Connection::Connected { .. } => match self.page {
-                Page::Car => self.car.clone().into_any_element(),
-                Page::Sniffer => self.sniffer.clone().into_any_element(),
-            },
-            Connection::Connecting { address, problem } => {
+        match (self.page, &self.live.read(cx).state().connection) {
+            (Page::Docs, _) => self.docs.clone().into_any_element(),
+            (Page::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
+            (Page::Sniffer, Connection::Connected { .. }) => {
+                self.sniffer.clone().into_any_element()
+            }
+            (_, Connection::Connecting { address, problem }) => {
                 let (title, text) = match problem {
                     None => (format!("Connecting to {address}"), String::new()),
                     Some(problem) => (
@@ -357,7 +375,7 @@ impl Shell {
                     )
                     .into_any_element()
             }
-            Connection::Disconnected => no_hub(
+            (_, Connection::Disconnected) => no_hub(
                 "No hub connected".into(),
                 "Plug the hub into this computer with one USB-C cable.".into(),
             )
@@ -514,6 +532,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowSniffer, window, cx| {
                 this.show(Page::Sniffer, window, cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &ShowDocs, window, cx| this.show(Page::Docs, window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &StopSending, window, cx| this.stop_sending(window, cx)),
             )

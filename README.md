@@ -9,7 +9,8 @@ Tools and modules for a track-only 2005 BMW E87 130i.
 - **The app** shows the car, records and explores CAN traffic, and sets up modules. An agent in a
   terminal can join the same session with the `e87` command.
 
-Start with [the architecture](docs/architecture.md).
+Start with [the architecture](docs/architecture.md). To set up a board, see
+[bringing up a module](docs/modules.md).
 
 ## Try it without a car
 
@@ -24,6 +25,10 @@ With the app open, `cargo run -p e87-cli -- trace` lists the same traffic in a t
 without a screen, leave `cargo run -p e87-cli -- serve` running instead of the app.
 
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
+
+To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/E87.app`, and `--install`
+also copies it to Applications. The first time, the app may ask for this folder, and macOS asks to
+allow access to devices on your local network, which is how it sees the hub.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 //! Opens the e87canbus folder, and says what to do when it cannot be opened.
 
-use std::env::current_dir;
+use std::env::{current_dir, current_exe};
 use std::path::{Path, PathBuf};
 
 use e87_engine::{Command, Engine, Project};
@@ -52,6 +52,8 @@ impl Startup {
         preferences.appearance.apply(window, cx);
         let folder = folder
             .or_else(|| Project::find(&current_dir().ok()?))
+            // A Mac app starts in no particular folder, but is usually built inside this one.
+            .or_else(|| Project::find(&current_exe().ok()?))
             .or_else(|| preferences.folder.clone());
         let mut this = Self {
             runtime,
@@ -84,11 +86,13 @@ impl Startup {
                 };
                 let live = Live::start(engine, cx);
                 let preferences = preferences.clone();
+                let folder = folder.clone();
                 let address = self.hub.clone().unwrap_or_else(|| preferences.hub.clone());
                 live.update(cx, |live, cx| {
                     live.attempt(Command::Connect { address }, window, cx);
                 });
-                self.stage = Stage::Running(cx.new(|cx| Shell::new(live, preferences, window, cx)));
+                self.stage =
+                    Stage::Running(cx.new(|cx| Shell::new(live, folder, preferences, window, cx)));
             }
         }
         cx.notify();
