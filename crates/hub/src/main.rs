@@ -1,8 +1,11 @@
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::PathBuf;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use clap::Parser;
 use e87_core::hub::{DEFAULT_PORT, HubRole};
+use e87_hub::buses::{Buses, Received};
+use e87_hub::config;
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
 use tokio::net::TcpListener;
@@ -11,31 +14,74 @@ use tokio::net::TcpListener;
 #[derive(Parser)]
 struct Options {
     /// Invent traffic instead of using CAN hardware.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "config")]
     simulate: bool,
-    /// Address to listen on.
-    #[arg(long, default_value_t = SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)))]
-    listen: SocketAddr,
+    /// The file that gives this hub its name and role.
+    #[arg(long, default_value = "/etc/e87-hub.toml")]
+    config: PathBuf,
+    /// Address to listen on. Simulated hubs are for this computer only unless told otherwise.
+    #[arg(long)]
+    listen: Option<SocketAddr>,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
-    if !options.simulate {
-        bail!("only --simulate is available so far");
+    if options.simulate {
+        let identity = Identity {
+            name: "Simulated hub".into(),
+            role: HubRole::Simulated,
+        };
+        let listen = options.listen;
+        let listen = listen.unwrap_or((Ipv4Addr::LOCALHOST, DEFAULT_PORT).into());
+        let (buses, received) = Simulated::start();
+        return run(listen, identity, buses, received).await;
     }
-    let listener = TcpListener::bind(options.listen)
+    let identity = config::read(&options.config)?;
+    let listen = options.listen;
+    let listen = listen.unwrap_or((Ipv6Addr::UNSPECIFIED, DEFAULT_PORT).into());
+    real(listen, identity).await
+}
+
+#[cfg(target_os = "linux")]
+async fn real(listen: SocketAddr, identity: Identity) -> anyhow::Result<()> {
+    let (buses, received) = e87_hub::socketcan::SocketCan::start();
+    run(listen, identity, buses, received).await
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn real(_: SocketAddr, _: Identity) -> anyhow::Result<()> {
+    anyhow::bail!("only Linux has CAN hardware support. Use --simulate here")
+}
+
+async fn run(
+    listen: SocketAddr,
+    identity: Identity,
+    buses: impl Buses,
+    received: Received,
+) -> anyhow::Result<()> {
+    let listener = TcpListener::bind(listen)
         .await
-        .with_context(|| format!("could not listen on {}", options.listen))?;
-    println!("simulated hub on {}", listener.local_addr()?);
-    let (buses, received) = Simulated::start();
-    let identity = Identity {
-        name: "Simulated hub".into(),
-        role: HubRole::Simulated,
-    };
+        .with_context(|| format!("could not listen on {listen}"))?;
+    println!("{} on {}", identity.name, listener.local_addr()?);
+    // Returning, rather than being killed, is what takes the links down.
     tokio::select! {
-        served = serve(listener, identity, buses, received) => served?,
-        _ = tokio::signal::ctrl_c() => {}
+        served = serve(listener, identity, buses, received) => Ok(served?),
+        stopped = told_to_stop() => Ok(stopped?),
     }
-    Ok(())
+}
+
+/// Ctrl-C, or systemd stopping the service.
+async fn told_to_stop() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            _ = terminate.recv() => Ok(()),
+            stopped = tokio::signal::ctrl_c() => stopped,
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }
