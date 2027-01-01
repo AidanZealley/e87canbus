@@ -1,7 +1,8 @@
 //! The open session's folder: `session.toml` for what was said and `frames.log` for what was seen.
 
 use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write as _};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use e87_core::can::TimedFrame;
@@ -119,7 +120,7 @@ impl Drop for Recording {
 }
 
 /// Every session in the folder, newest first.
-pub fn list(sessions: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
+pub(crate) fn list(sessions: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
     /// The rest of the file may be long, or from a newer version.
     #[derive(Deserialize)]
     struct About {
@@ -140,6 +141,64 @@ pub fn list(sessions: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
     }
     found.sort_by_key(|info| std::cmp::Reverse(info.started_us));
     Ok(found)
+}
+
+/// A session's files, open or finished. Reading never disturbs the engine that is writing them.
+pub struct SavedSession {
+    pub session: Session,
+    folder: PathBuf,
+}
+
+impl SavedSession {
+    pub fn read(root: &Path, name: &str) -> Result<Self, ProjectError> {
+        let folder = root.join("sessions").join(name);
+        let session = load(&folder.join(ABOUT), |text| toml::from_str(text))?;
+        Ok(Self { session, folder })
+    }
+
+    /// The frames seen between two times, in order. Skips a half-written last line.
+    pub fn frames(
+        &self,
+        between: RangeInclusive<u64>,
+    ) -> Result<impl Iterator<Item = TimedFrame> + use<>, ProjectError> {
+        let path = self.folder.join(FRAMES);
+        let fail = |error: io::Error| ProjectError::new(&path, error);
+        let mut file = BufReader::new(File::open(&path).map_err(fail)?);
+        seek_to(&mut file, *between.start()).map_err(fail)?;
+        Ok(file
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| candump::parse_line(&line))
+            .skip_while({
+                let from_us = *between.start();
+                move |frame| frame.at_us < from_us
+            })
+            .take_while(move |frame| frame.at_us <= *between.end()))
+    }
+}
+
+/// Moves to shortly before the first frame at this time. Lines are in time order, so halving the
+/// file finds the place without reading an hour of traffic to compare ten seconds of it.
+fn seek_to(file: &mut (impl BufRead + Seek), from_us: u64) -> io::Result<()> {
+    const CLOSE_ENOUGH: u64 = 64 * 1024;
+    let (mut before, mut after) = (0, file.seek(SeekFrom::End(0))?);
+    while after - before > CLOSE_ENOUGH {
+        let middle = before + (after - before) / 2;
+        file.seek(SeekFrom::Start(middle))?;
+        // Probably landed inside a line, so the one after it is the first whole one.
+        file.skip_until(b'\n')?;
+        let mut line = String::new();
+        file.read_line(&mut line)?;
+        match candump::parse_line(line.trim_end()) {
+            Some(frame) if frame.at_us < from_us => before = middle,
+            _ => after = middle,
+        }
+    }
+    file.seek(SeekFrom::Start(before))?;
+    if before > 0 {
+        file.skip_until(b'\n')?;
+    }
+    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -183,5 +242,33 @@ mod tests {
         let text = fs::read_to_string(sessions.join("full/frames.log")).unwrap();
         assert_eq!(text, "(0.000005) kcan 316#\n");
         fs::remove_dir_all(sessions).unwrap();
+    }
+
+    #[test]
+    fn a_stretch_of_a_long_recording_is_found_without_reading_it_all() {
+        let mut log = String::new();
+        for number in 0..20_000_u64 {
+            let frame = TimedFrame {
+                at_us: 1_798_840_000_000_000 + number * 1000,
+                frame: Frame {
+                    bus: Bus::Fcan,
+                    id: CanId::new(0x0C4),
+                    data: Payload::new(&number.to_be_bytes()[..(number % 9) as usize]).unwrap(),
+                },
+                sent: false,
+            };
+            candump::write_line(&frame, &mut log);
+        }
+        for number in [0, 1, 7_777, 19_999] {
+            let wanted = 1_798_840_000_000_000 + number * 1000;
+            let mut file = io::Cursor::new(log.as_bytes());
+            seek_to(&mut file, wanted).unwrap();
+            let found = file.lines().map(|line| {
+                let line = line.unwrap();
+                candump::parse_line(&line).expect("only whole lines").at_us
+            });
+            let skipped = found.take_while(|at_us| *at_us < wanted).count();
+            assert!(skipped < 3000, "read {skipped} lines too many");
+        }
     }
 }

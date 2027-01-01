@@ -1,99 +1,355 @@
+//! `e87`: what an agent in a terminal uses to join the session open in the app.
+//!
+//! Each command joins the running engine, does one thing and leaves. Everything is checked by the
+//! engine, so nothing here decides what an agent may do.
+
+mod args;
+mod show;
+mod wait;
+
 use std::env::current_dir;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::Context;
-use clap::{Parser, Subcommand};
-use e87_core::can::Bus;
-use e87_core::hub::DEFAULT_PORT;
-use e87_engine::{Command, Connection, Engine, Project, Trace};
-
-/// Work with the car from a terminal.
-#[derive(Parser)]
-#[command(name = "e87")]
-struct Options {
-    /// The hub's address.
-    #[arg(long, global = true, default_value_t = format!("127.0.0.1:{DEFAULT_PORT}"))]
-    hub: String,
-    #[command(subcommand)]
-    action: Action,
-}
-
-#[derive(Subcommand)]
-enum Action {
-    /// List every id on the buses, with its latest data and meaning.
-    Trace {
-        /// Only this bus: kcan, ptcan or fcan.
-        #[arg(long)]
-        bus: Option<Bus>,
-        /// How long to listen first.
-        #[arg(long, default_value_t = 2)]
-        seconds: u64,
-    },
-}
+use anyhow::{Context, bail, ensure};
+use args::{Action, FrameArg, IdArg, MessageAction, Options, WaitFor};
+use clap::Parser;
+use e87_core::can::{Access, Bus};
+use e87_core::catalogue::Messages;
+use e87_core::hub::RepeatingFrame;
+use e87_engine::compare::{Try, compare};
+use e87_engine::{Command, Done, Engine, EntryNumber, Project, SavedSession, What, now_us};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
     let root = Project::find(&current_dir()?).context("run this inside the e87canbus folder")?;
-    let engine = Engine::start(Project::open(root)?);
-    let address = options.hub;
-    engine.run(Command::Connect { address }).await?;
-    connected(&engine).await?;
+    let json = options.json;
     match options.action {
-        Action::Trace { bus, seconds } => {
-            tokio::time::sleep(Duration::from_secs(seconds)).await;
-            print_trace(&engine.trace().borrow(), &engine, bus);
+        // These read files, so they work with nothing running.
+        Action::Sessions => show::sessions(&Engine::saved_sessions(&root)?, json),
+        Action::Log { session, after } => {
+            show::log(&saved(&root, session).await?.session, after, json)
         }
+        Action::Compare {
+            entries,
+            session,
+            all,
+        } => run_compare(&root, entries, session, all, json).await,
+        Action::History {
+            id,
+            entries,
+            session,
+        } => history(&root, id, entries, session, json).await,
+        Action::Serve { hub } => serve(root, hub).await,
+        action => run(&joined(&root).await?, action, json).await,
+    }
+}
+
+/// Joins the open app. An engine that lived only as long as one command could not hold a session.
+async fn joined(root: &Path) -> anyhow::Result<Engine> {
+    let engine = Engine::join(root).await?;
+    engine.context("nothing is running: open the app, or leave `e87 serve` running")
+}
+
+async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> {
+    match action {
+        Action::Status => show::status(&engine.state().borrow(), json),
+        Action::Trace { ids, bus, unknown } => {
+            let wanted = |id: IdArg| {
+                (ids.is_empty() || ids.contains(&id)) && bus.is_none_or(|bus| bus == id.0)
+            };
+            let (state, trace) = (engine.state(), engine.trace());
+            show::trace(&trace.borrow(), &state.borrow(), wanted, unknown, json)
+        }
+        Action::Start { title, goal } => {
+            engine.run(Command::StartSession { title, goal }).await?;
+            let state = engine.state().borrow().clone();
+            let session = state
+                .session
+                .as_ref()
+                .context("the session ended at once")?;
+            println!("recording to sessions/{}", session.info.name);
+            Ok(())
+        }
+        Action::End => done(engine, Command::EndSession).await,
+        Action::Note { text } => added(engine, Command::Note { text }).await,
+        Action::Finding { text, ids } => {
+            let ids = ids.iter().map(|id| (id.0, id.1)).collect();
+            added(engine, Command::Finding { text, ids }).await
+        }
+        Action::Mark {
+            label,
+            ask,
+            seconds,
+        } => mark(engine, label, ask, seconds).await,
+        Action::Ask {
+            text,
+            send,
+            timeout,
+        } => {
+            let frames = send.iter().map(|frame| frame.0).collect();
+            let entry = add(engine, Command::Ask { text, frames }).await?;
+            wait::answer(engine, entry, timeout, json).await
+        }
+        Action::Wait { what } => match what {
+            WaitFor::Answer { entry, timeout } => wait::answer(engine, entry, timeout, json).await,
+            WaitFor::Change {
+                ids,
+                bytes,
+                timeout,
+            } => wait::change(engine, &ids, &bytes, timeout, json).await,
+            WaitFor::Entry { after, timeout } => wait::entry(engine, after, timeout, json).await,
+        },
+        Action::Highlight { ids } => {
+            let ids = ids.iter().map(|id| (id.0, id.1)).collect();
+            done(engine, Command::Highlight { ids }).await
+        }
+        Action::Send { frames } => {
+            let frames = frames.iter().map(|frame| frame.0).collect();
+            sent(engine, Command::Send { frames }).await
+        }
+        Action::Repeat { frames, every } => {
+            let repeat = |frame: &FrameArg| RepeatingFrame {
+                frame: frame.0,
+                every_ms: every,
+            };
+            let frames = frames.iter().map(repeat).collect();
+            sent(engine, Command::SetRepeating { frames }).await
+        }
+        Action::Quiet => {
+            for bus in Bus::ALL {
+                let access = Access::Listen;
+                engine.run(Command::SetAccess { bus, access }).await?;
+            }
+            Ok(())
+        }
+        Action::Connect { address } => connect(engine, address).await,
+        Action::Message { action } => message(engine, action).await,
+        Action::Sessions
+        | Action::Log { .. }
+        | Action::Compare { .. }
+        | Action::History { .. }
+        | Action::Serve { .. } => unreachable!("handled before joining"),
+    }
+}
+
+async fn done(engine: &Engine, command: Command) -> anyhow::Result<()> {
+    engine.run(command).await?;
+    Ok(())
+}
+
+async fn add(engine: &Engine, command: Command) -> anyhow::Result<EntryNumber> {
+    match engine.run(command).await? {
+        Done::Added(entry) => Ok(entry),
+        Done::Done => bail!("the engine did not say which entry it added"),
+    }
+}
+
+async fn added(engine: &Engine, command: Command) -> anyhow::Result<()> {
+    println!("entry {}", add(engine, command).await?);
+    Ok(())
+}
+
+/// The hub refuses a moment after the engine has accepted, so give it that moment.
+async fn sent(engine: &Engine, command: Command) -> anyhow::Result<()> {
+    engine.run(command).await?;
+    let mut state = engine.state();
+    let refused = state.wait_for(|state| state.refusal.is_some());
+    if let Ok(state) = tokio::time::timeout(Duration::from_millis(300), refused).await {
+        bail!(
+            "the hub refused: {}",
+            state?.refusal.as_deref().unwrap_or_default()
+        );
     }
     Ok(())
 }
 
-/// Fails on the first problem instead of retrying, since someone is waiting at a terminal.
-async fn connected(engine: &Engine) -> anyhow::Result<()> {
-    let mut state = engine.state();
-    let state = state
-        .wait_for(|state| {
-            !matches!(
-                state.connection,
-                Connection::Connecting { problem: None, .. }
-            )
-        })
-        .await?;
-    match &state.connection {
-        Connection::Connecting {
-            address,
-            problem: Some(problem),
-        } => anyhow::bail!("could not reach the hub at {address}: {problem}"),
-        _ => Ok(()),
+async fn mark(
+    engine: &Engine,
+    label: String,
+    ask: Option<EntryNumber>,
+    seconds: Option<f64>,
+) -> anyhow::Result<()> {
+    let ongoing = seconds.is_some();
+    let entry = add(
+        engine,
+        Command::Mark {
+            label,
+            ask,
+            ongoing,
+        },
+    )
+    .await?;
+    println!("entry {entry}");
+    if let Some(seconds) = seconds {
+        tokio::time::sleep(Duration::try_from_secs_f64(seconds)?).await;
+        engine.run(Command::EndMark { entry }).await?;
+    }
+    Ok(())
+}
+
+async fn connect(engine: &Engine, address: String) -> anyhow::Result<()> {
+    engine.run(Command::Connect { address }).await?;
+    let hub = wait::connected(engine).await?;
+    println!("connected to {hub}");
+    Ok(())
+}
+
+async fn message(engine: &Engine, action: MessageAction) -> anyhow::Result<()> {
+    match action {
+        MessageAction::List => {
+            show::messages(&engine.state().borrow().messages);
+            Ok(())
+        }
+        MessageAction::Show { id } => {
+            let state = engine.state().borrow().clone();
+            let message = state.messages.get(id.0, id.1).cloned();
+            let messages = vec![message.with_context(|| format!("{id} is not known"))?];
+            print!("{}", Messages { messages }.to_toml()?);
+            Ok(())
+        }
+        MessageAction::Save => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            let Messages { messages } = Messages::parse(&text)?;
+            ensure!(!messages.is_empty(), "expected [[message]] tables on stdin");
+            for message in messages {
+                println!("saved {}", IdArg(message.bus, message.id));
+                engine.run(Command::SaveMessage { message }).await?;
+            }
+            Ok(())
+        }
+        MessageAction::Remove { id } => {
+            let IdArg(bus, id) = id;
+            done(engine, Command::RemoveMessage { bus, id }).await
+        }
     }
 }
 
-fn print_trace(trace: &Trace, engine: &Engine, only: Option<Bus>) {
-    let state = engine.state().borrow().clone();
-    for ((bus, id), row) in &trace.rows {
-        if only.is_some_and(|only| only != *bus) {
-            continue;
+/// Owns the files and the hub connection for as long as it runs, as the app otherwise would.
+async fn serve(root: PathBuf, hub: String) -> anyhow::Result<()> {
+    let engine = Engine::start_unattended(Project::open(root)?);
+    engine.run(Command::Connect { address: hub }).await?;
+    println!("ready: other e87 commands now work. Stop with Ctrl-C");
+    let mut state = engine.state();
+    let mut shown = String::new();
+    loop {
+        let now = show::connection(&state.borrow_and_update().connection);
+        if now != shown {
+            println!("{now}");
+            shown = now;
         }
-        let every = row
-            .every_ms
-            .map_or(String::new(), |every| format!("{every:.0} ms"));
-        let known = state.messages.get(*bus, *id);
-        let name = known.map_or("", |message| &message.name);
-        let values: String = known
-            .iter()
-            .flat_map(|message| &message.signals)
-            .filter_map(|signal| {
-                let decoded = signal.decode(&row.latest.frame.data)?;
-                let value = decoded
-                    .name
-                    .unwrap_or_else(|| format!("{:.1} {}", decoded.value, signal.unit));
-                Some(format!("  {}: {}", signal.name, value.trim_end()))
-            })
-            .collect();
-        println!(
-            "{:<6} {id}  {:<16}  {every:>7}  {name}{values}",
-            bus.label(),
-            row.latest.frame.data.to_string()
-        );
+        tokio::select! {
+            changed = state.changed() => changed?,
+            stop = stopped() => break stop?,
+        }
     }
+    drop(engine);
+    // Wait for the engine to finish its files.
+    while state.changed().await.is_ok() {}
+    Ok(())
+}
+
+async fn stopped() -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        interrupted = tokio::signal::ctrl_c() => interrupted,
+        _ = terminate.recv() => Ok(()),
+    }
+}
+
+/// The named session, or the open one, or the latest.
+async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedSession> {
+    let name = match name {
+        Some(name) => name,
+        None => {
+            let sessions = Engine::saved_sessions(root)?;
+            let latest = sessions.first().context("there are no sessions yet")?;
+            latest.name.clone()
+        }
+    };
+    Ok(SavedSession::read(root, &name)?)
+}
+
+async fn run_compare(
+    root: &Path,
+    entries: Vec<EntryNumber>,
+    name: Option<String>,
+    all: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let recording = saved(root, name).await?;
+    let entries = match entries.as_slice() {
+        [] => vec![latest_request(&recording)?],
+        _ => entries,
+    };
+    let tries = recording
+        .session
+        .tries(&entries)
+        .map_err(anyhow::Error::msg)?;
+    let times: Vec<Try> = tries.iter().map(|(_, when)| *when).collect();
+    if recording.session.info.ended_us.is_none() {
+        settle(&times).await;
+    }
+    let first = times.iter().map(|it| it.from_us).min().unwrap_or(0);
+    let last = times.iter().map(|it| it.until_us).max().unwrap_or(0);
+    let nearby = first.saturating_sub(NEARBY_US)..=last + NEARBY_US;
+    let found = compare(recording.frames(nearby)?, &times);
+    // Names come from the project's files, so they are right even when nothing is running.
+    let messages = Project::known_messages(root)?;
+    show::comparison(&found, &tries, &recording.session, &messages, all, json)
+}
+
+/// How much traffic on either side of the tries shows what is normal. More takes longer to read,
+/// and the car may have been doing something else by then.
+const NEARBY_US: u64 = 120_000_000;
+
+/// With nothing named, the most recent request that has been tried is almost always meant.
+fn latest_request(recording: &SavedSession) -> anyhow::Result<EntryNumber> {
+    let session = &recording.session;
+    let tried = |number| session.tries_at(number).next().is_some();
+    session
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| matches!(entry.what, What::Ask { .. }) && tried(entry.number))
+        .map(|entry| entry.number)
+        .context("no request has been tried yet: name the markers to compare")
+}
+
+/// What something left behind only shows in the frames after it.
+async fn settle(tries: &[Try]) {
+    let last = tries.iter().map(|it| it.until_us).max().unwrap_or(0);
+    let ready = last + 2_000_000;
+    tokio::time::sleep(Duration::from_micros(ready.saturating_sub(now_us()))).await;
+}
+
+async fn history(
+    root: &Path,
+    id: IdArg,
+    entries: Vec<EntryNumber>,
+    name: Option<String>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let recording = saved(root, name).await?;
+    let tries = recording
+        .session
+        .tries(&entries)
+        .map_err(anyhow::Error::msg)?;
+    // A little either side shows what it changed from and to.
+    let near = |at_us: u64| {
+        let wide = 1_000_000;
+        tries.is_empty()
+            || tries
+                .iter()
+                .any(|(_, it)| it.from_us <= at_us + wide && at_us <= it.until_us + wide)
+    };
+    let frames = recording
+        .frames(0..=u64::MAX)?
+        .filter(|it| (it.frame.bus, it.frame.id) == (id.0, id.1) && near(it.at_us));
+    let messages = Project::known_messages(root)?;
+    show::history(frames, id, &recording.session, &messages, json)
 }

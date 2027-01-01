@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -8,14 +8,14 @@ use e87_core::module::Definition;
 use thiserror::Error;
 
 use crate::modules::Firmware;
+use crate::socket::Claim;
 
 /// The repository's data files, which are also the app's database.
 /// Holding one claims them: no other engine can open the same folder until it is dropped.
 #[derive(Debug)]
 pub struct Project {
     root: PathBuf,
-    /// Released by the system even if this process crashes.
-    _claim: File,
+    pub(crate) claim: Claim,
     pub(crate) messages: Messages,
     pub(crate) units: Units,
     pub(crate) actions: Vec<Action>,
@@ -49,7 +49,7 @@ impl Project {
         actions.extend(definitions.iter().flat_map(Definition::button_actions));
         Ok(Self {
             root,
-            _claim: claim,
+            claim,
             messages,
             units,
             actions,
@@ -63,6 +63,11 @@ impl Project {
             .ancestors()
             .find(|folder| folder.join("car/messages.toml").is_file())
             .map(Path::to_path_buf)
+    }
+
+    /// The known messages alone, without claiming the folder.
+    pub fn known_messages(root: &Path) -> Result<Messages, ProjectError> {
+        load(&root.join("car/messages.toml"), Messages::parse)
     }
 
     pub(crate) fn firmware(&self) -> Firmware {
@@ -82,18 +87,10 @@ impl Project {
     }
 }
 
-fn claim(sessions: &Path) -> Result<File, ProjectError> {
-    let fail = |error: io::Error| ProjectError::new(sessions, error);
-    fs::create_dir_all(sessions).map_err(fail)?;
-    let file = File::create(sessions.join("engine.lock")).map_err(fail)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => Err(ProjectError::new(
-            sessions,
-            "already open in the app or another e87",
-        )),
-        Err(fs::TryLockError::Error(error)) => Err(fail(error)),
-    }
+fn claim(sessions: &Path) -> Result<Claim, ProjectError> {
+    Claim::take(sessions)
+        .map_err(|error| ProjectError::new(sessions, error))?
+        .ok_or_else(|| ProjectError::new(sessions, "already open in the app or `e87 serve`"))
 }
 
 /// Swaps the whole file in one step, so a crash leaves either the old version or the new one.

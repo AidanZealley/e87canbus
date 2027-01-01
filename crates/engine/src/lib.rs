@@ -1,24 +1,32 @@
 //! The live state behind the app and the command-line tool.
 //!
 //! One task, started by [`Engine::start`], is the only writer of [`State`] and [`Trace`] and the
-//! only writer of the repository's car files. Everything else sends it a [`Command`] and watches
+//! only writer of the repository's car files and recordings. Everything else sends it a [`Command`] and watches
 //! the results, which is how a person in the app and an agent in a terminal see the same thing.
 
 mod actor;
 mod clock;
+pub mod compare;
 mod link;
 mod modules;
 mod project;
 mod recording;
 mod session;
+mod socket;
 mod state;
 
+pub use clock::now_us;
 pub use modules::{LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
-pub use session::{Answer, Author, Entry, EntryNumber, Lasted, Session, SessionInfo, What};
+pub use recording::SavedSession;
+pub use session::{
+    Answer, Approved, Author, Entry, EntryNumber, Lasted, Session, SessionInfo, What,
+};
 pub use state::{Connection, HubInfo, State, Trace, TraceRow};
 
 use std::collections::BTreeSet;
+use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
@@ -45,6 +53,7 @@ pub enum Command {
     Send {
         frames: Vec<Frame>,
     },
+    /// Replace the frames the speaker repeats. An agent's belong to their approvals.
     SetRepeating {
         frames: Vec<RepeatingFrame>,
     },
@@ -139,6 +148,8 @@ pub enum CommandError {
     NotAllowed(String),
     #[error("{0}")]
     Failed(String),
+    #[error("no app is open, so nobody can see a request")]
+    NoOneThere,
     #[error("the engine has stopped")]
     Stopped,
 }
@@ -160,13 +171,39 @@ pub struct Engine {
     requests: mpsc::Sender<Request>,
     state: watch::Receiver<Arc<State>>,
     trace: watch::Receiver<Arc<Trace>>,
-    frames: broadcast::WeakSender<Arc<[TimedFrame]>>,
+    /// `None` when joined to an engine in another program.
+    frames: Option<broadcast::WeakSender<Arc<[TimedFrame]>>>,
 }
 
 impl Engine {
-    /// The returned handle speaks for a person. Must be called inside a Tokio runtime.
+    /// For the app. The returned handle speaks for a person, and `e87` can join until it stops.
+    /// Must be called inside a Tokio runtime.
     pub fn start(project: Project) -> Self {
-        actor::start(project)
+        actor::start(project, true)
+    }
+
+    /// For running without the app, when there is nobody to answer requests on a screen.
+    pub fn start_unattended(project: Project) -> Self {
+        actor::start(project, false).for_agent()
+    }
+
+    /// Joins the engine already running for this folder, such as the open app's. The returned
+    /// handle speaks for an agent. `None` when nothing is running.
+    pub async fn join(root: &Path) -> io::Result<Option<Self>> {
+        socket::join(&root.join("sessions")).await
+    }
+
+    /// The sessions in a project folder, newest first. Works while another engine owns it.
+    pub fn saved_sessions(root: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
+        recording::list(&root.join("sessions"))
+    }
+
+    fn visitor(&self) -> socket::Visitor {
+        socket::Visitor {
+            requests: self.requests.downgrade(),
+            state: self.state.clone(),
+            trace: self.trace.clone(),
+        }
     }
 
     /// A handle that speaks for an agent. There is no way back to speaking for a person.
@@ -178,23 +215,7 @@ impl Engine {
     }
 
     pub async fn run(&self, command: Command) -> Result<Done, CommandError> {
-        let (reply, answer) = oneshot::channel();
-        let request = Request {
-            command,
-            by: self.speaker,
-            reply,
-        };
-        self.requests
-            .send(request)
-            .await
-            .map_err(|_| CommandError::Stopped)?;
-        answer.await.unwrap_or_else(|_| {
-            Err(if self.requests.is_closed() {
-                CommandError::Stopped
-            } else {
-                CommandError::Interrupted
-            })
-        })
+        ask(&self.requests, command, self.speaker).await
     }
 
     /// Everything except the live traffic. Changes a few times a second at most.
@@ -207,8 +228,30 @@ impl Engine {
         self.trace.clone()
     }
 
-    /// Every frame, for recording. A reader that falls behind is told how many it missed.
+    /// Every frame as it arrives. A reader that falls behind is told how many batches it missed.
+    /// `None` for a joined engine, whose full traffic is not sent between programs.
     pub fn frames(&self) -> Option<broadcast::Receiver<Arc<[TimedFrame]>>> {
-        self.frames.upgrade().map(|sender| sender.subscribe())
+        let frames = self.frames.as_ref()?.upgrade()?;
+        Some(frames.subscribe())
     }
+}
+
+async fn ask(
+    requests: &mpsc::Sender<Request>,
+    command: Command,
+    by: Author,
+) -> Result<Done, CommandError> {
+    let (reply, answer) = oneshot::channel();
+    let request = Request { command, by, reply };
+    requests
+        .send(request)
+        .await
+        .map_err(|_| CommandError::Stopped)?;
+    answer.await.unwrap_or_else(|_| {
+        Err(if requests.is_closed() {
+            CommandError::Stopped
+        } else {
+            CommandError::Interrupted
+        })
+    })
 }

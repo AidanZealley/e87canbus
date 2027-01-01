@@ -20,7 +20,10 @@ cargo run -p e87-hub -- --simulate
 cargo run -p e87-app
 ```
 
-`cargo run -p e87-cli -- trace` lists the same traffic in a terminal.
+With the app open, `cargo run -p e87-cli -- trace` lists the same traffic in a terminal. To work
+without a screen, leave `cargo run -p e87-cli -- serve` running instead of the app.
+
+[Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
 
 To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/E87.app`, and `--install`
 also copies it to Applications. The first time, the app may ask for this folder, and macOS asks to

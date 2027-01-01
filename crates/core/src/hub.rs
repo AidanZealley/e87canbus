@@ -14,6 +14,9 @@ pub const DEFAULT_PORT: u16 = 8735;
 pub const CLIENT_TIMEOUT_MS: u64 = 3_000;
 pub const PING_INTERVAL_MS: u64 = 1_000;
 
+/// The fastest a hub repeats a frame. Nothing in the car repeats faster than every 10 ms.
+pub const FASTEST_REPEAT_MS: u32 = 5;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToHub {
@@ -21,7 +24,8 @@ pub enum ToHub {
     Hello { protocol: u32, client: String },
     /// Keeps the connection's access alive.
     Ping,
-    /// Ask for access to one bus. Only one client can hold more than `Listen` at a time.
+    /// Ask for access to one bus. Only one client can hold more than `Listen` at a time, and any
+    /// client may set a bus back to `Listen`.
     SetAccess { bus: Bus, access: Access },
     /// Send each frame once, in order.
     Send { frames: Vec<Frame> },

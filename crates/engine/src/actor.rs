@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::{BusStatus, FromHub, ToHub};
+use e87_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use e87_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
@@ -20,7 +20,7 @@ use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
 
-pub fn start(project: Project) -> Engine {
+pub fn start(project: Project, attended: bool) -> Engine {
     let sessions = recording::list(&project.sessions()).unwrap_or_else(|error| {
         eprintln!("could not list sessions: {error}");
         Vec::new()
@@ -35,7 +35,9 @@ pub fn start(project: Project) -> Engine {
         units: project.units.clone(),
         actions: project.actions.clone(),
         definitions: project.definitions.clone(),
+        attended,
         session: None,
+        repeating: Vec::new(),
         sessions,
         highlights: BTreeSet::new(),
     }));
@@ -46,8 +48,11 @@ pub fn start(project: Project) -> Engine {
         requests,
         state: state_view,
         trace: trace_view,
-        frames: frames.downgrade(),
+        frames: Some(frames.downgrade()),
     };
+    if let Err(error) = project.claim.serve(&engine) {
+        eprintln!("e87 cannot join: {error}");
+    }
     let actor = Actor {
         modules: Sessions::new(project.definitions.clone().into(), project.firmware()),
         project,
@@ -55,6 +60,7 @@ pub fn start(project: Project) -> Engine {
         link: None,
         latest: Trace::default(),
         trace_changed: false,
+        hub_repeats: Vec::new(),
         state,
         trace,
         frames,
@@ -71,6 +77,8 @@ struct Actor {
     modules: Sessions,
     latest: Trace,
     trace_changed: bool,
+    /// What the hub was last told to repeat. Empty for a new connection.
+    hub_repeats: Vec<RepeatingFrame>,
     state: watch::Sender<Arc<State>>,
     trace: watch::Sender<Arc<Trace>>,
     frames: broadcast::Sender<Arc<[TimedFrame]>>,
@@ -90,6 +98,7 @@ impl Actor {
                 Some(event) = next_event(&mut self.link) => self.heard(event),
                 _ = refresh.tick() => self.refresh(),
             }
+            self.update_repeats();
         }
     }
 
@@ -132,7 +141,7 @@ impl Actor {
             }
             Command::SetAccess { bus, access } => self.ask(ToHub::SetAccess { bus, access }),
             Command::Send { frames } => self.ask(ToHub::Send { frames }),
-            Command::SetRepeating { frames } => self.ask(ToHub::SetRepeating { frames }),
+            Command::SetRepeating { frames } => self.set_repeating(frames, by),
             Command::SaveMessage { message } => {
                 self.edit_messages(|messages| messages.upsert(message))
             }
@@ -177,6 +186,9 @@ impl Actor {
             }
             Command::Ask { text, frames } => {
                 check_sendable(&frames)?;
+                if !self.state.borrow().attended {
+                    return Err(CommandError::NoOneThere);
+                }
                 let ask = What::Ask {
                     text,
                     frames,
@@ -191,7 +203,7 @@ impl Actor {
             Command::Approve { frames } => {
                 check_sendable(&frames)?;
                 self.in_session(|session| {
-                    session.approved = frames;
+                    session.approve(frames);
                     Ok(Done::Done)
                 })
             }
@@ -256,7 +268,7 @@ impl Actor {
         let state = self.state.borrow();
         let approved = |frame: &Frame| {
             let session = state.session.as_ref();
-            session.is_some_and(|session| session.approved.contains(frame))
+            session.is_some_and(|session| session.has_approved(frame))
         };
         let frames: Vec<&Frame> = match command {
             Command::SetAccess { access, .. } if *access > Access::Listen => {
@@ -292,7 +304,7 @@ impl Actor {
         for frame in frames {
             if !approved(frame) {
                 return refuse(format!(
-                    "{} {}#{} has not been approved",
+                    "{}:{}#{} has not been approved by the person",
                     frame.bus, frame.id, frame.data
                 ));
             }
@@ -306,6 +318,68 @@ impl Actor {
             }
         }
         Ok(())
+    }
+
+    fn set_repeating(
+        &mut self,
+        frames: Vec<RepeatingFrame>,
+        by: Author,
+    ) -> Result<Done, CommandError> {
+        {
+            let state = self.state.borrow();
+            let Connection::Connected { hub, .. } = &state.connection else {
+                return Err(CommandError::NotConnected);
+            };
+            let refuse = |reason: String| Err(CommandError::Failed(reason));
+            if hub.role == HubRole::Car && !frames.is_empty() {
+                return refuse("a hub in the car never repeats frames".into());
+            }
+            if frames.iter().any(|it| it.every_ms < FASTEST_REPEAT_MS) {
+                return refuse(format!(
+                    "frames repeat every {FASTEST_REPEAT_MS} ms at most"
+                ));
+            }
+            let denied = |it: &&RepeatingFrame| !state.access(it.frame.bus).permits(it.frame.id);
+            if let Some(it) = frames.iter().find(denied) {
+                let (bus, id) = (it.frame.bus.label(), it.frame.id);
+                return refuse(format!("{bus} does not allow {id} to be sent"));
+            }
+        }
+        if by == Author::Agent {
+            return self.in_session(|session| {
+                session.repeat(&frames);
+                Ok(Done::Done)
+            });
+        }
+        self.change(|state| state.repeating = frames);
+        Ok(Done::Done)
+    }
+
+    /// Brings the hub's repeats into line with the state, which is the only record of what should
+    /// be repeating. Repeats end with access, as they do in the hub, so none resume by themselves
+    /// when access returns.
+    fn update_repeats(&mut self) {
+        let state = self.state.borrow().clone();
+        let allowed = |it: &RepeatingFrame| state.access(it.frame.bus).permits(it.frame.id);
+        let wanted = state.repeats();
+        let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
+        if !ended.is_empty() {
+            self.change(|state| state.repeating.retain(allowed));
+            let still = self.in_session(|session| {
+                let agents: Vec<_> = session.repeats().filter(allowed).collect();
+                session.repeat(&agents);
+                Ok(())
+            });
+            if let Err(error @ CommandError::Failed(_)) = still {
+                eprintln!("could not save that a repeat ended: {error}");
+            }
+        }
+        if kept != self.hub_repeats {
+            let frames = kept.clone();
+            if self.ask(ToHub::SetRepeating { frames }).is_ok() {
+                self.hub_repeats = kept;
+            }
+        }
     }
 
     fn start_session(
@@ -495,7 +569,7 @@ impl Actor {
             }
         }
         self.trace_changed = true;
-        // Nobody may be recording, which is fine.
+        // Nobody has to be listening.
         let _ = self.frames.send(frames.into());
     }
 
@@ -517,6 +591,7 @@ impl Actor {
         self.latest = Trace::default();
         self.trace_changed = true;
         self.modules.forget_hub();
+        self.hub_repeats.clear();
         self.change(|state| {
             state.modules.retain(|address, _| !is_can(address));
             state.refusal = None;
