@@ -21,7 +21,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Window, actions, div,
 };
@@ -75,11 +75,17 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
-            cx.observe(&live, |_, _, cx| cx.notify()),
+            cx.observe_in(&live, window, |this, _, window, cx| {
+                // The page can take over once the hub is back.
+                if this.focus.is_focused(window) {
+                    this.take_focus(window, cx);
+                }
+                cx.notify();
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.preferences.appearance.apply(window, cx);
             }),
-            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+            cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
             cx.subscribe_in(&car, window, |this, _, OpenBus(bus), window, cx| {
                 this.sniffer
                     .update(cx, |sniffer, cx| sniffer.show_bus(*bus, cx));
@@ -99,8 +105,20 @@ impl Shell {
 
     fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
-        window.focus(&self.focus, cx);
+        self.take_focus(window, cx);
         cx.notify();
+    }
+
+    /// Gives the keyboard to the page, or to the window when there is no page to have it.
+    fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let connected = matches!(
+            self.live.read(cx).state().connection,
+            Connection::Connected { .. }
+        );
+        match self.page {
+            Page::Sniffer if connected => window.focus(&self.sniffer.focus_handle(cx), cx),
+            Page::Car | Page::Sniffer => window.focus(&self.focus, cx),
+        }
     }
 
     fn stop_sending(&mut self, window: &mut Window, cx: &mut Context<Self>) {

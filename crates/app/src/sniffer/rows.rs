@@ -9,6 +9,7 @@ use std::sync::Arc;
 use e87_core::can::Bus;
 use e87_engine::{State, Trace, TraceRow};
 
+use super::history::Samples;
 use crate::known::{Key, known};
 
 /// How long a changed byte takes to fade back to normal.
@@ -51,9 +52,10 @@ pub enum Sort {
 pub struct Rows {
     state: Arc<State>,
     trace: Arc<Trace>,
-    /// The present by the hub's clock, or the moment of pausing.
+    /// The present by the clock that stamps frames, or the moment of pausing.
     now_us: u64,
-    paused: bool,
+    /// The history as it was on pausing. Present only while paused.
+    held: Option<Arc<Samples>>,
     filter: Filter,
     sort: Sort,
     reversed: bool,
@@ -68,7 +70,7 @@ impl Rows {
             state,
             trace: Arc::default(),
             now_us: 0,
-            paused: false,
+            held: None,
             filter: Filter::default(),
             sort: Sort::default(),
             reversed: false,
@@ -79,7 +81,7 @@ impl Rows {
 
     /// Shows a newer trace, unless paused. Returns whether rows came, went or moved.
     pub fn show(&mut self, trace: Arc<Trace>, now_us: u64) -> bool {
-        if self.paused {
+        if self.is_paused() {
             return false;
         }
         (self.trace, self.now_us) = (trace, now_us);
@@ -91,13 +93,26 @@ impl Rows {
         self.arrange()
     }
 
-    /// Keeps the current moment on screen. The next trace after resuming replaces it.
-    pub fn set_paused(&mut self, paused: bool) {
-        self.paused = paused;
+    /// Keeps the current moment on screen.
+    pub fn pause(&mut self, history: Arc<Samples>) {
+        self.held = Some(history);
+    }
+
+    /// The next trace replaces what was held.
+    pub fn resume(&mut self) {
+        self.held = None;
     }
 
     pub fn is_paused(&self) -> bool {
-        self.paused
+        self.held.is_some()
+    }
+
+    pub fn held(&self) -> Option<&Arc<Samples>> {
+        self.held.as_ref()
+    }
+
+    pub fn now_us(&self) -> u64 {
+        self.now_us
     }
 
     pub fn filter(&self) -> &Filter {
@@ -130,6 +145,11 @@ impl Rows {
         self.arrange()
     }
 
+    /// One bit for each of this id's bytes that is ignored.
+    pub fn ignored(&self, key: Key) -> u8 {
+        self.ignored.get(&key).copied().unwrap_or_default()
+    }
+
     pub fn ignored_bytes(&self) -> u32 {
         self.ignored.values().map(|bytes| bytes.count_ones()).sum()
     }
@@ -153,7 +173,7 @@ impl Rows {
 
     /// How strongly one byte stands out: 1 when it has just changed, 0 once it has faded.
     pub fn freshness(&self, key: Key, byte: usize) -> f32 {
-        let ignored = self.ignored.get(&key).copied().unwrap_or_default();
+        let ignored = self.ignored(key);
         let Some(row) = self
             .trace
             .rows
@@ -187,7 +207,7 @@ impl Rows {
             return false;
         }
         if filter.changing {
-            let ignored = self.ignored.get(&key).copied().unwrap_or_default();
+            let ignored = self.ignored(key);
             if self.changed_within(row, CHANGING_US) & !ignored == 0 {
                 return false;
             }
@@ -380,7 +400,7 @@ mod tests {
     #[test]
     fn pausing_keeps_the_moment() {
         let mut rows = rows();
-        rows.set_paused(true);
+        rows.pause(Arc::default());
         rows.show(trace(20 * SECOND, 20 * SECOND), 20 * SECOND);
         assert_eq!(rows.now_us, 10 * SECOND);
         // Filters still work on what is frozen.
@@ -389,7 +409,7 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(rows.keys(), [SPEED]);
-        rows.set_paused(false);
+        rows.resume();
         rows.show(trace(20 * SECOND, 20 * SECOND), 20 * SECOND);
         assert_eq!(rows.now_us, 20 * SECOND);
     }

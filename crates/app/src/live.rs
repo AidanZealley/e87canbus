@@ -108,6 +108,10 @@ impl Live {
         self.state = state;
     }
 
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
     pub fn state(&self) -> &Arc<State> {
         &self.state
     }
@@ -154,8 +158,8 @@ impl LiveTrace {
         &self.trace
     }
 
-    /// The present moment by the hub's clock, which every frame is stamped with.
-    pub fn hub_time_us(&self) -> u64 {
+    /// The present moment by the clock that stamps frames.
+    pub fn now_us(&self) -> u64 {
         let newest = self.trace.rows.values().map(|row| row.latest.at_us).max();
         newest.unwrap_or_default() + self.arrived.elapsed().as_micros() as u64
     }

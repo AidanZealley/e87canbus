@@ -5,15 +5,15 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use e87_core::can::{Access, Bus};
-use e87_core::catalogue::{Messages, Units};
+use e87_core::can::{Access, Bus, CanId};
+use e87_core::catalogue::{Confidence, Messages, Units};
 use e87_core::hub::HubRole;
 use e87_engine::{Command, Connection, Engine, Modules, Project, State};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -59,7 +59,7 @@ struct App<'a> {
     live: Entity<Live>,
     engine: Engine,
     runtime: Runtime,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 impl<'a> App<'a> {
@@ -94,7 +94,7 @@ impl<'a> App<'a> {
             live,
             engine,
             runtime,
-            _folder: folder,
+            folder,
         };
         app.run(Command::Connect { address });
         app.wait("the hub to connect", |app| !app.buses().is_empty());
@@ -125,17 +125,36 @@ impl<'a> App<'a> {
         }
     }
 
-    fn shows(&mut self, id: &'static str) -> bool {
+    fn shows(&mut self, id: impl Into<ElementId>) -> bool {
         self.cx
             .update(|window, _| window.try_find(id).is_some_and(|it| it.visible()))
     }
 
-    fn click(&mut self, id: &'static str) {
+    fn click(&mut self, id: impl Into<ElementId>) {
         self.cx.update(|window, cx| window.click(id, cx));
     }
 
     fn press(&mut self, keys: &str) {
         self.cx.update(|window, cx| window.press(keys, cx));
+        // What has the keyboard only changes once the next frame is drawn.
+        self.cx.update(|window, cx| window.render_frame(cx));
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.cx.update(|window, cx| window.input(text, cx));
+    }
+
+    /// Opens the sniffer on the one id that matches.
+    fn look_at(&mut self, id: &str) {
+        self.press("secondary-2");
+        self.press("secondary-f");
+        self.press("secondary-a");
+        self.type_text(id);
+        self.wait("only that id to be listed", |app| {
+            app.shows(("row", 0_usize)) && !app.shows(("row", 1_usize))
+        });
+        self.click(("row", 0_usize));
+        self.wait("its detail", |app| app.shows("detail"));
     }
 
     fn allow_sending(&mut self, bus: Bus, access: Access) {
@@ -241,4 +260,43 @@ fn a_folder_that_is_already_open_can_be_tried_again(cx: &mut TestAppContext) {
     drop(other);
     stuck();
     assert!(!stuck());
+}
+
+#[gpui_kit::test]
+fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.look_at("0C4");
+    app.click("edit-message");
+    app.wait("the editor", |app| app.shows("message-editor"));
+    // The name has the keyboard. Its space must not pause the sniffer.
+    app.type_text("Wheel");
+    app.press("space");
+    app.type_text("speeds");
+    app.press("secondary-s");
+    app.wait("the editor to close", |app| !app.shows("message-editor"));
+
+    let state = app.engine.state().borrow().clone();
+    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4)).unwrap();
+    assert_eq!(saved.name, "Wheel speeds");
+    assert_eq!(saved.confidence, Confidence::Reported);
+    let file = fs::read_to_string(app.folder.path().join("car/messages.toml")).unwrap();
+    assert_eq!(Messages::parse(&file).unwrap(), state.messages);
+}
+
+#[gpui_kit::test]
+fn looking_at_another_id_keeps_an_unsaved_edit(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.look_at("0C4");
+    app.click("edit-message");
+    app.wait("the editor", |app| app.shows("message-editor"));
+    app.type_text("Half a name");
+    app.look_at("0AA");
+    assert!(!app.shows("message-editor"));
+    app.look_at("0C4");
+    app.wait("the draft", |app| app.shows("message-editor"));
+    app.click("save-message");
+    app.wait("the editor to close", |app| !app.shows("message-editor"));
+    let state = app.engine.state().borrow().clone();
+    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4));
+    assert_eq!(saved.unwrap().name, "Half a name");
 }
