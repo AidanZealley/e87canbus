@@ -1696,10 +1696,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "dirs 6.0.0",
  "e87-core",
  "e87-engine",
+ "e87-hub",
  "gpui-kit",
+ "serde",
+ "tempfile",
  "tokio",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
