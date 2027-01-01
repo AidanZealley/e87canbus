@@ -42,6 +42,15 @@ const SETTLING: Duration = Duration::from_secs(2);
 impl Live {
     pub fn start(engine: Engine, cx: &mut App) -> Entity<Self> {
         let (mut state, mut trace) = (engine.state(), engine.trace());
+        // A Mac ends the process without dropping the engine, which would leave an open session
+        // looking as if the app had crashed.
+        let closing = engine.clone();
+        cx.on_app_quit(move |_| {
+            let engine = closing.clone();
+            // Fails when no session is open, which is just as well.
+            async move { drop(engine.run(Command::EndSession).await) }
+        })
+        .detach();
         let live_trace = cx.new(|cx| {
             let first = trace.borrow_and_update().clone();
             cx.spawn(async move |this, cx| {

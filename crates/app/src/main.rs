@@ -17,10 +17,11 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use e87_core::can::Bus;
+use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::{
-    Action, App, AppContext as _, Hsla, KeyBinding, KeyBindingContextPredicate, TaskExt as _,
-    WindowOptions, px, size,
+    Action, App, AppContext as _, Hsla, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
+    OsAction, TaskExt as _, WindowOptions, actions, px, size,
 };
 
 use preferences::Preferences;
@@ -28,7 +29,8 @@ use startup::Startup;
 
 #[derive(Parser)]
 struct Options {
-    /// The e87canbus folder. Found from the current folder, or remembered, by default.
+    /// The e87canbus folder. By default, the one this runs in or was built in, or the last one
+    /// chosen in the app.
     #[arg(long)]
     project: Option<PathBuf>,
     /// Address of the hub to connect to, instead of the one used last.
@@ -45,11 +47,28 @@ fn bus_color(bus: Bus, theme: &Theme) -> Hsla {
     }
 }
 
+actions!(app, [Quit]);
+
 fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([shortcut("secondary-q", Quit, None, cx)]);
     shell::bind_keys(cx);
     sniffer::bind_keys(cx);
     docs::bind_keys(cx);
+    // Last, because menus show the shortcuts that exist when they are made.
+    cx.set_menus([
+        Menu::new("E87").items([MenuItem::action("Quit E87", Quit)]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select all", SelectAll, OsAction::SelectAll),
+        ]),
+    ]);
 }
 
 /// A keyboard shortcut. `secondary-` means Command on a Mac and Control elsewhere.
