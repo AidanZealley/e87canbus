@@ -54,7 +54,9 @@ pub struct CanLine {
     hub: mpsc::Sender<ToHub>,
     /// Only this module's own ids.
     frames: mpsc::Receiver<(CanId, Payload)>,
-    conversation: IsoTp,
+    /// From a question until its answer. Anything heard outside that belongs to someone else's
+    /// conversation with the module, and joining in would disturb it.
+    conversation: Option<IsoTp>,
 }
 
 impl CanLine {
@@ -67,15 +69,16 @@ impl CanLine {
             node,
             hub,
             frames,
-            conversation: IsoTp::default(),
+            conversation: None,
         }
     }
 
     fn send(&mut self, message: &[u8]) -> Result<(), Gone> {
-        let first = self
-            .conversation
+        let mut conversation = IsoTp::default();
+        let first = conversation
             .send(message)
             .map_err(|error| Gone::Broken(error.to_string()))?;
+        self.conversation = Some(conversation);
         self.transmit(vec![first])
     }
 
@@ -105,10 +108,16 @@ impl CanLine {
                 }
                 continue;
             }
-            match self.conversation.hear(data.as_slice()) {
+            let Some(conversation) = &mut self.conversation else {
+                continue;
+            };
+            match conversation.hear(data.as_slice()) {
                 Ok(Heard::Nothing) => {}
                 Ok(Heard::Send(frames)) => self.transmit(frames)?,
-                Ok(Heard::Message(message)) => return Ok(Said::Message(message)),
+                Ok(Heard::Message(message)) => {
+                    self.conversation = None;
+                    return Ok(Said::Message(message));
+                }
                 Err(error) => return Ok(Said::Log(format!("[damaged] {error}"))),
             }
         }
@@ -172,5 +181,23 @@ impl UsbLine {
         })?;
         let line: Vec<u8> = self.unread.drain(..end).collect();
         Some(String::from_utf8_lossy(&line).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn someone_elses_conversation_is_left_alone() {
+        let node = Node::new(1);
+        let (hub, mut sent) = mpsc::channel(4);
+        let (frames, heard) = mpsc::channel(4);
+        let mut line = CanLine::new(node, hub, heard);
+        let first: Payload = "100D62F197627574".parse().unwrap();
+        frames.send((node.response_id(), first)).await.unwrap();
+        drop(frames);
+        assert!(matches!(line.hear().await, Err(Gone::Closed)));
+        assert!(sent.try_recv().is_err());
     }
 }
