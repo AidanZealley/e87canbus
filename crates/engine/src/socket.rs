@@ -232,6 +232,7 @@ pub async fn join(sessions: &Path) -> io::Result<Option<Engine>> {
         requests,
         state: state_view,
         trace: trace_view,
+        frames: None,
     }))
 }
 

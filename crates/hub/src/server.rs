@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
 use e87_core::hub::{
-    BusStatus, CLIENT_TIMEOUT_MS, FromHub, HubRole, PROTOCOL, RepeatingFrame, ToHub,
+    BusStatus, CLIENT_TIMEOUT_MS, FASTEST_REPEAT_MS, FromHub, HubRole, PROTOCOL, RepeatingFrame,
+    ToHub,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -19,8 +20,6 @@ use crate::buses::{Buses, Received};
 const FLUSH: Duration = Duration::from_millis(16);
 /// Messages a slow client may fall behind by before it starts losing frames.
 const CLIENT_BACKLOG: usize = 256;
-/// The fastest anything in the car repeats is every 10 ms.
-const FASTEST_REPEAT_MS: u32 = 5;
 
 pub struct Identity {
     pub name: String,

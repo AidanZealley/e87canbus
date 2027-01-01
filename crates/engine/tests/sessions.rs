@@ -232,6 +232,17 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
     at(Access::Modules).await;
     refused(agent.run(repeat(ping)).await);
     person.run(approve(vec![ping, pong])).await.unwrap();
+    for handle in [&person, &agent] {
+        let frames = vec![RepeatingFrame {
+            frame: ping,
+            every_ms: 1,
+        }];
+        let too_fast = handle.run(Command::SetRepeating { frames }).await;
+        assert!(matches!(too_fast, Err(CommandError::Failed(_))));
+        let state = person.state().borrow().clone();
+        let approved = &state.session.as_ref().unwrap().approved;
+        assert!(state.repeating.is_empty() && approved.iter().all(|it| it.every_ms.is_none()));
+    }
     agent.run(repeat(ping)).await.unwrap();
     assert!(sending().await);
 
