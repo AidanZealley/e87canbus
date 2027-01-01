@@ -1715,6 +1715,9 @@ dependencies = [
  "clap",
  "e87-core",
  "e87-engine",
+ "e87-hub",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

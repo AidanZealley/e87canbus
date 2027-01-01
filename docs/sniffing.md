@@ -1,0 +1,117 @@
+# Finding messages together
+
+A person in the car and an agent in a terminal share one session. The person presses things and
+answers on screen. The agent asks, compares and records. Both see the same traffic, markers,
+highlights and known messages.
+
+## Starting
+
+1. Plug the hub into the laptop and open the app. Wait for it to name the hub.
+2. Start your agent in the `e87canbus` folder and tell it what you want to find. Asking it to read
+   this page and `e87 help` is enough introduction.
+3. Keep the car's state steady. Ignition on with the engine off is best, because fewer values move.
+
+Listening is electrically silent, so the hub cannot affect the car until you allow sending.
+
+To try this without a car, run `cargo run -p e87-hub -- --simulate` first. Without the app, leave
+`e87 serve` running instead. Nobody can answer requests then, so the agent asks in the conversation
+and uses `e87 mark "held DTC" --seconds 3` while you do it.
+
+If `e87` is not installed, `cargo run -q -p e87-cli --` does the same. `cargo install --path
+crates/cli` installs it.
+
+## For the person
+
+- **Mark as you press.** Hold the marker for as long as you hold the button. Being half a second
+  early or late is fine.
+- **Three tries, a few seconds apart.** One try proves little, because something else always changes.
+- **Do the same thing each time,** and touch nothing else.
+- **Say what really happened.** If a try went wrong, answer "no" and say why.
+
+## For the agent
+
+Start with `e87 status`. Then, for each question:
+
+1. **Get quiet time.** Ask for 15 seconds with nothing touched. This is how noise is recognised.
+2. **Ask for three tries** of one exact action with `e87 ask`. Say how long to hold it. The command
+   returns when the person answers, and lists their tries.
+3. **Run `e87 compare`.** It lists the ids that changed in every try and would not have by chance.
+4. **Check the best candidate** with `e87 history ID --entries REQUEST`. The data should change just
+   after each press and again at each release.
+5. **Try to prove it wrong.** Ask for a similar action that should not change it, such as a
+   neighbouring button.
+6. **Record it** with `e87 finding`, and `e87 highlight` it so the person can watch it live.
+
+Ask for one thing at a time, in words that need no CAN knowledge. The person may be in a dark car
+with one hand free.
+
+### Reading a comparison
+
+```text
+Tries: 5 (+21.40s for 2.1 s), 6 (+25.02s for 1.9 s), 7 (+29.11s for 2.0 s). Compared with 46.2 s nearby.
+kcan:0x316 DTC button (never otherwise)
+    byte 0 mask 01: 00→01→00, 00→01→00, 00→01→00
+ptcan:0x19E unknown (2 times otherwise)
+    byte 1 mask 04: 00→04 stayed, 04→00 stayed, 00→04 stayed
+41 other ids changed as they always do.
+```
+
+- `00→01→00` changed and went back, like a button being held.
+- `00→04 stayed` changed and remained, like a mode being switched. Alternating values mean a toggle.
+- "only sent during the tries" means the id is silent until something happens.
+- Ids that also change at other times come last and need more doubt.
+
+When nothing is found:
+
+- Look at `e87 compare --all` in case the signal shares an id that is always changing.
+- Ask for longer holds. An id sent once a second can miss a short press.
+- Check `e87 status` for lost frames.
+- Consider that the action may not appear on CAN. Some switches are wired straight to what they work.
+
+### Adding a known message
+
+`e87 message save` reads the same TOML as `car/messages.toml`:
+
+```sh
+e87 message save <<'END'
+[[message]]
+bus = "kcan"
+id = "0x316"
+name = "DTC button"
+confidence = "likely"
+notes = "Bit 0 is set while the button is held."
+evidence = ["2027-01-02-dtc-button"]
+
+[[message.signal]]
+name = "Held"
+start = 0
+length = 1
+END
+```
+
+| Confidence | Use it when |
+|---|---|
+| `reported` | It was published for a related car. Link to where |
+| `likely` | It was seen on this car. Name the session as evidence |
+| `confirmed` | It was repeated on this car and the person agrees |
+
+### Sending
+
+Only a person can allow sending on a bus, and an agent can send only exact frames they approved.
+
+```sh
+e87 ask "May I send this? It asks the pad for its version and changes nothing" --send kcan:711#0322F197
+e87 send kcan:711#0322F197
+```
+
+Explain what each frame should do and what could go wrong before asking. `e87 quiet` stops all
+sending at once. Never work around a refusal.
+
+## Afterwards
+
+Each session is a folder in `sessions/`, which Git ignores because **recordings can contain the
+car's VIN**. Never commit one or paste raw frames from one into a public place. `frames.log` opens in
+SavvyCAN and anything else that reads candump logs.
+
+`e87 sessions` lists them, and `log`, `compare` and `history` take `--session NAME`, so an old
+recording can answer a new question without the car.
