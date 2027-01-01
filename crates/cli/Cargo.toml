@@ -1,0 +1,21 @@
+[package]
+name = "e87-cli"
+description = "The e87 command, for people and agents."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+e87-core.workspace = true
+e87-engine.workspace = true
+tokio.workspace = true
+
+[[bin]]
+name = "e87"
+path = "src/main.rs"

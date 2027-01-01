@@ -1,0 +1,330 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+use e87_core::can::{Access, Bus, Frame, TimedFrame};
+use e87_core::hub::{BusStatus, CLIENT_TIMEOUT_MS, FromHub, HubRole, PROTOCOL, ToHub};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+use tokio::time::{interval, timeout};
+
+use crate::buses::{Buses, Received};
+
+/// How often frames are passed on. Below one screen refresh at 60 Hz it gains nothing.
+const FLUSH: Duration = Duration::from_millis(16);
+/// Messages a slow client may fall behind by before it starts losing frames.
+const CLIENT_BACKLOG: usize = 256;
+
+pub struct Identity {
+    pub name: String,
+    pub role: HubRole,
+}
+
+type ClientId = u64;
+/// One encoded line, shared by every client it goes to.
+type Outgoing = Arc<str>;
+
+enum Event {
+    Joined(ClientId, String, mpsc::Sender<Outgoing>),
+    Asked(ClientId, ToHub),
+    Left(ClientId),
+}
+
+/// Runs until the listener fails or the buses stop.
+pub async fn serve(
+    listener: TcpListener,
+    identity: Identity,
+    buses: impl Buses,
+    mut received: Received,
+) -> io::Result<()> {
+    let (events, mut inbox) = mpsc::channel(256);
+    let mut hub = Hub::new(identity, buses);
+    let mut flush = interval(FLUSH);
+    let mut status = interval(Duration::from_secs(1));
+    let mut next_client = 0;
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
+                next_client += 1;
+                tokio::spawn(client(next_client, stream, events.clone()));
+            }
+            Some(event) = inbox.recv() => hub.handle(event),
+            frame = received.recv() => match frame {
+                Some(frame) => hub.seen(frame),
+                None => return Ok(()),
+            },
+            _ = flush.tick() => hub.flush(),
+            _ = status.tick() => hub.publish_buses(),
+        }
+    }
+}
+
+struct Client {
+    name: String,
+    outgoing: mpsc::Sender<Outgoing>,
+}
+
+/// Who may send on a bus. `holder` is set exactly when access is above `Listen`.
+#[derive(Default)]
+struct Grant {
+    holder: Option<(ClientId, Access)>,
+    received: u64,
+    sent: u64,
+    /// Frames lost on the way to slow clients.
+    dropped: u64,
+}
+
+impl Grant {
+    fn access(&self) -> Access {
+        self.holder.map_or(Access::Listen, |(_, access)| access)
+    }
+}
+
+struct Hub<B> {
+    identity: Identity,
+    buses: B,
+    clients: BTreeMap<ClientId, Client>,
+    grants: BTreeMap<Bus, Grant>,
+    pending: Vec<TimedFrame>,
+}
+
+impl<B: Buses> Hub<B> {
+    fn new(identity: Identity, buses: B) -> Self {
+        Self {
+            identity,
+            buses,
+            clients: BTreeMap::new(),
+            grants: Bus::ALL.map(|bus| (bus, Grant::default())).into(),
+            pending: Vec::new(),
+        }
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Joined(id, name, outgoing) => {
+                self.clients.insert(id, Client { name, outgoing });
+                self.tell(
+                    id,
+                    &FromHub::Welcome {
+                        protocol: PROTOCOL,
+                        version: env!("CARGO_PKG_VERSION").into(),
+                        name: self.identity.name.clone(),
+                        role: self.identity.role,
+                    },
+                );
+                self.publish_buses();
+            }
+            Event::Left(id) => {
+                self.clients.remove(&id);
+                for bus in Bus::ALL {
+                    if self.holds(id, bus) {
+                        self.release(bus);
+                    }
+                }
+                self.publish_buses();
+            }
+            Event::Asked(id, request) => {
+                if let Err(reason) = self.fulfil(id, request) {
+                    self.tell(id, &FromHub::Refused { reason });
+                }
+            }
+        }
+    }
+
+    fn fulfil(&mut self, id: ClientId, request: ToHub) -> Result<(), String> {
+        match request {
+            ToHub::Hello { .. } => Err("already connected".into()),
+            ToHub::Ping => {
+                self.tell(id, &FromHub::Pong);
+                Ok(())
+            }
+            ToHub::SetAccess { bus, access } => self.set_access(id, bus, access),
+            ToHub::Send { frames } => self.send(id, &frames),
+            ToHub::SetRepeating { .. } => Err("repeating frames are not available yet".into()),
+        }
+    }
+
+    fn set_access(&mut self, id: ClientId, bus: Bus, access: Access) -> Result<(), String> {
+        if access > bus.highest_access() {
+            return Err(format!("{} is read-only", bus.label()));
+        }
+        if let Some((holder, _)) = self.grants[&bus].holder.filter(|(holder, _)| *holder != id) {
+            return Err(format!(
+                "{} is already in use by {}",
+                bus.label(),
+                self.clients[&holder].name
+            ));
+        }
+        if access == Access::Listen {
+            self.release(bus);
+        } else {
+            self.buses.set_access(bus, access)?;
+            self.grant(bus).holder = Some((id, access));
+        }
+        self.publish_buses();
+        Ok(())
+    }
+
+    /// Checks every frame before sending any, so a refused request has no effect.
+    fn send(&mut self, id: ClientId, frames: &[Frame]) -> Result<(), String> {
+        for frame in frames {
+            if !self.holds(id, frame.bus) {
+                return Err(format!("sending is off for {}", frame.bus.label()));
+            }
+            if !self.grants[&frame.bus].access().permits(frame.id) {
+                return Err(format!(
+                    "{} is one of the car's ids, and only module ids are allowed on {}",
+                    frame.id,
+                    frame.bus.label()
+                ));
+            }
+        }
+        frames.iter().try_for_each(|frame| self.buses.send(*frame))
+    }
+
+    fn holds(&self, id: ClientId, bus: Bus) -> bool {
+        self.grants[&bus]
+            .holder
+            .is_some_and(|(holder, _)| holder == id)
+    }
+
+    fn release(&mut self, bus: Bus) {
+        self.grant(bus).holder = None;
+        if let Err(error) = self.buses.set_access(bus, Access::Listen) {
+            eprintln!("could not return {bus} to listen-only: {error}");
+        }
+    }
+
+    fn grant(&mut self, bus: Bus) -> &mut Grant {
+        self.grants.entry(bus).or_default()
+    }
+
+    fn seen(&mut self, frame: TimedFrame) {
+        let grant = self.grant(frame.frame.bus);
+        if frame.sent {
+            grant.sent += 1;
+        } else {
+            grant.received += 1;
+        }
+        self.pending.push(frame);
+    }
+
+    fn flush(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let frames = std::mem::take(&mut self.pending);
+        let mut lost = 0;
+        let message = encode(&FromHub::Frames {
+            frames: frames.clone(),
+        });
+        for client in self.clients.values() {
+            if client.outgoing.try_send(message.clone()).is_err() {
+                lost += 1;
+            }
+        }
+        if lost > 0 {
+            for frame in frames {
+                self.grant(frame.frame.bus).dropped += lost;
+            }
+        }
+    }
+
+    fn publish_buses(&mut self) {
+        let buses = Bus::ALL
+            .into_iter()
+            .map(|bus| {
+                let health = self.buses.health(bus);
+                let grant = &self.grants[&bus];
+                BusStatus {
+                    bus,
+                    link: health.link,
+                    access: grant.access(),
+                    held_by: grant
+                        .holder
+                        .and_then(|(id, _)| self.clients.get(&id))
+                        .map(|client| client.name.clone()),
+                    received: grant.received,
+                    sent: grant.sent,
+                    errors: health.errors,
+                    dropped: health.dropped + grant.dropped,
+                }
+            })
+            .collect();
+        let message = encode(&FromHub::Buses { buses });
+        for client in self.clients.values() {
+            // A full client gets the next one, a second later.
+            let _ = client.outgoing.try_send(message.clone());
+        }
+    }
+
+    fn tell(&self, id: ClientId, message: &FromHub) {
+        if let Some(client) = self.clients.get(&id) {
+            let _ = client.outgoing.try_send(encode(message));
+        }
+    }
+}
+
+fn encode(message: &FromHub) -> Outgoing {
+    let mut line = serde_json::to_string(message).expect("hub messages always serialise");
+    line.push('\n');
+    line.into()
+}
+
+async fn client(id: ClientId, stream: TcpStream, events: mpsc::Sender<Event>) {
+    // Small messages matter more than throughput here.
+    let _ = stream.set_nodelay(true);
+    let (reader, writer) = stream.into_split();
+    let (outgoing, queue) = mpsc::channel(CLIENT_BACKLOG);
+    let writing = tokio::spawn(write(writer, queue));
+    if let Err(error) = read(id, reader, outgoing, &events).await {
+        eprintln!("client {id}: {error}");
+    }
+    let _ = events.send(Event::Left(id)).await;
+    writing.abort();
+}
+
+async fn write(mut writer: OwnedWriteHalf, mut queue: mpsc::Receiver<Outgoing>) {
+    while let Some(line) = queue.recv().await {
+        if writer.write_all(line.as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Returns when the client hangs up, goes quiet or breaks the protocol.
+async fn read(
+    id: ClientId,
+    reader: OwnedReadHalf,
+    outgoing: mpsc::Sender<Outgoing>,
+    events: &mpsc::Sender<Event>,
+) -> io::Result<()> {
+    let mut lines = BufReader::new(reader).lines();
+    let quiet = Duration::from_millis(CLIENT_TIMEOUT_MS);
+    let mut greeting = Some(outgoing);
+    while let Some(line) = timeout(quiet, lines.next_line()).await?? {
+        let message = serde_json::from_str(&line)?;
+        let event = match (greeting.take(), message) {
+            (Some(outgoing), ToHub::Hello { protocol, client }) => {
+                if protocol != PROTOCOL {
+                    let reason = format!("this hub speaks protocol {PROTOCOL}, not {protocol}");
+                    let _ = outgoing.send(encode(&FromHub::Refused { reason })).await;
+                    // Let the writer deliver the reason before the connection closes.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    return Ok(());
+                }
+                Event::Joined(id, client, outgoing)
+            }
+            (Some(_), _) => return Err(io::Error::other("the first message must be hello")),
+            (None, message) => Event::Asked(id, message),
+        };
+        if events.send(event).await.is_err() {
+            return Ok(());
+        }
+    }
+    Ok(())
+}

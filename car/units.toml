@@ -1,0 +1,56 @@
+# The car's own control units, for the network map. Addresses are reported for the E9x and not
+# yet checked on this car. A unit is shown as awake once its network message has been seen.
+
+[[unit]]
+key = "jbe"
+name = "Junction box"
+buses = ["kcan", "ptcan", "fcan"]
+address = 0x00
+
+[[unit]]
+key = "acsm"
+name = "Airbags"
+buses = ["kcan"]
+address = 0x01
+
+[[unit]]
+key = "szl"
+name = "Steering column switches"
+buses = ["ptcan", "fcan"]
+address = 0x02
+
+[[unit]]
+key = "dme"
+name = "Engine"
+buses = ["ptcan"]
+address = 0x12
+
+[[unit]]
+key = "dsc"
+name = "Stability control"
+buses = ["ptcan", "fcan"]
+address = 0x29
+
+[[unit]]
+key = "cas"
+name = "Car access"
+buses = ["kcan"]
+address = 0x40
+
+[[unit]]
+key = "kombi"
+name = "Instrument cluster"
+buses = ["kcan"]
+address = 0x60
+
+[[unit]]
+key = "frm"
+name = "Lights and footwell"
+buses = ["kcan"]
+address = 0x72
+
+[[unit]]
+key = "ihka"
+name = "Climate control"
+buses = ["kcan"]
+address = 0x78

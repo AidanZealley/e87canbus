@@ -1,0 +1,56 @@
+key = "button-pad"
+name = "Button pad"
+description = "Sixteen lit buttons that each send K-CAN messages."
+type = 1
+node = 1
+
+[[setting]]
+id = 0x0100
+key = "brightness"
+name = "Brightness"
+description = "Capped at half until the full-white current has been measured."
+kind = "number"
+encoding = "u8"
+min = 0
+max = 128
+default = 64
+
+[[setting]]
+id = 0x0200
+key = "button"
+name = "Button"
+count = 16
+kind = "button"
+
+[[reading]]
+id = 0x0300
+key = "uptime"
+name = "Uptime"
+kind = "number"
+encoding = "u32"
+unit = "s"
+min = 0
+max = 4294967295
+
+[[reading]]
+id = 0x0301
+key = "supply"
+name = "Supply voltage"
+kind = "number"
+encoding = "u16"
+scale = 0.01
+unit = "V"
+min = 0
+max = 40
+
+[[fault]]
+bit = 0
+name = "Buttons not found"
+
+[[fault]]
+bit = 1
+name = "CAN bus problem"
+
+[[fault]]
+bit = 2
+name = "Saved settings were damaged, so defaults are in use"

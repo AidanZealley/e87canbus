@@ -1,0 +1,33 @@
+# Working in this repository
+
+Read [docs/architecture.md](docs/architecture.md) first. It says who owns each piece of state and
+lists rules that protect the car. A change that breaks one of those rules is wrong even if it works.
+
+## Commands
+
+```sh
+cargo test                                  # everything except the app; seconds
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all
+cargo test -p e87-app                       # the first app build takes several minutes
+scripts/screenshot-app.sh out.png           # see the app without a screen
+cargo run -p e87-hub -- --simulate          # traffic without a car
+```
+
+## Conventions
+
+- `crates/core` is pure data and functions. No sockets, files, clocks or threads.
+- Only the engine writes `car/` and `sessions/`, and only its one task changes state.
+- Represent each situation as one enum, not several flags that must agree.
+- Wire formats have a fixed-bytes test in Rust. Firmware tests use the same bytes.
+- Check whether a dependency already does something before writing it, and read its real source or
+  docs before calling it.
+- Comments explain why. Names and types explain what.
+
+## Facts about the car
+
+Nothing is true of this car until it has been recorded on this car. New entries in
+`car/messages.toml` start as `reported`, with a link to where they came from.
+
+This repository is public. Recordings can contain the VIN, so `sessions/` is ignored. Never commit a
+recording, VIN, key or personal detail.

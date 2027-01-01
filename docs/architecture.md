@@ -1,0 +1,83 @@
+# Architecture
+
+```text
+ laptop                                     car or bench
+┌──────────────────────────────┐   USB-C   ┌─────────────┐  K-CAN   ┌──────────────┐
+│ app ─┐                       │◄─────────►│ hub (Pi 4)  │◄────────►│ button pad   │
+│      ├─ engine               │  network  │             │  PT-CAN  │ steering     │
+│ e87 ─┘    │                  │           │             │◄───────  │ car's units  │
+│           └─ car/, sessions/ │           └─────────────┘  F-CAN   └──────────────┘
+│                              │   USB serial, one module at a time        ▲
+│                              │◄──────────────────────────────────────────┘
+└──────────────────────────────┘
+```
+
+A module works with the hub and laptop unplugged. The hub works with no modules fitted.
+
+## Who owns what
+
+Every piece of state has one writer. Everything else reads it or asks the owner to change it.
+
+| State | Owner | Notes |
+|---|---|---|
+| A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
+| Who may send on a bus | The hub | Belongs to one connection and ends with it |
+| Live traffic, known messages, the open session | The engine | One task. The app and `e87` both send it commands |
+| `car/` and `sessions/` files | The engine | Nothing else writes them while it is running |
+| Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
+
+## Rules that must always hold
+
+1. Every hub bus and every module starts at `listen`, which is electrically silent.
+2. F-CAN is never above `listen`.
+3. A hub returns to `listen` when the client that asked for more goes away, for any reason.
+4. A hub wired into the car never imitates the car's own units with repeating frames.
+5. Steering assistance is off unless road speed is current and plausible.
+6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
+7. Lost frames are counted and shown, never hidden.
+
+`Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
+acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
+units act on.
+
+## Module ids on K-CAN
+
+Each module type has a node number from 1 to 15 and four ids:
+
+| Id | Direction | Use |
+|---|---|---|
+| `0x700 + node` | From the module | Announcement, once a second |
+| `0x710 + node` | To the module | UDS requests over ISO-TP |
+| `0x720 + node` | From the module | UDS responses over ISO-TP |
+| `0x730 + node` | To the module | One-frame commands, such as from a button |
+
+No published E9x message uses this range. Confirm that against recordings from this car before a
+module goes above `listen` in it.
+
+## Talking to a module
+
+Settings, readings and faults use four UDS services: read, write, start routine and restart. See
+`crates/core/src/module/uds.rs`.
+
+- A write takes effect immediately and is lost on restart until `save`.
+- `revert` goes back to the saved settings and `defaults` uses the definition file's.
+- Over USB the same messages travel as text lines beside the debug log. See
+  `crates/core/src/module/usb.rs`. One module on a desk needs no hub and no CAN bus.
+- Firmware is flashed over USB only. K-CAN would take several minutes.
+
+An alone-on-the-bench CAN bus needs two active nodes, because something must acknowledge each frame.
+A hub at `listen` does not.
+
+## Adding a module
+
+1. Add `modules/<name>.toml` with a new `type` and `node`.
+2. Write its firmware in `firmware/<name>/`, using the shared library.
+
+The app shows its settings, readings, faults and version with no app changes, and the button pad can
+target its actions. A custom screen is worth building only when the standard one is awkward, as it is
+for the steering curve and button mapping.
+
+## The hub connection
+
+One JSON value per line over TCP, defined in `crates/core/src/hub.rs`. A client says hello, pings
+once a second, and is treated as gone after three seconds of silence.

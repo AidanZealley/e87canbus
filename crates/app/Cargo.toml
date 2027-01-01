@@ -1,0 +1,22 @@
+[package]
+name = "e87-app"
+description = "The desktop app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+e87-core.workspace = true
+e87-engine.workspace = true
+gpui-kit = "1.2"
+tokio.workspace = true
+
+[features]
+# Lets a script or agent click through and screenshot the app. Debug builds only.
+driver = ["gpui-kit/driver"]

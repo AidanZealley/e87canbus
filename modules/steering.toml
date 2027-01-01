@@ -1,0 +1,105 @@
+key = "steering"
+name = "Steering"
+description = "Sets the Servotronic valve's current from road speed."
+type = 2
+node = 2
+
+[[setting]]
+id = 0x0100
+key = "active"
+name = "Active curve"
+kind = "choice"
+default = 0
+options = [
+    { value = 0, name = "Off (heaviest)" },
+    { value = 1, name = "Curve 1" },
+    { value = 2, name = "Curve 2" },
+    { value = 3, name = "Curve 3" },
+]
+
+[[setting]]
+id = 0x0110
+key = "curve"
+name = "Curve"
+count = 3
+kind = "steering-curve"
+# Decoded from E92 M3 "normal" values. See docs/steering.md.
+default = [
+    { kph = 0, milliamps = 799 },
+    { kph = 5, milliamps = 785 },
+    { kph = 15, milliamps = 583 },
+    { kph = 30, milliamps = 477 },
+    { kph = 45, milliamps = 443 },
+    { kph = 60, milliamps = 423 },
+    { kph = 80, milliamps = 386 },
+    { kph = 100, milliamps = 317 },
+    { kph = 120, milliamps = 68 },
+    { kph = 200, milliamps = 0 },
+]
+
+[[reading]]
+id = 0x0300
+key = "speed"
+name = "Road speed"
+kind = "number"
+encoding = "u16"
+scale = 0.1
+unit = "km/h"
+min = 0
+max = 400
+
+[[reading]]
+id = 0x0301
+key = "target"
+name = "Target current"
+kind = "number"
+encoding = "u16"
+unit = "mA"
+min = 0
+max = 2000
+
+[[reading]]
+id = 0x0302
+key = "measured"
+name = "Measured current"
+kind = "number"
+encoding = "u16"
+unit = "mA"
+min = 0
+max = 2000
+
+[[action]]
+key = "off"
+name = "Off"
+data = "0100"
+
+[[action]]
+key = "curve-1"
+name = "Curve 1"
+data = "0101"
+
+[[action]]
+key = "curve-2"
+name = "Curve 2"
+data = "0102"
+
+[[action]]
+key = "curve-3"
+name = "Curve 3"
+data = "0103"
+
+[[fault]]
+bit = 0
+name = "No road speed, so assistance is off"
+
+[[fault]]
+bit = 1
+name = "Valve disconnected"
+
+[[fault]]
+bit = 2
+name = "Valve shorted"
+
+[[fault]]
+bit = 3
+name = "Current does not match the target"

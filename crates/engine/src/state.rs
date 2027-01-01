@@ -1,0 +1,103 @@
+use std::collections::BTreeMap;
+
+use e87_core::action::Action;
+use e87_core::can::{Bus, CanId, TimedFrame};
+use e87_core::catalogue::{Messages, Units};
+use e87_core::hub::{BusStatus, HubRole};
+use e87_core::module::{Announcement, Definition, Node};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub connection: Connection,
+    /// The hub's most recent refusal, until the next command succeeds in reaching it.
+    pub refusal: Option<String>,
+    /// Modules heard since connecting, whether or not they are still there.
+    pub modules: BTreeMap<Node, ModuleSeen>,
+    pub messages: Messages,
+    pub units: Units,
+    /// Everything a button can be pointed at, including other modules' commands.
+    pub actions: Vec<Action>,
+    pub definitions: Vec<Definition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Connection {
+    Disconnected,
+    Connecting {
+        address: String,
+        /// Why the previous attempt failed or the last connection ended.
+        problem: Option<String>,
+    },
+    Connected {
+        address: String,
+        hub: HubInfo,
+        buses: Vec<BusStatus>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubInfo {
+    pub name: String,
+    pub version: String,
+    pub role: HubRole,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleSeen {
+    pub announcement: Announcement,
+    pub online: bool,
+}
+
+/// One row per id, as a sniffer shows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Trace {
+    pub rows: BTreeMap<(Bus, CanId), TraceRow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TraceRow {
+    pub latest: TimedFrame,
+    pub count: u64,
+    /// Smoothed gap between frames. `None` until the second one.
+    pub every_ms: Option<f32>,
+    /// When each byte last changed, in the hub's clock. Zero if it never has.
+    pub changed_us: [u64; 8],
+}
+
+impl Trace {
+    pub(crate) fn record(&mut self, frame: TimedFrame) {
+        let key = (frame.frame.bus, frame.frame.id);
+        let Some(row) = self.rows.get_mut(&key) else {
+            self.rows.insert(
+                key,
+                TraceRow {
+                    latest: frame,
+                    count: 1,
+                    every_ms: None,
+                    changed_us: [0; 8],
+                },
+            );
+            return;
+        };
+        let (before, after) = (row.latest.frame.data, frame.frame.data);
+        for (index, changed) in row.changed_us.iter_mut().enumerate() {
+            if before.as_slice().get(index) != after.as_slice().get(index) {
+                *changed = frame.at_us;
+            }
+        }
+        let gap = frame.at_us.saturating_sub(row.latest.at_us) as f32 / 1000.0;
+        row.every_ms = Some(row.every_ms.map_or(gap, |mean| mean + (gap - mean) * 0.1));
+        row.count += 1;
+        row.latest = frame;
+    }
+}
+
+impl State {
+    pub fn definition(&self, module: &Announcement) -> Option<&Definition> {
+        self.definitions
+            .iter()
+            .find(|definition| definition.module_type == module.module_type)
+    }
+}
