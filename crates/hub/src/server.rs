@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
 use e87_core::hub::{BusStatus, CLIENT_TIMEOUT_MS, FromHub, HubRole, PROTOCOL, ToHub};
@@ -66,6 +66,8 @@ pub async fn serve(
 struct Client {
     name: String,
     outgoing: mpsc::Sender<Outgoing>,
+    /// Frames this client missed by falling behind.
+    missed: BTreeMap<Bus, u64>,
 }
 
 /// Who may send on a bus. `holder` is set exactly when access is above `Listen`.
@@ -74,8 +76,6 @@ struct Grant {
     holder: Option<(ClientId, Access)>,
     received: u64,
     sent: u64,
-    /// Frames lost on the way to slow clients.
-    dropped: u64,
 }
 
 impl Grant {
@@ -106,7 +106,12 @@ impl<B: Buses> Hub<B> {
     fn handle(&mut self, event: Event) {
         match event {
             Event::Joined(id, name, outgoing) => {
-                self.clients.insert(id, Client { name, outgoing });
+                let client = Client {
+                    name,
+                    outgoing,
+                    missed: BTreeMap::new(),
+                };
+                self.clients.insert(id, client);
                 self.tell(
                     id,
                     &FromHub::Welcome {
@@ -114,6 +119,7 @@ impl<B: Buses> Hub<B> {
                         version: env!("CARGO_PKG_VERSION").into(),
                         name: self.identity.name.clone(),
                         role: self.identity.role,
+                        now_us: now_us(),
                     },
                 );
                 self.publish_buses();
@@ -218,24 +224,20 @@ impl<B: Buses> Hub<B> {
             return;
         }
         let frames = std::mem::take(&mut self.pending);
-        let mut lost = 0;
         let message = encode(&FromHub::Frames {
             frames: frames.clone(),
         });
-        for client in self.clients.values() {
+        for client in self.clients.values_mut() {
             if client.outgoing.try_send(message.clone()).is_err() {
-                lost += 1;
-            }
-        }
-        if lost > 0 {
-            for frame in frames {
-                self.grant(frame.frame.bus).dropped += lost;
+                for frame in &frames {
+                    *client.missed.entry(frame.frame.bus).or_default() += 1;
+                }
             }
         }
     }
 
     fn publish_buses(&mut self) {
-        let buses = Bus::ALL
+        let buses: Vec<BusStatus> = Bus::ALL
             .into_iter()
             .map(|bus| {
                 let health = self.buses.health(bus);
@@ -251,14 +253,17 @@ impl<B: Buses> Hub<B> {
                     received: grant.received,
                     sent: grant.sent,
                     errors: health.errors,
-                    dropped: health.dropped + grant.dropped,
+                    dropped: health.dropped,
                 }
             })
             .collect();
-        let message = encode(&FromHub::Buses { buses });
         for client in self.clients.values() {
+            let mut buses = buses.clone();
+            for status in &mut buses {
+                status.dropped += client.missed.get(&status.bus).copied().unwrap_or_default();
+            }
             // A full client gets the next one, a second later.
-            let _ = client.outgoing.try_send(message.clone());
+            let _ = client.outgoing.try_send(encode(&FromHub::Buses { buses }));
         }
     }
 
@@ -267,6 +272,12 @@ impl<B: Buses> Hub<B> {
             let _ = client.outgoing.try_send(encode(message));
         }
     }
+}
+
+/// Must be the clock that frames are stamped with.
+fn now_us() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_micros() as u64
 }
 
 fn encode(message: &FromHub) -> Outgoing {

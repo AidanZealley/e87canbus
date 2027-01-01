@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod can;
+pub mod candump;
 pub mod catalogue;
 pub mod hub;
 pub mod module;

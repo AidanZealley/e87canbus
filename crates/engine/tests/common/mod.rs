@@ -1,21 +1,31 @@
 //! A simulated hub and an engine, talking over a real socket.
 
+// Each test file uses a different part of this.
+#![allow(dead_code)]
+
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use e87_core::can::{Bus, CanId, Frame};
 use e87_core::hub::HubRole;
 use e87_engine::{Command, Connection, Engine, Project, State};
+use e87_hub::buses::{Buses, Received};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
 pub async fn hub() -> String {
+    let (buses, received) = Simulated::start();
+    hub_with(buses, received).await
+}
+
+pub async fn hub_with(buses: impl Buses, received: Received) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let (buses, received) = Simulated::start();
     let identity = Identity {
         name: "Test hub".into(),
         role: HubRole::Simulated,
@@ -24,12 +34,34 @@ pub async fn hub() -> String {
     address
 }
 
-pub fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+/// A fresh copy of the repository's data files, so tests can write and run side by side.
+pub fn project_folder() -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("project-{}-{number}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for folder in ["car", "modules"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        for entry in fs::read_dir(repository.join(folder)).unwrap() {
+            let file = entry.unwrap();
+            fs::copy(file.path(), root.join(folder).join(file.file_name())).unwrap();
+        }
+    }
+    root
+}
+
+pub fn engine() -> Engine {
+    Engine::start(Project::open(project_folder()).unwrap())
 }
 
 pub async fn connected(address: &str) -> Engine {
-    let engine = Engine::start(Project::open(repository()).unwrap());
+    connected_in(&project_folder(), address).await
+}
+
+pub async fn connected_in(root: &Path, address: &str) -> Engine {
+    let engine = Engine::start(Project::open(root).unwrap());
     let address = address.to_owned();
     engine.run(Command::Connect { address }).await.unwrap();
     until(&engine, |state| bus(state, Bus::Kcan).is_some()).await;

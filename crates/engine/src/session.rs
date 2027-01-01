@@ -11,6 +11,9 @@ pub struct Session {
     pub frames: u64,
     /// Frames known to be missing from the session. Never hidden from the user.
     pub lost: u64,
+    /// Why frames are being lost right now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
     /// The exact frames an agent may send while access allows it. Ends with the session.
     #[serde(default)]
     pub approved: Vec<Frame>,

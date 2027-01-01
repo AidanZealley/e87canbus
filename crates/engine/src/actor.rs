@@ -1,16 +1,19 @@
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::{FromHub, ToHub};
+use e87_core::hub::{BusStatus, FromHub, ToHub};
 use e87_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
+use crate::clock::now_us;
 use crate::link::{Link, LinkEvent};
 use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Modules, Sessions};
 use crate::project::Project;
+use crate::recording::{self, Recording};
 use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
 use crate::state::{Connection, HubInfo, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
@@ -18,6 +21,10 @@ use crate::{Command, CommandError, Done, Engine, Reply, Request};
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
 
 pub fn start(project: Project) -> Engine {
+    let sessions = recording::list(&project.sessions()).unwrap_or_else(|error| {
+        eprintln!("could not list sessions: {error}");
+        Vec::new()
+    });
     let (requests, inbox) = mpsc::channel(64);
     let (state, state_view) = watch::channel(Arc::new(State {
         connection: Connection::Disconnected,
@@ -29,7 +36,7 @@ pub fn start(project: Project) -> Engine {
         actions: project.actions.clone(),
         definitions: project.definitions.clone(),
         session: None,
-        sessions: Vec::new(),
+        sessions,
         highlights: BTreeSet::new(),
     }));
     let (trace, trace_view) = watch::channel(Arc::default());
@@ -44,6 +51,7 @@ pub fn start(project: Project) -> Engine {
     let actor = Actor {
         modules: Sessions::new(project.definitions.clone().into(), project.firmware()),
         project,
+        recording: None,
         link: None,
         latest: Trace::default(),
         trace_changed: false,
@@ -57,6 +65,8 @@ pub fn start(project: Project) -> Engine {
 
 struct Actor {
     project: Project,
+    /// The open session. [`State`] holds a copy of what it says.
+    recording: Option<Recording>,
     link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
     modules: Sessions,
     latest: Trace,
@@ -104,7 +114,7 @@ impl Actor {
         let at_us = now_us();
         match command {
             Command::Connect { address } => {
-                self.forget_hub();
+                self.forget_hub("switching to another");
                 self.link = Some(Link::open(address.clone(), "e87".into()));
                 self.change(|state| {
                     state.connection = Connection::Connecting {
@@ -116,7 +126,7 @@ impl Actor {
             }
             Command::Disconnect => {
                 self.link = None;
-                self.forget_hub();
+                self.forget_hub("disconnected on request");
                 self.change(|state| state.connection = Connection::Disconnected);
                 Ok(Done::Done)
             }
@@ -140,17 +150,7 @@ impl Actor {
                 Ok(Done::Done)
             }
             Command::StartSession { title, goal } => self.start_session(title, goal, at_us),
-            Command::EndSession => {
-                let ended = self.in_session(|session| {
-                    session.end(at_us);
-                    Ok(session.info.clone())
-                })?;
-                self.change(|state| {
-                    state.session = None;
-                    state.sessions[0] = ended;
-                });
-                Ok(Done::Done)
-            }
+            Command::EndSession => self.end_session(at_us),
             Command::Mark {
                 label,
                 ask,
@@ -314,55 +314,79 @@ impl Actor {
         goal: String,
         at_us: u64,
     ) -> Result<Done, CommandError> {
-        let state = self.state.borrow();
-        if let Some(open) = &state.session {
-            let problem = format!("end {:?} first", open.info.title);
+        if let Some(open) = &self.recording {
+            let problem = format!("end {:?} first", open.session().info.title);
             return Err(CommandError::Failed(problem));
         }
         let date = jiff::Zoned::now().date().to_string();
         let first_choice = folder_name(&date, &title);
-        let name = (1..)
-            .map(|attempt| match attempt {
-                1 => first_choice.clone(),
-                _ => format!("{first_choice}-{attempt}"),
-            })
-            .find(|name| state.sessions.iter().all(|session| session.name != *name))
-            .expect("there is always another number");
-        drop(state);
-        let info = SessionInfo {
-            name,
+        let mut info = SessionInfo {
+            name: first_choice.clone(),
             title,
             goal,
             started_us: at_us,
             ended_us: None,
         };
+        let mut attempt = 1;
+        let recording = loop {
+            match Recording::start(&self.project.sessions(), info.clone()) {
+                Ok(recording) => break recording,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    info.name = format!("{first_choice}-{attempt}");
+                }
+                Err(error) => return Err(CommandError::Failed(error.to_string())),
+            }
+        };
+        self.recording = Some(recording);
+        self.change(|state| state.sessions.insert(0, info));
+        let source = match &self.state.borrow().connection {
+            Connection::Connected { hub, .. } => hub.to_string(),
+            _ => "nothing yet: no hub is connected".into(),
+        };
+        self.note(format!("Recording from {source}"));
+        Ok(Done::Done)
+    }
+
+    fn end_session(&mut self, at_us: u64) -> Result<Done, CommandError> {
+        let ended = self.in_session(|session| {
+            session.end(at_us);
+            Ok(session.info.clone())
+        })?;
+        self.recording = None;
         self.change(|state| {
-            state.sessions.insert(0, info.clone());
-            state.session = Some(Session {
-                info,
-                frames: 0,
-                lost: 0,
-                approved: Vec::new(),
-                entries: Vec::new(),
-            });
+            state.session = None;
+            state.sessions[0] = ended;
         });
         Ok(Done::Done)
     }
 
-    fn add_entry(&self, at_us: u64, by: Author, what: What) -> Result<Done, CommandError> {
+    fn add_entry(&mut self, at_us: u64, by: Author, what: What) -> Result<Done, CommandError> {
         self.in_session(|session| Ok(Done::Added(session.add(at_us, by, what))))
     }
 
-    /// Changes the open session, or leaves it untouched when `edit` fails.
+    /// Changes the open session, or leaves it untouched when `edit` or saving fails.
     fn in_session<T>(
-        &self,
+        &mut self,
         edit: impl FnOnce(&mut Session) -> Result<T, String>,
     ) -> Result<T, CommandError> {
-        let mut session = self.state.borrow().session.clone();
-        let open = session.as_mut().ok_or(CommandError::NoSession)?;
-        let result = edit(open).map_err(CommandError::Failed)?;
-        self.change(|state| state.session = session);
+        let recording = self.recording.as_mut().ok_or(CommandError::NoSession)?;
+        let result = recording.edit(edit).map_err(CommandError::Failed)?;
+        self.publish_session();
         Ok(result)
+    }
+
+    fn publish_session(&self) {
+        let session = self.recording.as_ref().map(|it| it.session().clone());
+        self.change(|state| state.session = session);
+    }
+
+    /// Notes something the engine noticed, when a session is open to note it in.
+    fn note(&mut self, text: String) {
+        match self.add_entry(now_us(), Author::Engine, What::Note { text }) {
+            Ok(_) | Err(CommandError::NoSession) => {}
+            Err(error) => eprintln!("could not add a note: {error}"),
+        }
     }
 
     fn ask(&mut self, request: ToHub) -> Result<Done, CommandError> {
@@ -392,7 +416,7 @@ impl Actor {
     fn heard(&mut self, event: LinkEvent) {
         match event {
             LinkEvent::Lost(problem) => {
-                self.forget_hub();
+                self.forget_hub(&problem);
                 self.change(|state| {
                     if let Connection::Connecting { address, .. }
                     | Connection::Connected { address, .. } = &state.connection
@@ -409,24 +433,24 @@ impl Actor {
                 name,
                 role,
                 ..
-            }) => self.change(|state| {
-                if let Connection::Connecting { address, .. } = &state.connection {
-                    state.connection = Connection::Connected {
-                        address: address.clone(),
-                        hub: HubInfo {
-                            name,
-                            version,
-                            role,
-                        },
-                        buses: Vec::new(),
-                    };
-                }
-            }),
-            LinkEvent::Heard(FromHub::Buses { buses: latest }) => self.change(|state| {
-                if let Connection::Connected { buses, .. } = &mut state.connection {
-                    *buses = latest;
-                }
-            }),
+            }) => {
+                let hub = HubInfo {
+                    name,
+                    version,
+                    role,
+                };
+                self.note(format!("Recording from {hub}"));
+                self.change(|state| {
+                    if let Connection::Connecting { address, .. } = &state.connection {
+                        state.connection = Connection::Connected {
+                            address: address.clone(),
+                            hub,
+                            buses: Vec::new(),
+                        };
+                    }
+                });
+            }
+            LinkEvent::Heard(FromHub::Buses { buses }) => self.heard_status(buses),
             LinkEvent::Heard(FromHub::Refused { reason }) => {
                 self.change(|state| state.refusal = Some(reason));
             }
@@ -435,7 +459,33 @@ impl Actor {
         }
     }
 
+    /// Arrives about once a second, which is also how often the session's counts are shown.
+    fn heard_status(&mut self, latest: Vec<BusStatus>) {
+        let mut lost = Vec::new();
+        self.change(|state| {
+            if let Connection::Connected { buses, .. } = &mut state.connection {
+                for (before, now) in buses.iter().zip(&latest) {
+                    let more = now.dropped.saturating_sub(before.dropped);
+                    if more > 0 {
+                        lost.push((now.bus, more));
+                    }
+                }
+                *buses = latest;
+            }
+        });
+        let frames = lost.iter().map(|(_, frames)| frames).sum();
+        let new_trouble = self.recording.as_mut().is_some_and(|it| it.lost(frames));
+        if new_trouble {
+            let buses: Vec<_> = lost.iter().map(|(bus, _)| bus.label()).collect();
+            self.note(format!("Started losing frames on {}", buses.join(" and ")));
+        }
+        self.publish_session();
+    }
+
     fn record(&mut self, frames: Vec<TimedFrame>) {
+        if let Some(recording) = &mut self.recording {
+            recording.record(&frames);
+        }
         for frame in &frames {
             self.latest.record(*frame);
             if let Some((link, _)) = &self.link
@@ -457,7 +507,13 @@ impl Actor {
     }
 
     /// Live values from one hub must never be shown as another's.
-    fn forget_hub(&mut self) {
+    fn forget_hub(&mut self, why: &str) {
+        let connected = matches!(self.state.borrow().connection, Connection::Connected { .. });
+        if connected {
+            self.note(format!(
+                "Lost the hub: {why}. Nothing is recorded until it returns"
+            ));
+        }
         self.latest = Trace::default();
         self.trace_changed = true;
         self.modules.forget_hub();
@@ -488,11 +544,6 @@ fn check_sendable(frames: &[Frame]) -> Result<(), CommandError> {
         ))),
         None => Ok(()),
     }
-}
-
-fn now_us() -> u64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    now.unwrap_or_default().as_micros() as u64
 }
 
 async fn next_event(link: &mut Option<(Link, mpsc::Receiver<LinkEvent>)>) -> Option<LinkEvent> {

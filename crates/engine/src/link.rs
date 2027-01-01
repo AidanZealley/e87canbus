@@ -10,6 +10,8 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
 
+use crate::clock::now_us;
+
 const RETRY: Duration = Duration::from_secs(1);
 
 pub enum LinkEvent {
@@ -88,13 +90,15 @@ async fn converse(
     };
     writer.write_all(encode(&hello).as_bytes()).await?;
     let mut ping = interval(Duration::from_millis(PING_INTERVAL_MS));
+    let mut hub_clock = HubClock::default();
     let mut last_heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
                 last_heard = tokio::time::Instant::now();
-                let message = serde_json::from_str(&line)?;
+                let mut message = serde_json::from_str(&line)?;
+                hub_clock.correct(&mut message);
                 if events.send(LinkEvent::Heard(message)).await.is_err() {
                     return Ok(());
                 }
@@ -112,8 +116,70 @@ async fn converse(
     }
 }
 
+/// How far the hub's clock is behind this computer's, measured once per connection so the gaps
+/// between frames stay exactly as the hub timed them.
+#[derive(Default)]
+struct HubClock {
+    behind_us: i64,
+}
+
+impl HubClock {
+    fn correct(&mut self, message: &mut FromHub) {
+        match message {
+            FromHub::Welcome { now_us: hub, .. } => {
+                self.behind_us = now_us().wrapping_sub(*hub) as i64;
+            }
+            FromHub::Frames { frames } => {
+                for frame in frames {
+                    frame.at_us = frame.at_us.saturating_add_signed(self.behind_us);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn encode(message: &ToHub) -> String {
     let mut line = serde_json::to_string(message).expect("hub messages always serialise");
     line.push('\n');
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use e87_core::can::{Bus, CanId, Frame, Payload, TimedFrame};
+    use e87_core::hub::HubRole;
+
+    #[test]
+    fn frames_from_a_hub_with_a_wrong_clock_get_this_computers_time() {
+        let slow_by_us = 86_400_000_000;
+        let hub_now = now_us() - slow_by_us;
+        let mut clock = HubClock::default();
+        clock.correct(&mut FromHub::Welcome {
+            protocol: PROTOCOL,
+            version: String::new(),
+            name: String::new(),
+            role: HubRole::Car,
+            now_us: hub_now,
+        });
+        let at = |at_us| TimedFrame {
+            at_us,
+            frame: Frame {
+                bus: Bus::Kcan,
+                id: CanId::new(0x1A0),
+                data: Payload::default(),
+            },
+            sent: false,
+        };
+        let mut message = FromHub::Frames {
+            frames: vec![at(hub_now), at(hub_now + 20_000)],
+        };
+        clock.correct(&mut message);
+        let FromHub::Frames { frames } = message else {
+            unreachable!()
+        };
+        assert!(now_us() - frames[0].at_us < 1_000_000);
+        assert_eq!(frames[1].at_us - frames[0].at_us, 20_000);
+    }
 }
