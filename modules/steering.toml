@@ -68,6 +68,7 @@ unit = "mA"
 min = 0
 max = 2000
 
+# The first byte is the command, 1 to choose a curve. The second is a value of `active`.
 [[action]]
 key = "off"
 name = "Off"
@@ -90,16 +91,30 @@ data = "0103"
 
 [[fault]]
 bit = 0
+key = "speed"
 name = "No road speed, so assistance is off"
 
 [[fault]]
 bit = 1
+key = "disconnected"
 name = "Valve disconnected"
 
 [[fault]]
 bit = 2
+key = "shorted"
 name = "Valve shorted"
 
 [[fault]]
 bit = 3
+key = "mismatch"
 name = "Current does not match the target"
+
+[[fault]]
+bit = 4
+key = "can"
+name = "CAN bus problem"
+
+[[fault]]
+bit = 5
+key = "settings"
+name = "Saved settings were damaged, so defaults are in use"

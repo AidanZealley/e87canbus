@@ -78,6 +78,8 @@ pub struct ActionDefinition {
 #[serde(deny_unknown_fields)]
 pub struct Fault {
     pub bit: u8,
+    /// What the firmware calls it.
+    pub key: String,
     pub name: String,
 }
 
@@ -185,6 +187,12 @@ impl Definition {
                 .kind
                 .encode(&default)
                 .map_err(|error| format!("{}: {} default: {error}", self.key, setting.key))?;
+        }
+        // The shared firmware raises these two itself.
+        for key in ["can", "settings"] {
+            if !self.faults.iter().any(|fault| fault.key == key) {
+                return Err(format!("{}: there is no {key:?} fault", self.key));
+            }
         }
         if let Some(fault) = self.faults.iter().find(|fault| fault.bit > 7) {
             return Err(format!(
