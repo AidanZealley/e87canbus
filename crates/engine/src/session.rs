@@ -1,7 +1,10 @@
 //! One sitting with the car: what was tried, when, and what was learned.
 
 use e87_core::can::{Bus, CanId, Frame};
+use e87_core::hub::RepeatingFrame;
 use serde::{Deserialize, Serialize};
+
+use crate::compare::Try;
 
 /// The open session. Everything said in it is in `entries`, oldest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -14,9 +17,9 @@ pub struct Session {
     /// Why frames are being lost right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
-    /// The exact frames an agent may send while access allows it. Ends with the session.
+    /// What an agent may send while access allows it. Ends with the session.
     #[serde(default)]
-    pub approved: Vec<Frame>,
+    pub approved: Vec<Approved>,
     #[serde(default, rename = "entry")]
     pub entries: Vec<Entry>,
 }
@@ -34,6 +37,17 @@ pub struct SessionInfo {
     /// `None` while it is open, or when a crash cut it short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_us: Option<u64>,
+}
+
+/// One exact frame an agent may send. Repeating it is part of the approval, so that taking the
+/// approval away always stops it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approved {
+    #[serde(flatten)]
+    pub frame: Frame,
+    /// Set while the agent is repeating it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_ms: Option<u32>,
 }
 
 /// An entry's place in its session, counting from 1. People and agents refer to entries by it.
@@ -123,6 +137,38 @@ impl Session {
             .filter(|entry| matches!(entry.what, What::Ask { answer: None, .. }))
     }
 
+    /// When things were happening: these markers, and every marker that was a try at these
+    /// requests.
+    pub fn tries(&self, entries: &[EntryNumber]) -> Result<Vec<(EntryNumber, Try)>, String> {
+        let mut tries = Vec::new();
+        for &number in entries {
+            let entry = self
+                .entry(number)
+                .ok_or_else(|| format!("there is no entry {number}"))?;
+            let markers: Vec<&Entry> = match &entry.what {
+                What::Marker { .. } => vec![entry],
+                What::Ask { .. } => self.tries_at(number).collect(),
+                _ => return Err(format!("entry {number} is not a marker or a request")),
+            };
+            if markers.is_empty() {
+                return Err(format!("request {number} has no markers"));
+            }
+            for marker in markers {
+                tries.push((marker.number, marker.when()?));
+            }
+        }
+        tries.sort_by_key(|(number, _)| *number);
+        tries.dedup();
+        Ok(tries)
+    }
+
+    /// The markers made while trying what a request asked for.
+    pub fn tries_at(&self, request: EntryNumber) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(
+            move |entry| matches!(entry.what, What::Marker { ask: Some(ask), .. } if ask == request),
+        )
+    }
+
     pub(crate) fn add(&mut self, at_us: u64, by: Author, what: What) -> EntryNumber {
         let number = self.entries.len() as EntryNumber + 1;
         self.entries.push(Entry {
@@ -160,12 +206,44 @@ impl Session {
             }) => {
                 let allowed = if given.yes { frames.clone() } else { vec![] };
                 *answer = Some(given);
-                self.approve(allowed);
+                let before = self.approved.iter().map(|it| it.frame);
+                self.approve(before.chain(allowed).collect());
                 Ok(())
             }
             Some(What::Ask { .. }) => Err(format!("request {number} is already answered")),
             _ => Err(format!("entry {number} is not a request")),
         }
+    }
+
+    pub fn has_approved(&self, frame: &Frame) -> bool {
+        self.approved.iter().any(|it| it.frame == *frame)
+    }
+
+    /// Replaces what is approved. Frames that stay approved keep repeating.
+    pub(crate) fn approve(&mut self, frames: Vec<Frame>) {
+        let before = std::mem::take(&mut self.approved);
+        for frame in frames {
+            if !self.has_approved(&frame) {
+                let same = before.iter().find(|it| it.frame == frame);
+                let every_ms = same.and_then(|it| it.every_ms);
+                self.approved.push(Approved { frame, every_ms });
+            }
+        }
+    }
+
+    /// Replaces what the agent repeats. Only an approved frame has anywhere to keep this.
+    pub(crate) fn repeat(&mut self, frames: &[RepeatingFrame]) {
+        for approved in &mut self.approved {
+            let wanted = frames.iter().find(|it| it.frame == approved.frame);
+            approved.every_ms = wanted.map(|it| it.every_ms);
+        }
+    }
+
+    pub(crate) fn repeats(&self) -> impl Iterator<Item = RepeatingFrame> {
+        self.approved.iter().filter_map(|it| {
+            let (frame, every_ms) = (it.frame, it.every_ms?);
+            Some(RepeatingFrame { frame, every_ms })
+        })
     }
 
     pub(crate) fn end(&mut self, at_us: u64) {
@@ -179,17 +257,27 @@ impl Session {
         self.info.ended_us = Some(at_us);
     }
 
-    fn approve(&mut self, frames: Vec<Frame>) {
-        for frame in frames {
-            if !self.approved.contains(&frame) {
-                self.approved.push(frame);
-            }
-        }
-    }
-
     fn what_mut(&mut self, number: EntryNumber) -> Option<&mut What> {
         let entry = self.entries.get_mut(index(number)?)?;
         Some(&mut entry.what)
+    }
+}
+
+impl Entry {
+    fn when(&self) -> Result<Try, String> {
+        let What::Marker { lasted, .. } = self.what else {
+            return Err(format!("entry {} is not a marker", self.number));
+        };
+        let until_us = match lasted {
+            // People tap as something starts, so allow it a moment to show.
+            Lasted::Moment => self.at_us + 500_000,
+            Lasted::Until(until_us) => until_us,
+            Lasted::Ongoing => return Err(format!("marker {} has not ended yet", self.number)),
+        };
+        Ok(Try {
+            from_us: self.at_us,
+            until_us,
+        })
     }
 }
 

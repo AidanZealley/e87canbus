@@ -3,20 +3,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use e87_core::action::Action;
 use e87_core::can::{Access, Bus, CanId, TimedFrame};
 use e87_core::catalogue::{Messages, Units};
-use e87_core::hub::{BusStatus, HubRole};
+use e87_core::hub::{BusStatus, HubRole, RepeatingFrame};
 use e87_core::module::{Announcement, Definition};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::modules::Modules;
 use crate::session::{Session, SessionInfo};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The default is an engine that knows nothing and is connected to nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub connection: Connection,
     /// The hub's most recent refusal, until the next command succeeds in reaching it.
     pub refusal: Option<String>,
     /// Modules heard since connecting, whether or not they are still there, and USB boards that
     /// are plugged in now.
+    #[serde(with = "pairs")]
     pub modules: Modules,
     /// Whether boards plugged in by USB are being looked for.
     pub usb: bool,
@@ -25,16 +27,21 @@ pub struct State {
     /// Everything a button can be pointed at, including other modules' commands.
     pub actions: Vec<Action>,
     pub definitions: Vec<Definition>,
+    /// Whether someone at the app can see and answer requests.
+    pub attended: bool,
     pub session: Option<Session>,
+    /// What the person is repeating. An agent's repeats are in the session's approvals.
+    pub repeating: Vec<RepeatingFrame>,
     /// Every session on disk, newest first, including the open one.
     pub sessions: Vec<SessionInfo>,
     /// Ids to draw attention to on every screen.
     pub highlights: BTreeSet<(Bus, CanId)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Connection {
+    #[default]
     Disconnected,
     Connecting {
         address: String,
@@ -67,12 +74,51 @@ impl std::fmt::Display for HubInfo {
 }
 
 /// One row per id, as a sniffer shows it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(from = "Vec<TraceRow>")]
 pub struct Trace {
     pub rows: BTreeMap<(Bus, CanId), TraceRow>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Writes a map as a list, because JSON's keys can only be text.
+mod pairs {
+    use super::{BTreeMap, Deserialize, Serialize, Serializer};
+    use serde::Deserializer;
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        map: &BTreeMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Vec::<(K, V)>::deserialize(deserializer).map(|pairs| pairs.into_iter().collect())
+    }
+}
+
+/// Only the rows, which hold their own keys. JSON has no keys made of two parts.
+impl Serialize for Trace {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.rows.values())
+    }
+}
+
+impl From<Vec<TraceRow>> for Trace {
+    fn from(rows: Vec<TraceRow>) -> Self {
+        let key = |row: &TraceRow| (row.latest.frame.bus, row.latest.frame.id);
+        Self {
+            rows: rows.into_iter().map(|row| (key(&row), row)).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TraceRow {
     pub latest: TimedFrame,
     pub count: u64,
@@ -111,6 +157,12 @@ impl Trace {
 }
 
 impl State {
+    /// Everything the hub should be repeating, whoever asked for it.
+    pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
+        let agents = self.session.iter().flat_map(Session::repeats);
+        self.repeating.iter().copied().chain(agents).collect()
+    }
+
     /// What the hub currently allows on a bus.
     pub fn access(&self, bus: Bus) -> Access {
         let Connection::Connected { buses, .. } = &self.connection else {

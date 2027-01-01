@@ -21,7 +21,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | State | Owner | Notes |
 |---|---|---|
 | A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
-| Who may send on a bus | The hub | Belongs to one connection and ends with it |
+| Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
 | Live traffic, known messages, the open session | The engine | One task. The app and `e87` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | `car/` and `sessions/` files | The engine | Nothing else writes them while it is running |
@@ -65,12 +65,20 @@ hour, and plain text opens everywhere. `zstd` makes it about five times smaller 
 All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
 be days out, so the engine corrects it once per connection.
 
-One process owns these files at a time. It holds a lock on `sessions/engine.lock`, which the system
-releases even after a crash.
+### Sharing one engine
+
+One process owns these files at a time: the app or, without a screen, `e87 serve`. It holds a lock on
+`sessions/engine.lock`, which the system releases even after a crash. The file holds the path of the
+Unix socket where `e87` joins. Joining gives the same `Engine` handle as starting one, so nothing
+else needs to know which process it is in.
 
 Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
 arriving through `e87` speaks for an agent, so a command cannot claim to be someone else. An agent
 may read a module but not change it.
+
+An agent's repeating frames are part of their approvals. The engine compares what should be repeating
+with what it last told the hub after everything it does, so ending an approval, a session or access
+always ends the repeat.
 
 ## Module ids on K-CAN
 
