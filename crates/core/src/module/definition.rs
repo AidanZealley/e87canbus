@@ -195,6 +195,17 @@ impl Definition {
         Ok(())
     }
 
+    /// The setting `id` belongs to. For a numbered series, every id in it finds the series.
+    pub fn setting(&self, id: u16) -> Option<&Setting> {
+        self.settings
+            .iter()
+            .find(|setting| setting.ids().any(|it| it == id))
+    }
+
+    pub fn reading(&self, id: u16) -> Option<&Reading> {
+        self.readings.iter().find(|reading| reading.id == id)
+    }
+
     /// This module's commands, as things a button can do.
     pub fn button_actions(&self) -> impl Iterator<Item = Action> {
         self.actions.iter().map(|action| Action {

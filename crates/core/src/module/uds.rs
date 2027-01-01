@@ -1,5 +1,8 @@
 //! The part of UDS (ISO 14229) our modules speak. Messages only; ISO-TP or USB carries them.
 
+use std::fmt;
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -156,14 +159,57 @@ impl Response {
     }
 }
 
-/// Where a UDS conversation goes.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Where a UDS conversation goes. Written as `can:1` or `usb:/dev/cu.usbmodem101`, which also
+/// lets it be a key in JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum ModuleAddress {
     /// Through the hub, over K-CAN.
     Can(Node),
     /// Plugged straight into this computer.
     Usb(String),
+}
+
+impl fmt::Display for ModuleAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Can(node) => write!(f, "can:{}", node.number()),
+            Self::Usb(port) => write!(f, "usb:{port}"),
+        }
+    }
+}
+
+impl FromStr for ModuleAddress {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.split_once(':') {
+            Some(("can", node)) => {
+                let node: u8 = node
+                    .parse()
+                    .map_err(|_| format!("{node:?} is not a node"))?;
+                Ok(Self::Can(node.try_into()?))
+            }
+            Some(("usb", port)) if !port.is_empty() => Ok(Self::Usb(port.into())),
+            _ => Err(format!(
+                "{text:?} is not a module; use can:NODE or usb:PORT"
+            )),
+        }
+    }
+}
+
+impl TryFrom<String> for ModuleAddress {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        text.parse()
+    }
+}
+
+impl From<ModuleAddress> for String {
+    fn from(address: ModuleAddress) -> String {
+        address.to_string()
+    }
 }
 
 fn id(high: u8, low: u8) -> u16 {
@@ -192,6 +238,16 @@ mod tests {
         assert_eq!(save.encode(), [0x31, 0x01, 0x02, 0x01]);
         assert!(Request::decode(&[0x31, 0x01, 0x09, 0x09]).is_err());
         assert!(Request::decode(&[0x2E, 0x01, 0x00]).is_err());
+    }
+
+    #[test]
+    fn addresses_are_written_as_text() {
+        for text in ["can:1", "usb:/dev/cu.usbmodem101"] {
+            assert_eq!(text.parse::<ModuleAddress>().unwrap().to_string(), text);
+        }
+        for text in ["can:16", "can:", "usb:", "1"] {
+            assert!(text.parse::<ModuleAddress>().is_err(), "{text}");
+        }
     }
 
     #[test]
