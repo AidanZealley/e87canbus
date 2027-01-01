@@ -22,6 +22,10 @@ cargo run -p e87-app
 
 `cargo run -p e87-cli -- trace` lists the same traffic in a terminal.
 
+To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/E87.app`, and `--install`
+also copies it to Applications. The first time, the app may ask for this folder, and macOS asks to
+allow access to devices on your local network, which is how it sees the hub.
+
 ## Layout
 
 | Folder | Contents |

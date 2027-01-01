@@ -306,3 +306,16 @@ fn looking_at_another_id_keeps_an_unsaved_edit(cx: &mut TestAppContext) {
     let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4));
     assert_eq!(saved.unwrap().name, "Half a name");
 }
+
+#[gpui_kit::test]
+fn quitting_ends_the_open_session(cx: &mut TestAppContext) {
+    let app = App::open(cx);
+    app.run(Command::StartSession {
+        title: "Lights".into(),
+        goal: String::new(),
+    });
+    // This test still holds the engine, as the process does when a Mac quits an app.
+    app.cx.quit();
+    let sessions = app.engine.state().borrow().sessions.clone();
+    assert!(sessions[0].ended_us.is_some());
+}
