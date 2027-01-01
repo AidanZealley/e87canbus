@@ -5,9 +5,10 @@
 #   scripts/screenshot-app.sh out.png            the first page
 #   scripts/screenshot-app.sh out.png steps.txt  after driver commands, one per line
 #
-# SIZE=1440x900 changes the window size. HUB=busy uses a full car's worth of traffic.
+# LOOK=dark uses the dark look. SIZE=1440x900 changes the window size. HUB=busy uses a full car's worth of traffic.
 #
-# Driver commands such as `click label:Sniffer` are described at gpui-kit.com/docs/driver.md.
+# A step of `picture other.png` saves one more picture, and `sleep 2` waits.
+# Driver commands such as `click label:Traffic` are described at gpui-kit.com/docs/driver.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 picture=$(realpath -m "${1:?usage: screenshot-app.sh out.png [steps.txt]}")
@@ -27,10 +28,24 @@ hub=$!
 # Its own settings folder, so it neither uses nor changes yours.
 XDG_CONFIG_HOME=$(mktemp -d)
 export XDG_CONFIG_HOME
+mkdir "$XDG_CONFIG_HOME/e87canbus"
+echo "appearance = '${LOOK:-light}'" >"$XDG_CONFIG_HOME/e87canbus/app.toml"
 trap 'kill $hub 2>/dev/null || true; rm -rf "$XDG_CONFIG_HOME"' EXIT
 
 export bin port picture steps GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=${SIZE:-1280x800}
 xvfb-run --auto-servernum --server-args="-screen 0 ${SIZE:-1280x800}x24" bash -c '
-    { sleep 3; cat "$steps"; sleep 2; import -window root "$picture"; } |
+    {
+        sleep 3
+        while read -r command rest; do
+            case $command in
+                # The driver cannot take pictures on Linux.
+                picture) sleep 0.7; import -window root "$rest" ;;
+                sleep) sleep "$rest" ;;
+                *) echo "$command $rest" ;;
+            esac
+        done <"$steps"
+        sleep 2
+        import -window root "$picture"
+    } |
         "$bin/e87-app" --hub "127.0.0.1:$port" 2> >(grep -v MESA >&2)'
 echo "$picture"

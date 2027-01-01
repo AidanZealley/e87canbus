@@ -8,7 +8,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::form::{Field, field, v_form};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectItem, SelectState};
 use gpui_kit::component::{
@@ -24,6 +24,8 @@ use gpui_kit::{
 use super::signal_text::{Part, SignalText};
 use crate::known::{Key, reading};
 use crate::live::{Live, sentence};
+use crate::look;
+use crate::sessions::words;
 use crate::shortcut;
 
 actions!(editor, [Save]);
@@ -123,7 +125,7 @@ impl Editor {
             notes: lines(&start.notes, "", window, cx),
             evidence: lines(
                 &start.evidence.join("\n"),
-                "Links and session names, one on each line",
+                "Links and recordings, one on each line",
                 window,
                 cx,
             ),
@@ -275,35 +277,35 @@ impl Editor {
                     .child(
                         boxed("Name", wrong(Part::Name))
                             .col_span(4)
-                            .child(Input::new(&fields.name).small()),
+                            .child(look::input(&fields.name)),
                     )
                     .child(
                         field()
                             .label("Unit")
                             .col_span(2)
-                            .child(Input::new(&fields.unit).small()),
+                            .child(look::input(&fields.unit)),
                     )
                     .child(
                         boxed("Start bit", wrong(Part::Bits))
                             .col_span(3)
-                            .child(Input::new(&fields.start).small()),
+                            .child(look::input(&fields.start)),
                     )
                     .child(
                         field()
                             .label("Length")
                             .col_span(3)
-                            .child(Input::new(&fields.length).small()),
+                            .child(look::input(&fields.length)),
                     )
                     .child(
                         boxed("Multiply by", wrong(Part::Scale))
                             .col_span(3)
-                            .child(Input::new(&fields.scale).small()),
+                            .child(look::input(&fields.scale)),
                     )
                     .child(
                         field()
                             .label("Then add")
                             .col_span(3)
-                            .child(Input::new(&fields.offset).small()),
+                            .child(look::input(&fields.offset)),
                     )
                     .child(
                         boxed("Names for values", wrong(Part::Values))
@@ -389,7 +391,7 @@ impl Render for Editor {
             .child(
                 v_form()
                     .small()
-                    .child(field().label("Name").child(Input::new(&self.name).small()))
+                    .child(field().label("Name").child(look::input(&self.name)))
                     .child(
                         field()
                             .label("How sure")
@@ -441,7 +443,7 @@ impl Render for Editor {
                                     Button::new("add-session")
                                         .small()
                                         .outline()
-                                        .label("Add this session")
+                                        .label(format!("Add this {}", words::ONE))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.add_session(&name, window, cx);
                                         }))

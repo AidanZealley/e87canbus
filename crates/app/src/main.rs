@@ -5,25 +5,25 @@ mod docs;
 mod hub_dialog;
 mod known;
 mod live;
+mod look;
 mod marking;
 mod preferences;
 mod problems;
 mod sessions;
 mod shell;
-mod sniffer;
 mod startup;
 #[cfg(test)]
 mod tests;
+mod traffic;
 
 use std::path::PathBuf;
 
 use clap::Parser;
-use e87_core::can::Bus;
+use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::component::{Theme, TitleBar};
 use gpui_kit::{
-    Action, App, AppContext as _, Hsla, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem,
-    OsAction, TaskExt as _, WindowOptions, actions, px, size,
+    Action, App, AppContext as _, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction,
+    TaskExt as _, TitlebarOptions, WindowOptions, actions, point, px, size,
 };
 
 use preferences::Preferences;
@@ -40,23 +40,15 @@ struct Options {
     hub: Option<String>,
 }
 
-/// Each bus keeps one colour throughout the app.
-fn bus_color(bus: Bus, theme: &Theme) -> Hsla {
-    match bus {
-        Bus::Kcan => theme.blue,
-        Bus::Ptcan => theme.magenta,
-        Bus::Fcan => theme.cyan,
-    }
-}
-
 actions!(app, [Quit]);
 
 fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    look::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([shortcut("secondary-q", Quit, None, cx)]);
     shell::bind_keys(cx);
-    sniffer::bind_keys(cx);
+    traffic::bind_keys(cx);
     docs::bind_keys(cx);
     // Last, because menus show the shortcuts that exist when they are made.
     cx.set_menus([
@@ -101,6 +93,11 @@ fn main() -> anyhow::Result<()> {
             .detach();
             let window = WindowOptions {
                 window_min_size: Some(size(px(960.), px(600.))),
+                titlebar: Some(TitlebarOptions {
+                    // In the middle of the title bar, in line with the sidebar.
+                    traffic_light_position: Some(point(px(16.), px(16.))),
+                    ..TitleBar::title_bar_options()
+                }),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(window, cx, |window, cx| {

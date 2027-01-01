@@ -132,7 +132,7 @@ impl<'a> App<'a> {
         self.cx.update(|window, cx| window.input(text, cx));
     }
 
-    /// Opens the sniffer on the one id that matches.
+    /// Opens the traffic page on the one id that matches.
     fn look_at(&mut self, id: &str) {
         self.press("secondary-2");
         self.press("secondary-f");
@@ -258,7 +258,7 @@ fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
     app.look_at("0C4");
     app.click("edit-message");
     app.wait("the editor", |app| app.shows("message-editor"));
-    // The name has the keyboard. Its space must not pause the sniffer.
+    // The name has the keyboard. Its space must not pause the traffic page.
     app.type_text("Wheel");
     app.press("space");
     app.type_text("speeds");

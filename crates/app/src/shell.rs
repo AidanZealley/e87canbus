@@ -1,9 +1,13 @@
 //! The window around every page: what is plugged in, where to go, and anything wrong.
 
+mod footer;
+mod sidebar;
+mod tabs;
+mod title_bar;
+
 use std::path::PathBuf;
 
-use e87_core::can::{Access, Bus};
-use e87_core::hub::HubRole;
+use e87_core::can::Access;
 use e87_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -11,57 +15,62 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::sidebar::{
-    Sidebar, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
-};
-use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement as _, Render, Styled as _,
-    Subscription, Window, actions, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement as _, Render, Rgba,
+    SharedString, Styled as _, Subscription, Window, actions, div, px,
 };
 
 use crate::car::{CarPage, OpenBus};
-use crate::docs::Docs;
+use crate::docs::{Docs, Opened};
 use crate::hub_dialog;
 use crate::live::{self, Live};
+use crate::look::{self, Look as _, button};
 use crate::marking::{HeldBy, Marking};
-use crate::preferences::{Appearance, Preferences};
-use crate::problems::{Problem, frames, grouped, problems};
-use crate::sessions::{OpenId, Sessions};
+use crate::preferences::Preferences;
+use crate::sessions::{OpenId, Sessions, words};
 use crate::shortcut;
-use crate::sniffer::Sniffer;
+use crate::traffic::Traffic;
+pub use tabs::Place;
+use tabs::Tabs;
 
 actions!(
     e87,
     [
         ShowCar,
-        ShowSniffer,
+        ShowTraffic,
         ShowSessions,
         ShowDocs,
         Mark,
+        Back,
+        Forward,
+        NextTab,
+        PreviousTab,
+        CloseTab,
+        ToggleSidebar,
         StopSending,
-        ChangeHub
+        ChangeHub,
     ]
 );
 
 pub fn bind_keys(cx: &mut App) {
     let keys = [
         shortcut("secondary-1", ShowCar, None, cx),
-        shortcut("secondary-2", ShowSniffer, None, cx),
+        shortcut("secondary-2", ShowTraffic, None, cx),
         shortcut("secondary-3", ShowSessions, None, cx),
         shortcut("secondary-4", ShowDocs, None, cx),
         // Not while typing, where m is a letter.
         shortcut(MARK_KEY, Mark, Some("!Input"), cx),
+        shortcut("secondary-[", Back, None, cx),
+        shortcut("secondary-]", Forward, None, cx),
+        shortcut("ctrl-tab", NextTab, None, cx),
+        shortcut("ctrl-shift-tab", PreviousTab, None, cx),
+        shortcut("secondary-w", CloseTab, None, cx),
+        shortcut("secondary-b", ToggleSidebar, None, cx),
         shortcut("secondary-.", StopSending, None, cx),
-        shortcut("secondary-k", ChangeHub, None, cx),
     ];
     cx.bind_keys(keys);
 }
@@ -69,20 +78,14 @@ pub fn bind_keys(cx: &mut App) {
 /// Held for as long as something lasts, on any page.
 const MARK_KEY: &str = "m";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Car,
-    Sniffer,
-    Sessions,
-    Docs,
-}
-
 pub struct Shell {
     live: Entity<Live>,
     preferences: Preferences,
-    page: Page,
+    /// The one record of what is on screen. Pages ask to go somewhere by event.
+    tabs: Tabs,
+    sidebar: bool,
     car: Entity<CarPage>,
-    sniffer: Entity<Sniffer>,
+    traffic: Entity<Traffic>,
     sessions: Entity<Sessions>,
     docs: Entity<Docs>,
     marking: Entity<Marking>,
@@ -100,7 +103,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let car = cx.new(|cx| CarPage::new(live.clone(), cx));
-        let sniffer = cx.new(|cx| Sniffer::new(live.clone(), window, cx));
+        let traffic = cx.new(|cx| Traffic::new(live.clone(), window, cx));
         let marking = cx.new(|cx| Marking::new(live.clone(), cx));
         let sessions =
             cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
@@ -118,6 +121,7 @@ impl Shell {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.preferences.appearance.apply(window, cx);
             }),
+            cx.observe(&marking, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |this, window, cx| {
                 // Another window hears the key come up.
                 if !window.is_window_active() {
@@ -126,23 +130,28 @@ impl Shell {
                 }
             }),
             cx.subscribe_in(&sessions, window, |this, _, OpenId(key), window, cx| {
-                this.sniffer
-                    .update(cx, |sniffer, cx| sniffer.show_id(*key, cx));
-                this.show(Page::Sniffer, window, cx);
+                this.traffic
+                    .update(cx, |traffic, cx| traffic.show_id(*key, cx));
+                this.go(Place::Traffic, window, cx);
             }),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
             cx.subscribe_in(&car, window, |this, _, OpenBus(bus), window, cx| {
-                this.sniffer
-                    .update(cx, |sniffer, cx| sniffer.show_bus(*bus, cx));
-                this.show(Page::Sniffer, window, cx);
+                this.traffic
+                    .update(cx, |traffic, cx| traffic.show_bus(*bus, cx));
+                this.go(Place::Traffic, window, cx);
+            }),
+            cx.observe(&traffic, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&docs, window, |this, _, Opened(page), window, cx| {
+                this.go(Place::Docs(Some(page.clone())), window, cx);
             }),
         ];
         Self {
             live,
             preferences,
-            page: Page::Car,
+            tabs: Tabs::new(Place::Car),
+            sidebar: true,
             car,
-            sniffer,
+            traffic,
             sessions,
             docs,
             marking,
@@ -151,13 +160,28 @@ impl Shell {
         }
     }
 
-    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = page;
-        if page == Page::Docs {
-            self.docs.update(cx, |docs, cx| docs.read(window, cx));
+    fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_tabs(|tabs| tabs.go(place), window, cx);
+    }
+
+    /// Every change to what is on screen goes through here.
+    fn change_tabs(
+        &mut self,
+        change: impl FnOnce(&mut Tabs),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.tabs);
+        if let Place::Docs(page) = self.tabs.place().clone() {
+            self.docs.update(cx, |docs, cx| docs.show(page, window, cx));
         }
         self.take_focus(window, cx);
         cx.notify();
+    }
+
+    /// The docs at whichever page was open last.
+    fn docs(&self, cx: &App) -> Place {
+        Place::Docs(self.docs.read(cx).page())
     }
 
     /// Gives the keyboard to the page, or to the window when there is no page to have it.
@@ -166,10 +190,25 @@ impl Shell {
             self.live.read(cx).state().connection,
             Connection::Connected { .. }
         );
-        match self.page {
-            Page::Sniffer if connected => window.focus(&self.sniffer.focus_handle(cx), cx),
-            Page::Docs => window.focus(&self.docs.focus_handle(cx), cx),
-            Page::Car | Page::Sniffer | Page::Sessions => window.focus(&self.focus, cx),
+        match self.tabs.place() {
+            Place::Traffic if connected => window.focus(&self.traffic.focus_handle(cx), cx),
+            Place::Docs(_) => window.focus(&self.docs.focus_handle(cx), cx),
+            Place::Car | Place::Traffic | Place::Sessions => window.focus(&self.focus, cx),
+        }
+    }
+
+    fn title(&self, place: &Place, cx: &App) -> SharedString {
+        match place {
+            Place::Car => "Car".into(),
+            Place::Traffic => "Traffic".into(),
+            Place::Sessions => match &self.live.read(cx).state().session {
+                Some(session) => session.info.title.clone().into(),
+                None => words::MANY.into(),
+            },
+            Place::Docs(page) => {
+                let title = self.docs.read(cx).title(page.as_deref());
+                title.unwrap_or("Docs").to_owned().into()
+            }
         }
     }
 
@@ -216,52 +255,47 @@ impl Shell {
         }
     }
 
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let chosen = self.preferences.appearance;
-        let shell = cx.entity().downgrade();
-        let icon = if cx.theme().is_dark() {
-            IconName::Moon
-        } else {
-            IconName::Sun
+    fn render_heading(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = cx.palette();
+        let place = self.tabs.place();
+        let detail = match place {
+            Place::Traffic => self.traffic.read(cx).summary(cx),
+            Place::Sessions => {
+                let session = self.live.read(cx).state().session.as_ref();
+                session.map(|_| "Recording now".into())
+            }
+            Place::Car | Place::Docs(_) => None,
         };
-        TitleBar::new()
-            .child(div().text_sm().font_medium().child("E87"))
+        h_flex()
+            .flex_none()
+            .h(look::BAR)
+            .pl_4()
+            .pr_3()
+            .gap_3()
+            .border_b_1()
+            .border_color(palette.line)
             .child(
-                h_flex().pr_2().child(
-                    Button::new("appearance")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(icon))
-                        .accessibility_label("Appearance")
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                            Appearance::ALL.into_iter().fold(menu, |menu, appearance| {
-                                let shell = shell.clone();
-                                menu.item(
-                                    PopupMenuItem::new(appearance.label())
-                                        .checked(appearance == chosen)
-                                        .on_click(move |_, window, cx| {
-                                            let _ = shell.update(cx, |this, cx| {
-                                                this.preferences.appearance = appearance;
-                                                appearance.apply(window, cx);
-                                                this.remember(window, cx);
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                            })
-                        }),
-                ),
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_semibold()
+                    .child(self.title(place, cx)),
             )
+            .children(
+                detail.map(|detail| div().flex_none().text_color(palette.quiet).child(detail)),
+            )
+            .child(div().flex_1())
+            .children(self.render_sending_warning(cx))
     }
 
     /// Shown on every page for as long as anything may be sent.
     fn render_sending_warning(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let state = self.live.read(cx).state().clone();
-        let on: Vec<String> = live::sending(&state)
+        let state = self.live.read(cx).state();
+        let on: Vec<String> = live::sending(state)
             .map(|status| {
                 let may_send = match status.access {
-                    Access::Car => "may command the car",
-                    Access::Modules | Access::Listen => "may send to our modules",
+                    Access::Car => "can command the car",
+                    Access::Modules | Access::Listen => "can send to our modules",
                 };
                 format!("{} {may_send}", status.bus.label())
             })
@@ -269,113 +303,33 @@ impl Shell {
         if on.is_empty() {
             return None;
         }
-        let theme = cx.theme();
+        let warning = cx.palette().warning;
         Some(
             h_flex()
                 .id("sending-warning")
                 .test_support()
-                .flex_none()
-                .px_4()
-                .py_2()
-                .gap_3()
-                .bg(theme.danger)
-                .text_color(theme.background)
-                .text_sm()
-                .child(Icon::new(IconName::RadioTower).small())
-                .child(div().font_semibold().child("Sending is on"))
-                .child(div().flex_1().min_w_0().truncate().child(on.join(" · ")))
+                .min_w_0()
+                .gap_2()
+                .text_color(warning)
+                .font_medium()
+                .child(dot(warning))
+                .child(div().min_w_0().truncate().child(on.join(", ")))
                 .child(
-                    Button::new("stop-sending")
-                        .small()
-                        .label("Stop sending")
+                    button("stop-sending")
+                        .label("Stop")
                         .tooltip_with_action("Back to listening on every bus", &StopSending, None)
                         .on_click(cx.listener(|this, _, window, cx| this.stop_sending(window, cx))),
                 ),
         )
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |page: Page, label: &'static str, icon: IconName, cx: &mut Context<Self>| {
-            SidebarMenuItem::new(label)
-                .id(label)
-                .icon(Icon::new(icon))
-                .active(self.page == page)
-                .on_click(cx.listener(move |this, _, window, cx| this.show(page, window, cx)))
-        };
-        Sidebar::new("navigation")
-            .w_56()
-            .header(self.render_hub(cx))
-            .child(
-                SidebarGroup::new("Explore").child(
-                    SidebarMenu::new()
-                        .child(item(Page::Car, "Car", IconName::CarFront, cx))
-                        .child(item(Page::Sniffer, "Sniffer", IconName::AudioWaveform, cx))
-                        .child(item(Page::Sessions, "Sessions", IconName::NotebookPen, cx))
-                        .child(item(Page::Docs, "Docs", IconName::BookOpen, cx)),
-                ),
-            )
-    }
-
-    /// What is plugged in. Opens the choices for changing it.
-    fn render_hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let state = self.live.read(cx).state();
-        let (title, detail, color) = match &state.connection {
-            Connection::Disconnected => (
-                "Not connected".to_owned(),
-                "No hub chosen".to_owned(),
-                theme.muted_foreground,
-            ),
-            Connection::Connecting { address, .. } => {
-                ("Connecting…".to_owned(), address.clone(), theme.warning)
-            }
-            Connection::Connected { address, hub, .. } => (
-                hub.name.clone(),
-                format!("{} · {address}", role_label(hub.role)),
-                theme.success,
-            ),
-        };
-        SidebarHeader::new().p_0().child(
-            h_flex()
-                .id("hub")
-                .test_support()
-                .w_full()
-                .px_2()
-                .py_1()
-                .gap_3()
-                .child(div().flex_none().size_2().rounded_full().bg(color))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_sm().font_medium().child(title))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(detail),
-                        ),
-                )
-                .child(
-                    Button::new("change-hub")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(IconName::Settings2))
-                        .accessibility_label("Change hub")
-                        .tooltip_with_action("Change hub…", &ChangeHub, None)
-                        .on_click(cx.listener(|this, _, window, cx| this.change_hub(window, cx))),
-                ),
-        )
-    }
-
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        match (self.page, &self.live.read(cx).state().connection) {
-            (Page::Docs, _) => self.docs.clone().into_any_element(),
-            (Page::Sessions, _) => self.sessions.clone().into_any_element(),
-            (Page::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
-            (Page::Sniffer, Connection::Connected { .. }) => {
-                self.sniffer.clone().into_any_element()
+        match (self.tabs.place(), &self.live.read(cx).state().connection) {
+            (Place::Docs(_), _) => self.docs.clone().into_any_element(),
+            (Place::Sessions, _) => self.sessions.clone().into_any_element(),
+            (Place::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
+            (Place::Traffic, Connection::Connected { .. }) => {
+                self.traffic.clone().into_any_element()
             }
             (_, Connection::Connecting { address, problem }) => {
                 let (title, text) = match problem {
@@ -439,64 +393,22 @@ impl Shell {
             .into_any_element(),
         }
     }
-
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = self.render_waiting(cx).map(IntoElement::into_any_element);
-        let live = self.live.read(cx);
-        let theme = cx.theme();
-        let found = problems(live.state());
-        let flows = Bus::ALL.into_iter().filter_map(|bus| {
-            let status = live::status(live.state(), bus)?;
-            let rate = live.rate(bus);
-            Some(
-                h_flex()
-                    .gap_1()
-                    .child(bus.label())
-                    .child(
-                        div()
-                            .font_family(theme.mono_font_family.clone())
-                            .text_color(theme.foreground)
-                            .child(format!("{}/s", grouped(rate.round() as u64))),
-                    )
-                    .when(status.dropped > 0, |this| {
-                        this.child(
-                            div()
-                                .text_color(theme.danger)
-                                .child(format!("{} lost", frames(status.dropped))),
-                        )
-                    }),
-            )
-        });
-        StatusBar::new()
-            .left(
-                h_flex()
-                    .gap_2()
-                    .child(problem_button(found, cx))
-                    .children(waiting),
-            )
-            .right(h_flex().gap_4().children(flows))
-    }
 }
 
-impl Shell {
-    /// Requests from the agent, seen from any page.
-    fn render_waiting(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let session = self.live.read(cx).state().session.as_ref()?;
-        let label = match session.unanswered().count() {
-            0 => return None,
-            1 => "1 request waiting for you".into(),
-            count => format!("{count} requests waiting for you"),
-        };
-        Some(
-            Button::new("waiting")
-                .ghost()
-                .xsmall()
-                .label(label)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show(Page::Sessions, window, cx);
-                })),
-        )
-    }
+/// An icon or a dot and then a name, from the left, for a button that is as wide as its place.
+/// Buttons centre their own.
+fn named(mark: impl IntoElement, name: SharedString) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .gap_2()
+        .child(h_flex().flex_none().w_3p5().justify_center().child(mark))
+        .child(div().min_w_0().truncate().child(name))
+}
+
+/// A small round mark in a bus's colour, or another that means something.
+pub fn dot(colour: Rgba) -> Div {
+    div().flex_none().size(look::DOT).rounded_full().bg(colour)
 }
 
 fn no_hub(title: String, text: String) -> Empty {
@@ -512,93 +424,18 @@ fn no_hub(title: String, text: String) -> Empty {
     )
 }
 
-fn role_label(role: HubRole) -> &'static str {
-    match role {
-        HubRole::Car => "In the car",
-        HubRole::Bench => "Bench",
-        HubRole::Simulated => "Simulated",
-    }
-}
-
-fn problem_button(found: Vec<Problem>, cx: &App) -> AnyElement {
-    if found.is_empty() {
-        return h_flex()
-            .gap_1()
-            .px_1()
-            .child(Icon::new(IconName::CircleCheck).xsmall())
-            .child("No problems")
-            .into_any_element();
-    }
-    let label = match found.len() {
-        1 => "1 problem".into(),
-        count => format!("{count} problems"),
-    };
-    Popover::new("problem-list")
-        .anchor(Anchor::BottomLeft)
-        .trigger(
-            Button::new("problems")
-                .ghost()
-                .xsmall()
-                .icon(Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning))
-                .label(label),
-        )
-        .child(
-            v_flex()
-                .w_96()
-                .gap_3()
-                .children(found.into_iter().map(problem_row)),
-        )
-        .into_any_element()
-}
-
-fn problem_row(problem: Problem) -> impl IntoElement {
-    ProblemRow(problem)
-}
-
-#[derive(IntoElement)]
-struct ProblemRow(Problem);
-
-impl gpui_kit::RenderOnce for ProblemRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        h_flex()
-            .items_start()
-            .gap_2()
-            .text_sm()
-            .child(
-                div().pt_0p5().child(
-                    Icon::new(IconName::TriangleAlert)
-                        .small()
-                        .text_color(theme.warning),
-                ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().font_medium().child(self.0.what))
-                    .child(
-                        div()
-                            .text_color(theme.muted_foreground)
-                            .child(self.0.advice),
-                    ),
-            )
-    }
-}
-
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = cx.palette();
         v_flex()
             .size_full()
             .track_focus(&self.focus)
-            .on_action(
-                cx.listener(|this, _: &ShowCar, window, cx| this.show(Page::Car, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &ShowSniffer, window, cx| {
-                this.show(Page::Sniffer, window, cx);
+            .on_action(cx.listener(|this, _: &ShowCar, window, cx| this.go(Place::Car, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowTraffic, window, cx| {
+                this.go(Place::Traffic, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
-                this.show(Page::Sessions, window, cx);
+                this.go(Place::Sessions, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Mark, window, cx| {
                 this.marking
@@ -610,31 +447,58 @@ impl Render for Shell {
                         .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
                 }
             }))
-            .on_action(
-                cx.listener(|this, _: &ShowDocs, window, cx| this.show(Page::Docs, window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &ShowDocs, window, cx| {
+                this.go(this.docs(cx), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                this.change_tabs(Tabs::go_back, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Forward, window, cx| {
+                this.change_tabs(Tabs::go_forward, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.change_tabs(|tabs| tabs.step(1), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
+                this.change_tabs(|tabs| tabs.step(-1), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                this.change_tabs(|tabs| tabs.close(tabs.active()), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.sidebar = !this.sidebar;
+                cx.notify();
+            }))
             .on_action(
                 cx.listener(|this, _: &StopSending, window, cx| this.stop_sending(window, cx)),
             )
             .on_action(cx.listener(|this, _: &ChangeHub, window, cx| this.change_hub(window, cx)))
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(self.render_title_bar(cx))
-            .children(self.render_sending_warning(cx))
+            .bg(palette.window)
+            .text_color(palette.ink)
+            .text_sm()
+            .child(self.render_title_bar(window, cx))
             .child(
                 h_flex()
                     .items_stretch()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_sidebar(cx))
+                    .pr(look::GUTTER)
+                    .when(self.sidebar, |this| this.child(self.render_sidebar(cx)))
+                    .when(!self.sidebar, |this| this.pl(look::GUTTER))
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.render_page(cx)),
+                            .overflow_hidden()
+                            .bg(palette.panel)
+                            .border_1()
+                            .border_color(palette.line)
+                            .rounded(px(8.))
+                            .child(self.render_heading(cx))
+                            .child(div().flex_1().min_h_0().child(self.render_page(cx))),
                     ),
             )
-            .child(self.render_status_bar(cx))
+            .child(self.render_footer(cx))
     }
 }

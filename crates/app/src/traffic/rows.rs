@@ -1,4 +1,4 @@
-//! Which ids the sniffer shows, in what order, and which of their bytes stand out.
+//! Which ids the traffic page shows, in what order, and which of their bytes stand out.
 //!
 //! Plain data: the page feeds it traces and the table draws what it says.
 
@@ -48,7 +48,6 @@ pub enum Sort {
     Name,
     /// Most frequent first.
     Rate,
-    Count,
 }
 
 pub struct Rows {
@@ -259,7 +258,6 @@ impl Rows {
                 let every = |key: &Key| rows[key].every_ms.unwrap_or(f32::INFINITY);
                 every(a).partial_cmp(&every(b)).unwrap_or(Ordering::Equal)
             }),
-            Sort::Count => keys.sort_by_key(|key| rows[key].count),
         }
         if self.reversed {
             keys.reverse();

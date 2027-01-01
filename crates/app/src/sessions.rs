@@ -2,16 +2,15 @@
 //!
 //! The engine owns all of it. This page holds only what has been typed and not yet sent.
 
-mod words;
+pub mod words;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use e87_core::can::Frame;
-use e87_engine::{Approved, Command, Entry, EntryNumber, Session, State, What};
+use e87_engine::{Approved, Author, Command, Entry, EntryNumber, Session, State, What};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
@@ -22,13 +21,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, rems,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rems,
 };
 
 use crate::known::Key;
 use crate::live::{Live, sentence};
-use crate::marking::{HeldBy, Marking};
+use crate::look::{self, Look as _, Palette, button};
+use crate::marking::Marking;
 use crate::problems::frames;
+use crate::shell::dot;
 
 pub struct Sessions {
     live: Entity<Live>,
@@ -44,7 +45,7 @@ pub struct Sessions {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Asks for an id to be shown in the sniffer.
+/// Asks for an id to be shown in Traffic.
 pub struct OpenId(pub Key);
 
 impl EventEmitter<OpenId> for Sessions {}
@@ -60,9 +61,9 @@ impl Sessions {
         let mut input = |placeholder: &'static str| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let title = input("DTC button");
-        let goal = input("Which message turns DSC off");
-        let said = input("What you noticed. Name an id as kcan:0x316 to link it");
+        let title = input("Name, such as DTC button");
+        let goal = input("What you want to find out");
+        let said = input("What you noticed. Write an id as kcan:0x316 to link it");
         let typed =
             |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<_>| {
                 if matches!(event, InputEvent::Change) {
@@ -163,67 +164,109 @@ impl Sessions {
     }
 
     fn render_closed(&self, state: &State, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
+        let palette = cx.palette();
         let ready = !text(&self.title, cx).is_empty();
         let past = state.sessions.iter().map(|session| {
             let folder = self.project.join("sessions").join(&session.name);
             h_flex()
-                .gap_3()
+                .min_h(px(58.))
+                .px_5()
+                .gap_4()
+                .border_b_1()
+                .border_color(palette.line)
                 .child(
-                    div()
+                    v_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .child(session.title.clone()),
+                        .child(
+                            div()
+                                .truncate()
+                                .font_semibold()
+                                .child(session.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(palette.quiet)
+                                .child(session.goal.clone()),
+                        ),
                 )
-                .child(div().text_color(muted).child(session.name.clone()))
                 .child(
-                    Button::new(SharedString::from(format!("show-{}", session.name)))
-                        .ghost()
-                        .xsmall()
+                    div()
+                        .w_24()
+                        .text_color(palette.quiet)
+                        .child(words::day(session)),
+                )
+                .child(
+                    div()
+                        .w_16()
+                        .text_color(palette.text)
+                        .child(words::length(session)),
+                )
+                .child(
+                    button(SharedString::from(format!("show-{}", session.name)))
                         .label("Show files")
                         .on_click(move |_, _, cx| cx.reveal_path(&folder)),
                 )
         });
         v_flex()
-            .gap_6()
+            .id("session-list")
+            .size_full()
+            .overflow_y_scroll()
             .child(
-                v_form()
-                    .max_w(rems(28.))
+                v_flex()
+                    .p_5()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(palette.line)
                     .child(
-                        field()
-                            .label("New session")
-                            .description("Records all traffic until you end it.")
-                            .child(Input::new(&self.title).id("session-title")),
+                        div()
+                            .text_size(look::TITLE)
+                            .font_medium()
+                            .child(format!("New {}", words::ONE)),
                     )
                     .child(
-                        field()
-                            .label("What you want to find out")
-                            .child(Input::new(&self.goal)),
+                        div()
+                            .text_color(palette.quiet)
+                            .child("Records all traffic until you end it."),
                     )
-                    .footer(
-                        Button::new("start-session")
-                            .primary()
-                            .label("Start session")
-                            .disabled(!ready)
-                            .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+                    .child(
+                        h_flex()
+                            .max_w(rems(56.))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(rems(16.))
+                                    .child(Input::new(&self.title).id("session-title")),
+                            )
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.goal)))
+                            .child(
+                                Button::new("start-session")
+                                    .primary()
+                                    .label("Start")
+                                    .disabled(!ready)
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.start(window, cx)),
+                                    ),
+                            ),
                     ),
             )
-            .when(!state.sessions.is_empty(), |this| {
-                this.child(section("Earlier sessions").children(past))
-            })
+            .children(past)
             .into_any_element()
     }
 
+    /// What is wanted and known on the left, and everything in the order it happened on the right.
     fn render_open(&self, state: &State, session: &Session, cx: &mut Context<Self>) -> AnyElement {
-        let marking = self.marking.read(cx);
-        let held = marking.is_held();
-        let trying = marking.trying(session);
-        let muted = cx.theme().muted_foreground;
+        let palette = cx.palette();
+        let trying = self.marking.read(cx).trying(session);
         let info = session.info.clone();
         let waiting: Vec<_> = session
             .unanswered()
             .map(|entry| self.render_request(entry, session, trying, state, cx))
+            .collect();
+        let findings = session.entries.iter().rev();
+        let findings: Vec<_> = findings
+            .filter_map(|entry| self.render_finding(entry, cx))
             .collect();
         let approved: Vec<_> = session
             .approved
@@ -231,37 +274,40 @@ impl Sessions {
             .enumerate()
             .map(|(index, it)| self.render_approved(index, it, state, cx))
             .collect();
-        let entries: Vec<_> = session
-            .entries
-            .iter()
-            .rev()
-            .map(|entry| self.render_entry(entry, session, cx))
+        let count = session.entries.len();
+        let activity = session.entries.iter().rev().enumerate();
+        let activity: Vec<_> = activity
+            .map(|(index, entry)| {
+                render_activity(entry, session, index + 1 == count, palette).into_any_element()
+            })
             .collect();
-        let said = text(&self.said, cx);
         let goal = match info.goal.as_str() {
-            "" => None,
-            goal => Some(goal.to_owned()),
+            "" => info.title.clone(),
+            goal => goal.to_owned(),
         };
-        v_flex()
+        let main = v_flex()
+            .id("session")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .p_5()
             .gap_6()
             .child(
                 v_flex()
-                    .gap_1()
+                    .gap_3()
+                    .child(
+                        div()
+                            .max_w(rems(40.))
+                            .text_size(look::TITLE)
+                            .font_medium()
+                            .child(goal),
+                    )
                     .child(
                         h_flex()
                             .gap_2()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_semibold()
-                                    .child(info.title.clone()),
-                            )
-                            .child(
-                                Button::new("invite-agent")
-                                    .small()
-                                    .outline()
+                                button("invite-agent")
                                     .label("Copy agent prompt")
                                     .tooltip("Paste it into an agent in your terminal")
                                     .on_click(move |_, window, cx| {
@@ -271,47 +317,58 @@ impl Sessions {
                                     }),
                             )
                             .child(
-                                Button::new("end-session")
-                                    .small()
-                                    .outline()
-                                    .label("End session")
+                                button("end-session")
+                                    .label(format!("End {}", words::ONE))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run(Command::EndSession, window, cx);
                                     })),
+                            )
+                            .child(
+                                div()
+                                    .pl_1()
+                                    .text_color(palette.quiet)
+                                    .child(format!("{} recorded", frames(session.frames))),
                             ),
-                    )
-                    .children(goal)
-                    .child(
-                        div()
-                            .text_color(muted)
-                            .child(format!("{} recorded", frames(session.frames))),
                     ),
             )
             .when(!waiting.is_empty(), |this| {
-                this.child(section("Waiting for you").children(waiting))
+                this.child(section("Waiting for you", palette).children(waiting))
             })
+            .child(self.render_writing(trying, cx))
+            .when(!findings.is_empty(), |this| {
+                this.child(section("Findings", palette).children(findings))
+            })
+            .when(!approved.is_empty(), |this| {
+                this.child(section("The agent may send", palette).children(approved))
+            });
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .child(main)
             .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        Button::new("mark")
-                            .outline()
-                            .label(if held { "Stop marking" } else { "Mark" })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.marking.update(cx, |marking, cx| {
-                                    if marking.is_held() {
-                                        marking.release(HeldBy::Click, cx);
-                                    } else {
-                                        marking.press(HeldBy::Click, window, cx);
-                                    }
-                                });
-                            })),
-                    )
-                    .child(div().text_color(muted).child(match trying {
-                        Some(ask) => format!("Or hold M while you try request {ask}"),
-                        None => "Or hold M for as long as something lasts".into(),
-                    })),
+                v_flex()
+                    .id("activity")
+                    .flex_none()
+                    .w(look::INSPECTOR)
+                    .h_full()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .border_l_1()
+                    .border_color(palette.line)
+                    .child(section("Activity", palette).child(v_flex().children(activity))),
             )
+            .into_any_element()
+    }
+
+    /// Where you write down what you noticed.
+    fn render_writing(
+        &self,
+        trying: Option<EntryNumber>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let nothing = text(&self.said, cx).is_empty();
+        v_flex()
+            .gap_2()
             .child(
                 h_flex()
                     .gap_2()
@@ -319,13 +376,12 @@ impl Sessions {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.said).id("said")),
+                            .child(look::input(&self.said).id("said")),
                     )
                     .child(
-                        Button::new("add-note")
-                            .outline()
+                        button("add-note")
                             .label("Add note")
-                            .disabled(said.is_empty())
+                            .disabled(nothing)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let text = text(&this.said, cx);
                                 let typed = vec![this.said.clone()];
@@ -333,10 +389,9 @@ impl Sessions {
                             })),
                     )
                     .child(
-                        Button::new("add-finding")
-                            .outline()
+                        button("add-finding")
                             .label("Add finding")
-                            .disabled(said.is_empty())
+                            .disabled(nothing)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let text = text(&this.said, cx);
                                 let ids = words::ids_in(&text);
@@ -345,13 +400,15 @@ impl Sessions {
                             })),
                     ),
             )
-            .when(!approved.is_empty(), |this| {
-                this.child(section("The agent may send").children(approved))
-            })
-            .when(!entries.is_empty(), |this| {
-                this.child(section("So far, newest first").children(entries))
-            })
-            .into_any_element()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.palette().quiet)
+                    .child(match trying {
+                        Some(ask) => format!("Hold M while you try request {ask}."),
+                        None => "Hold M for as long as something lasts.".into(),
+                    }),
+            )
     }
 
     fn render_request(
@@ -370,9 +427,9 @@ impl Sessions {
         else {
             return div().into_any_element();
         };
+        let palette = cx.palette();
         let number = entry.number;
         let id = |part: &str| SharedString::from(format!("{part}-{number}"));
-        let muted = cx.theme().muted_foreground;
         let permission = !asked.is_empty();
         let (yes, no) = if permission {
             ("Allow", "Refuse")
@@ -381,8 +438,8 @@ impl Sessions {
         };
         let tries = session.tries_at(number).count();
         let frames = asked.iter().map(|frame| {
-            div()
-                .font_family(cx.theme().mono_font_family.clone())
+            mono(cx)
+                .text_color(palette.text)
                 .child(words::frame(state, frame))
         });
         v_flex()
@@ -391,29 +448,34 @@ impl Sessions {
             .p_3()
             .gap_2()
             .border_1()
-            .border_color(cx.theme().border)
-            .rounded(cx.theme().radius)
+            .border_color(palette.strong_line)
+            .rounded(px(8.))
             .child(
                 h_flex()
-                    .justify_between()
-                    .text_color(muted)
-                    .child(format!("Request {number}"))
-                    .child(words::clock(entry.at_us, &session.info)),
+                    .items_start()
+                    .gap_3()
+                    .child(div().flex_1().min_w_0().font_semibold().child(text.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(palette.quiet)
+                            .child(words::clock(entry.at_us, &session.info)),
+                    ),
             )
-            .child(text.clone())
             .children(frames)
             .when(permission, |this| {
-                this.child(div().text_color(muted).child(
-                    "Allowing lets the agent send exactly this until the session ends, and only \
-                     while you have sending turned on.",
-                ))
+                this.child(div().text_color(palette.quiet).child(format!(
+                    "Allowing lets the agent send exactly this until the {} ends, and only while \
+                     you have sending turned on.",
+                    words::ONE
+                )))
                 .children(words::why_not_sent(state, asked).map(|why| div().child(why)))
             })
             .when(!permission, |this| {
                 this.child(
                     h_flex()
                         .gap_2()
-                        .text_color(muted)
+                        .text_color(palette.quiet)
                         .child(match tries {
                             1 => "1 try marked".into(),
                             tries => format!("{tries} tries marked"),
@@ -421,8 +483,8 @@ impl Sessions {
                         .when(trying != Some(number), |this| {
                             this.child(
                                 Button::new(id("try"))
+                                    .ghost()
                                     .xsmall()
-                                    .outline()
                                     .label("Mark tries for this")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.marking
@@ -432,28 +494,25 @@ impl Sessions {
                         }),
                 )
             })
-            .children(
-                self.replies
-                    .get(&number)
-                    .map(|reply| Input::new(reply).id(id("reply")).small()),
-            )
             .child(
                 h_flex()
                     .gap_2()
-                    .child(
-                        Button::new(id("yes"))
-                            .small()
-                            .primary()
-                            .label(yes)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.answer(number, true, window, cx);
-                            })),
-                    )
-                    .child(Button::new(id("no")).small().outline().label(no).on_click(
-                        cx.listener(move |this, _, window, cx| {
+                    .children(self.replies.get(&number).map(|reply| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(look::input(reply).id(id("reply")))
+                    }))
+                    .child(button(id("no")).label(no).on_click(cx.listener(
+                        move |this, _, window, cx| {
                             this.answer(number, false, window, cx);
-                        }),
-                    )),
+                        },
+                    )))
+                    .child(button(id("yes")).primary().label(yes).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.answer(number, true, window, cx);
+                        },
+                    ))),
             )
             .into_any_element()
     }
@@ -470,17 +529,14 @@ impl Sessions {
         h_flex()
             .gap_3()
             .child(
-                div()
+                mono(cx)
                     .flex_1()
                     .min_w_0()
-                    .font_family(cx.theme().mono_font_family.clone())
                     .child(words::frame(state, &frame)),
             )
             .children(repeating)
             .child(
-                Button::new(("take-back", index))
-                    .xsmall()
-                    .outline()
+                button(("take-back", index))
                     .label("Take back")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.take_back(frame, window, cx);
@@ -489,81 +545,123 @@ impl Sessions {
             .into_any_element()
     }
 
-    fn render_entry(&self, entry: &Entry, session: &Session, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let finding = matches!(entry.what, What::Finding { .. });
-        let ids = match &entry.what {
-            What::Finding { ids, .. } => ids.as_slice(),
-            _ => &[],
+    fn render_finding(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let What::Finding { text, ids } = &entry.what else {
+            return None;
         };
+        let palette = cx.palette();
         let number = entry.number;
         let links = ids.iter().enumerate().map(|(index, &key)| {
-            Button::new(SharedString::from(format!("open-{number}-{index}")))
-                .xsmall()
-                .outline()
-                .label(format!("{} {}", key.0.label(), key.1))
-                .tooltip("Show in the sniffer")
+            button(SharedString::from(format!("open-{number}-{index}")))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(dot(palette.bus(key.0)))
+                        .child(mono(cx).child(key.1.to_string())),
+                )
+                .accessibility_label(format!("Show {} {} in Traffic", key.0.label(), key.1))
+                .tooltip("Show in Traffic")
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenId(key))))
         });
-        h_flex()
-            .items_start()
-            .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .w_8()
-                    .text_color(muted)
-                    .child(number.to_string()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w_16()
-                    .text_color(muted)
-                    .child(words::clock(entry.at_us, &session.info)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w_12()
-                    .text_color(muted)
-                    .child(words::author(entry.by)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .items_start()
-                    .child(
-                        div()
-                            .when(finding, |this| this.font_medium())
-                            .child(words::entry(entry)),
-                    )
-                    .children((!ids.is_empty()).then(|| h_flex().gap_1().children(links))),
-            )
-            .into_any_element()
+        let links: Vec<_> = links.collect();
+        Some(
+            v_flex()
+                .pb_3()
+                .gap_2()
+                .items_start()
+                .border_b_1()
+                .border_color(palette.line)
+                .child(
+                    div()
+                        .max_w(rems(44.))
+                        .text_color(palette.text)
+                        .child(text.clone()),
+                )
+                .when(!links.is_empty(), |this| {
+                    this.child(h_flex().flex_wrap().gap_2().children(links))
+                })
+                .into_any_element(),
+        )
     }
+}
+
+/// One step on the line of everything that happened. What the person did is filled in.
+fn render_activity(
+    entry: &Entry,
+    session: &Session,
+    last: bool,
+    palette: &Palette,
+) -> impl IntoElement + use<> {
+    let (did, said) = words::entry(entry);
+    h_flex()
+        .items_stretch()
+        .gap_3()
+        .child(
+            v_flex()
+                .flex_none()
+                .w_3()
+                .items_center()
+                .child(
+                    div()
+                        .flex_none()
+                        .mt(px(6.))
+                        .size(px(7.))
+                        .rounded_full()
+                        .map(|this| match entry.by {
+                            Author::Person => this.bg(palette.ink),
+                            Author::Agent | Author::Engine => {
+                                this.border_1().border_color(palette.quiet)
+                            }
+                        }),
+                )
+                .when(!last, |this| {
+                    this.child(div().flex_1().mt_1().w(px(1.)).bg(palette.strong_line))
+                }),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .pb_4()
+                .child(div().font_medium().child(did))
+                .when(!said.is_empty(), |this| {
+                    this.child(div().text_color(palette.quiet).child(said))
+                })
+                .child(div().text_xs().text_color(palette.faint).child(format!(
+                    "{}, {}",
+                    words::author(entry.by),
+                    words::clock(entry.at_us, &session.info)
+                ))),
+        )
 }
 
 fn text(input: &Entity<InputState>, cx: &App) -> String {
     input.read(cx).value().trim().to_owned()
 }
 
-fn section(title: &'static str) -> Div {
-    v_flex().gap_2().child(div().font_medium().child(title))
+fn mono(cx: &App) -> Div {
+    div()
+        .font_family(cx.theme().mono_font_family.clone())
+        .text_size(look::MONO_TEXT)
+}
+
+fn section(title: &'static str, palette: &Palette) -> Div {
+    v_flex().gap_3().child(
+        div()
+            .text_xs()
+            .font_medium()
+            .text_color(palette.quiet)
+            .child(title),
+    )
 }
 
 impl Render for Sessions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.live.read(cx).state().clone();
-        v_flex()
+        div()
             .id("sessions")
             .test_support()
             .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .text_sm()
             .child(match &state.session {
                 Some(session) => self.render_open(&state, session, cx),
                 None => self.render_closed(&state, cx),
