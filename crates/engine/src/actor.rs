@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +10,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
 use crate::link::{Link, LinkEvent};
-use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Modules, Sessions};
+use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Sessions};
 use crate::project::Project;
 use crate::recording::{self, Recording};
 use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
@@ -27,19 +26,13 @@ pub fn start(project: Project, attended: bool) -> Engine {
     });
     let (requests, inbox) = mpsc::channel(64);
     let (state, state_view) = watch::channel(Arc::new(State {
-        connection: Connection::Disconnected,
-        refusal: None,
-        modules: Modules::new(),
-        usb: false,
         messages: project.messages.clone(),
         units: project.units.clone(),
         actions: project.actions.clone(),
         definitions: project.definitions.clone(),
         attended,
-        session: None,
-        repeating: Vec::new(),
         sessions,
-        highlights: BTreeSet::new(),
+        ..State::default()
     }));
     let (trace, trace_view) = watch::channel(Arc::default());
     let (frames, _) = broadcast::channel(1024);

@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize, Serializer};
 use crate::modules::Modules;
 use crate::session::{Session, SessionInfo};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The default is an engine that knows nothing and is connected to nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub connection: Connection,
     /// The hub's most recent refusal, until the next command succeeds in reaching it.
@@ -37,9 +38,10 @@ pub struct State {
     pub highlights: BTreeSet<(Bus, CanId)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Connection {
+    #[default]
     Disconnected,
     Connecting {
         address: String,

@@ -303,7 +303,7 @@ mod tests {
         Arc::new(State {
             messages: messages.unwrap(),
             units: units.unwrap(),
-            ..crate::tests::state()
+            ..State::default()
         })
     }
 

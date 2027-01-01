@@ -166,7 +166,7 @@ mod tests {
         let state = State {
             connection,
             modules: module.map(|module| (address, module)).into_iter().collect(),
-            ..crate::tests::state()
+            ..State::default()
         };
         problems(&state).into_iter().map(|it| it.what).collect()
     }

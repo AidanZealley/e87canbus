@@ -2,15 +2,14 @@
 
 mod sessions;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use e87_core::can::{Access, Bus, CanId};
-use e87_core::catalogue::{Confidence, Messages, Units};
+use e87_core::catalogue::{Confidence, Messages};
 use e87_core::hub::HubRole;
-use e87_engine::{Command, Connection, Engine, Modules, Project, State};
+use e87_engine::{Command, Connection, Engine, Project};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
 use gpui_kit::component::Root;
@@ -24,25 +23,6 @@ use crate::live::{self, Live};
 use crate::preferences::Preferences;
 use crate::shell::Shell;
 use crate::startup::Startup;
-
-/// Nothing connected, nothing known.
-pub fn state() -> State {
-    State {
-        connection: Connection::Disconnected,
-        refusal: None,
-        usb: false,
-        modules: Modules::default(),
-        messages: Messages::default(),
-        units: Units::default(),
-        actions: Vec::new(),
-        definitions: Vec::new(),
-        session: None,
-        sessions: Vec::new(),
-        highlights: BTreeSet::new(),
-        attended: true,
-        repeating: Vec::new(),
-    }
-}
 
 /// A copy of the repository's data files, so tests can write to it and run side by side.
 fn project_folder() -> TempDir {

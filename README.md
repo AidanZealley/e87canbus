@@ -9,7 +9,8 @@ Tools and modules for a track-only 2005 BMW E87 130i.
 - **The app** shows the car, records and explores CAN traffic, and sets up modules. An agent in a
   terminal can join the same session with the `e87` command.
 
-Start with [the architecture](docs/architecture.md).
+Start with [the architecture](docs/architecture.md). To set up a board, see
+[bringing up a module](docs/modules.md).
 
 ## Try it without a car
 

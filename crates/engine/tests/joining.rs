@@ -27,7 +27,8 @@ async fn whoever_joins_sees_and_changes_the_same_session_as_an_agent() {
 
     let app = connected_in(&root, &hub().await).await;
     let agent = Engine::join(&root).await.unwrap().unwrap();
-    assert_eq!(*agent.state().borrow(), *app.state().borrow());
+    // The hub's counts keep moving, so the two only agree once the same one has reached both.
+    until(&agent, |seen| *seen == **app.state().borrow()).await;
 
     app.run(start()).await.unwrap();
     assert_eq!(agent.run(note("Hello")).await, Ok(Done::Added(2)));
