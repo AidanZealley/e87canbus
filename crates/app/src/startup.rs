@@ -84,11 +84,13 @@ impl Startup {
                 };
                 let live = Live::start(engine, cx);
                 let preferences = preferences.clone();
+                let folder = folder.clone();
                 let address = self.hub.clone().unwrap_or_else(|| preferences.hub.clone());
                 live.update(cx, |live, cx| {
                     live.attempt(Command::Connect { address }, window, cx);
                 });
-                self.stage = Stage::Running(cx.new(|cx| Shell::new(live, preferences, window, cx)));
+                self.stage =
+                    Stage::Running(cx.new(|cx| Shell::new(live, folder, preferences, window, cx)));
             }
         }
         cx.notify();
