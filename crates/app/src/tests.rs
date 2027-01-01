@@ -51,6 +51,8 @@ fn project_folder() -> TempDir {
             fs::copy(file.path(), copy.path().join(folder).join(file.file_name())).unwrap();
         }
     }
+    fs::create_dir(copy.path().join("docs")).unwrap();
+    fs::write(copy.path().join("docs/car.md"), "# The car\n").unwrap();
     copy
 }
 
@@ -85,8 +87,10 @@ impl<'a> App<'a> {
         });
         cx.update(crate::init);
         let live = cx.update(|cx| Live::start(engine.clone(), cx));
+        let root = folder.path().to_path_buf();
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let shell = cx.new(|cx| Shell::new(live.clone(), Preferences::default(), window, cx));
+            let shell =
+                cx.new(|cx| Shell::new(live.clone(), root, Preferences::default(), window, cx));
             Root::new(shell, window, cx)
         });
         let mut app = Self {
@@ -178,7 +182,7 @@ fn every_page_warns_while_anything_may_be_sent(cx: &mut TestAppContext) {
     assert!(!app.shows("sending-warning"));
     // The lowest level above listening is enough.
     app.allow_sending(Bus::Kcan, Access::Modules);
-    for page in ["secondary-1", "secondary-2"] {
+    for page in ["secondary-1", "secondary-2", "secondary-3"] {
         app.press(page);
         app.wait("the page to draw", |_| true);
         assert!(app.shows("sending-warning"), "no warning after {page}");
@@ -223,6 +227,8 @@ fn losing_the_hub_replaces_the_page_and_the_warning(cx: &mut TestAppContext) {
         .live
         .read_with(app.cx, |live, _| live.state().connection.clone());
     assert_eq!(connection, Connection::Disconnected);
+    app.press("secondary-3");
+    assert!(app.shows("docs"), "the docs need no hub");
 }
 
 #[gpui_kit::test]

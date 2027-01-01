@@ -1,6 +1,7 @@
 //! The desktop app. It shows the engine's state and sends it commands; it keeps no copy of either.
 
 mod car;
+mod docs;
 mod hub_dialog;
 mod known;
 mod live;
@@ -48,6 +49,7 @@ fn init(cx: &mut App) {
     gpui_kit::init(cx);
     shell::bind_keys(cx);
     sniffer::bind_keys(cx);
+    docs::bind_keys(cx);
 }
 
 /// A keyboard shortcut. `secondary-` means Command on a Mac and Control elsewhere.
