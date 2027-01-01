@@ -26,6 +26,8 @@ pub enum Listed {
     All,
     Known,
     Unknown,
+    /// Only ids the agent has pointed out.
+    PointedOut,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -167,6 +169,10 @@ impl Rows {
         self.trace.rows.get(&key)
     }
 
+    pub fn is_pointed_out(&self, key: Key) -> bool {
+        self.state.highlights.contains(&key)
+    }
+
     pub fn state(&self) -> &Arc<State> {
         &self.state
     }
@@ -219,7 +225,8 @@ impl Rows {
         match filter.listed {
             Listed::Known if known.is_none() => return false,
             Listed::Unknown if known.is_some() => return false,
-            Listed::All | Listed::Known | Listed::Unknown => {}
+            Listed::PointedOut if !self.is_pointed_out(key) => return false,
+            Listed::All | Listed::Known | Listed::Unknown | Listed::PointedOut => {}
         }
         let text = filter.text.trim().to_lowercase();
         key.1.to_string().to_lowercase().contains(&text)

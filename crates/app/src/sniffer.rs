@@ -123,6 +123,11 @@ impl Sniffer {
         self.filter(cx, |filter| filter.bus = Some(bus));
     }
 
+    pub fn show_id(&mut self, key: Key, cx: &mut Context<Self>) {
+        self.selected = Some(key);
+        cx.notify();
+    }
+
     /// Every change to the rows goes through here. `edit` returns whether any row moved.
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Rows) -> bool) {
         self.table.update(cx, |table, cx| {
@@ -183,7 +188,12 @@ impl Sniffer {
         let (paused, ignored) = (rows.is_paused(), rows.ignored_bytes());
         let (shown, heard) = (rows.keys().len(), rows.heard());
         let buses = [None, Some(Bus::Kcan), Some(Bus::Ptcan), Some(Bus::Fcan)];
-        let listed = [Listed::All, Listed::Known, Listed::Unknown];
+        let listed = [
+            Listed::All,
+            Listed::Known,
+            Listed::Unknown,
+            Listed::PointedOut,
+        ];
         h_flex()
             .flex_none()
             .flex_wrap()
@@ -232,6 +242,7 @@ impl Sniffer {
                             Listed::All => "All",
                             Listed::Known => "Known",
                             Listed::Unknown => "Unknown",
+                            Listed::PointedOut => "Pointed out",
                         };
                         Toggle::new(SharedString::from(format!("listed-{label}")))
                             .label(label)
@@ -366,7 +377,7 @@ impl TableDelegate for Rows {
     fn column(&self, index: usize, _: &App) -> Column {
         match index {
             BUS => Column::new("bus", "Bus").width(76.),
-            ID => Column::new("id", "Id").width(72.).sortable(),
+            ID => Column::new("id", "Id").width(88.).sortable(),
             NAME => Column::new("name", "Name").min_width(210.).sortable(),
             DATA => Column::new("data", "Data").width(232.),
             VALUES => Column::new("values", "Values").min_width(160.),
@@ -458,6 +469,13 @@ impl TableDelegate for Rows {
                     .child("Unknown")
                     .into_any_element(),
             },
+            ID => h_flex()
+                .gap_1()
+                .child(mono().children(text))
+                .when(self.is_pointed_out(key), |this| {
+                    this.child(Icon::new(IconName::Flag).xsmall().text_color(theme.primary))
+                })
+                .into_any_element(),
             DATA => self.render_bytes(key, cx).into_any_element(),
             VALUES => div().truncate().children(text).into_any_element(),
             _ => mono().children(text).into_any_element(),
