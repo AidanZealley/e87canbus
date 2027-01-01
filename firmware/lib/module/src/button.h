@@ -15,6 +15,7 @@ struct Rule {
   bool differs = false;
 
   explicit operator bool() const { return id != 0; }
+  bool operator==(const Rule &) const = default;
   // Nothing when the message is too short to hold the byte.
   std::optional<bool> matches(Bytes data) const {
     if (byte >= data.size()) return std::nullopt;
