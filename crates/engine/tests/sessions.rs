@@ -231,6 +231,12 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
     person.run(access(Access::Modules)).await.unwrap();
     at(Access::Modules).await;
     refused(agent.run(repeat(ping)).await);
+    let noted = |what: &What| matches!(what, What::Note { text } if text.contains("Modules"));
+    until(&person, move |state| {
+        let session = state.session.as_ref().unwrap();
+        session.entries.iter().any(|entry| noted(&entry.what))
+    })
+    .await;
     person.run(approve(vec![ping, pong])).await.unwrap();
     for handle in [&person, &agent] {
         let frames = vec![RepeatingFrame {

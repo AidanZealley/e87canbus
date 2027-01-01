@@ -62,6 +62,9 @@ Both are complete at every moment, so a crash leaves a usable session without an
 `frames.log` is not compressed: at the most the three buses can carry it grows by about 1.5 GB an
 hour, and plain text opens everywhere. `zstd` makes it about five times smaller for keeping.
 
+Changing a bus's access restarts it, which misses a few frames, so the engine notes each change in
+the session.
+
 All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
 be days out, so the engine corrects it once per connection.
 
@@ -128,3 +131,20 @@ for the steering curve and button mapping.
 
 One JSON value per line over TCP, defined in `crates/core/src/hub.rs`. A client says hello, pings
 once a second, and is treated as gone after three seconds of silence.
+
+## The hub's buses
+
+`crates/hub/src/socketcan.rs` uses Linux's own CAN support, with an interface per bus named `kcan`,
+`ptcan` and `fcan`.
+
+- `listen` is the controller's listen-only mode. Changing it means taking the link down, setting it up
+  again and bringing it back, which takes a few milliseconds.
+- A link is up only while the hub has it open. Anything that goes wrong closes it, so a bus is
+  listening, doing what a client asked, or off.
+- A bus that disappears or switches itself off after too many errors goes back to `listen`, and the
+  client that had it is told. It never starts sending again by itself.
+- Frames carry the kernel's own receive time. Frames the hub sent come back once they are really on
+  the bus, and only then count as sent.
+- Losses are the sum of what the controller, the kernel and the hub's own connection dropped.
+
+`/etc/e87-hub.toml` holds the hub's name and whether its role is `car` or `bench`.

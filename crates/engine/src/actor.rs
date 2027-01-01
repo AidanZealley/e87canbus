@@ -529,12 +529,16 @@ impl Actor {
     /// Arrives about once a second, which is also how often the session's counts are shown.
     fn heard_status(&mut self, latest: Vec<BusStatus>) {
         let mut lost = Vec::new();
+        let mut changed = Vec::new();
         self.change(|state| {
             if let Connection::Connected { buses, .. } = &mut state.connection {
                 for (before, now) in buses.iter().zip(&latest) {
                     let more = now.dropped.saturating_sub(before.dropped);
                     if more > 0 {
                         lost.push((now.bus, more));
+                    }
+                    if now.access != before.access {
+                        changed.push((now.bus, now.access));
                     }
                 }
                 *buses = latest;
@@ -545,6 +549,13 @@ impl Actor {
         if new_trouble {
             let buses: Vec<_> = lost.iter().map(|(bus, _)| bus.label()).collect();
             self.note(format!("Started losing frames on {}", buses.join(" and ")));
+        }
+        for (bus, access) in changed {
+            // The hub restarts the bus to change it, and hears nothing meanwhile.
+            self.note(format!(
+                "{} changed to {access:?}. Frames may be missing for a moment",
+                bus.label()
+            ));
         }
         self.publish_session();
     }

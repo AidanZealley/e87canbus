@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
 use e87_core::hub::{
-    BusStatus, CLIENT_TIMEOUT_MS, FASTEST_REPEAT_MS, FromHub, HubRole, PROTOCOL, RepeatingFrame,
-    ToHub,
+    BusStatus, CLIENT_TIMEOUT_MS, FASTEST_REPEAT_MS, FromHub, HubRole, Link, PROTOCOL,
+    RepeatingFrame, ToHub,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, interval, sleep_until, timeout};
 
 use crate::buses::{Buses, Received};
+use crate::clock::now_us;
 
 /// How often frames are passed on. Below one screen refresh at 60 Hz it gains nothing.
 const FLUSH: Duration = Duration::from_millis(16);
@@ -310,10 +311,13 @@ impl<B: Buses> Hub<B> {
     }
 
     fn publish_buses(&mut self) {
-        let buses: Vec<BusStatus> = Bus::ALL
+        let health = Bus::ALL.map(|bus| (bus, self.buses.health(bus)));
+        for (bus, health) in &health {
+            self.release_if_broken(*bus, health.link);
+        }
+        let buses: Vec<BusStatus> = health
             .into_iter()
-            .map(|bus| {
-                let health = self.buses.health(bus);
+            .map(|(bus, health)| {
                 let grant = &self.grants[&bus];
                 BusStatus {
                     bus,
@@ -340,17 +344,25 @@ impl<B: Buses> Hub<B> {
         }
     }
 
+    /// A bus that stopped working comes back listening, so nobody may go on thinking they can send.
+    fn release_if_broken(&mut self, bus: Bus, link: Link) {
+        let why = match link {
+            Link::Up | Link::ErrorPassive => return,
+            Link::BusOff => "switched itself off after too many errors",
+            Link::Missing => "stopped working",
+        };
+        if let Some((holder, _)) = self.grants[&bus].holder {
+            self.release(bus);
+            let reason = format!("{} {why}, so it is only listening now", bus.label());
+            self.tell(holder, &FromHub::Refused { reason });
+        }
+    }
+
     fn tell(&self, id: ClientId, message: &FromHub) {
         if let Some(client) = self.clients.get(&id) {
             let _ = client.outgoing.try_send(encode(message));
         }
     }
-}
-
-/// Must be the clock that frames are stamped with.
-fn now_us() -> u64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    now.unwrap_or_default().as_micros() as u64
 }
 
 fn encode(message: &FromHub) -> Outgoing {
@@ -411,4 +423,60 @@ async fn read(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buses::Health;
+
+    /// Remembers what it was asked for, and has whatever fault it is given.
+    struct Faulty {
+        link: Link,
+        access: BTreeMap<Bus, Access>,
+    }
+
+    impl Buses for Faulty {
+        fn set_access(&mut self, bus: Bus, access: Access) -> Result<(), String> {
+            self.access.insert(bus, access);
+            Ok(())
+        }
+
+        fn send(&mut self, _: Frame) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn health(&mut self, _: Bus) -> Health {
+            Health {
+                link: self.link,
+                errors: 0,
+                dropped: 0,
+            }
+        }
+    }
+
+    #[test]
+    fn a_bus_that_fails_goes_back_to_listening_and_its_holder_is_told() {
+        for fault in [Link::BusOff, Link::Missing] {
+            let identity = Identity {
+                name: "Hub".into(),
+                role: HubRole::Car,
+            };
+            let access = BTreeMap::new();
+            let link = Link::Up;
+            let mut hub = Hub::new(identity, Faulty { link, access });
+            let (outgoing, mut told) = mpsc::channel(16);
+            hub.handle(Event::Joined(1, "Laptop".into(), outgoing));
+            hub.set_access(1, Bus::Kcan, Access::Modules).unwrap();
+            hub.publish_buses();
+            assert!(hub.holds(1, Bus::Kcan));
+
+            hub.buses.link = fault;
+            hub.publish_buses();
+            assert_eq!(hub.buses.access[&Bus::Kcan], Access::Listen);
+            assert!(!hub.holds(1, Bus::Kcan));
+            let told: Vec<_> = std::iter::from_fn(|| told.try_recv().ok()).collect();
+            assert!(told.iter().any(|line| line.contains("refused")));
+        }
+    }
 }

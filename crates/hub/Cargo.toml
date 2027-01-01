@@ -13,5 +13,12 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 e87-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+socket2 = { version = "0.6", features = ["all"] }
+socketcan = { version = "4", default-features = false, features = ["netlink"] }

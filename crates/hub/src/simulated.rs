@@ -3,7 +3,7 @@
 
 pub mod module;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use e87_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
 use e87_core::hub::Link;
@@ -11,6 +11,7 @@ use e87_core::module::{Definition, is_module_id};
 use tokio::sync::mpsc;
 
 use crate::buses::{Buses, Health, Received};
+use crate::clock::timed;
 use module::{SimulatedModule, Surroundings};
 
 const MODULES: [&str; 2] = [
@@ -170,15 +171,4 @@ fn traffic(step: u64) -> Vec<Frame> {
         }
     }
     frames
-}
-
-fn timed(frame: Frame, sent: bool) -> TimedFrame {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    TimedFrame {
-        at_us: now.as_micros() as u64,
-        frame,
-        sent,
-    }
 }
