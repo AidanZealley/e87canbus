@@ -58,6 +58,12 @@ async fn whoever_joins_sees_and_changes_the_same_session_as_an_agent() {
     .unwrap()
     .unwrap();
 
+    // Every frame stays inside the app's own process.
+    assert!(agent.frames().is_none());
+    let mut frames = app.frames().unwrap();
+    let batch = timeout(Duration::from_secs(5), frames.recv()).await;
+    assert!(!batch.unwrap().unwrap().is_empty());
+
     // The last handle is the app's, whoever else is still joined.
     drop(app);
     let mut state = agent.state();

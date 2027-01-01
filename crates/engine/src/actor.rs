@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::{BusStatus, FromHub, HubRole, RepeatingFrame, ToHub};
+use e87_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use e87_core::module::uds::ModuleAddress;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
@@ -42,11 +42,13 @@ pub fn start(project: Project, attended: bool) -> Engine {
         highlights: BTreeSet::new(),
     }));
     let (trace, trace_view) = watch::channel(Arc::default());
+    let (frames, _) = broadcast::channel(1024);
     let engine = Engine {
         speaker: Author::Person,
         requests,
         state: state_view,
         trace: trace_view,
+        frames: Some(frames.downgrade()),
     };
     if let Err(error) = project.claim.serve(&engine) {
         eprintln!("e87 cannot join: {error}");
@@ -61,6 +63,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
         hub_repeats: Vec::new(),
         state,
         trace,
+        frames,
     };
     tokio::spawn(actor.run(inbox));
     engine
@@ -78,6 +81,7 @@ struct Actor {
     hub_repeats: Vec<RepeatingFrame>,
     state: watch::Sender<Arc<State>>,
     trace: watch::Sender<Arc<Trace>>,
+    frames: broadcast::Sender<Arc<[TimedFrame]>>,
 }
 
 impl Actor {
@@ -330,6 +334,11 @@ impl Actor {
             if hub.role == HubRole::Car && !frames.is_empty() {
                 return refuse("a hub in the car never repeats frames".into());
             }
+            if frames.iter().any(|it| it.every_ms < FASTEST_REPEAT_MS) {
+                return refuse(format!(
+                    "frames repeat every {FASTEST_REPEAT_MS} ms at most"
+                ));
+            }
             let denied = |it: &&RepeatingFrame| !state.access(it.frame.bus).permits(it.frame.id);
             if let Some(it) = frames.iter().find(denied) {
                 let (bus, id) = (it.frame.bus.label(), it.frame.id);
@@ -560,6 +569,8 @@ impl Actor {
             }
         }
         self.trace_changed = true;
+        // Nobody has to be listening.
+        let _ = self.frames.send(frames.into());
     }
 
     fn refresh(&mut self) {

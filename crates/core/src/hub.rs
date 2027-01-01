@@ -14,6 +14,9 @@ pub const DEFAULT_PORT: u16 = 8735;
 pub const CLIENT_TIMEOUT_MS: u64 = 3_000;
 pub const PING_INTERVAL_MS: u64 = 1_000;
 
+/// The fastest a hub repeats a frame. Nothing in the car repeats faster than every 10 ms.
+pub const FASTEST_REPEAT_MS: u32 = 5;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToHub {

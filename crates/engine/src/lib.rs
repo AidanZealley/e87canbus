@@ -29,13 +29,13 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use e87_core::can::{Access, Bus, CanId, Frame};
+use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
 use e87_core::catalogue::Message;
 use e87_core::hub::RepeatingFrame;
 use e87_core::module::uds::ModuleAddress;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 /// Everything a user or agent can ask for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,6 +171,8 @@ pub struct Engine {
     requests: mpsc::Sender<Request>,
     state: watch::Receiver<Arc<State>>,
     trace: watch::Receiver<Arc<Trace>>,
+    /// `None` when joined to an engine in another program.
+    frames: Option<broadcast::WeakSender<Arc<[TimedFrame]>>>,
 }
 
 impl Engine {
@@ -224,6 +226,13 @@ impl Engine {
     /// The latest frame for every id, at screen-refresh rates.
     pub fn trace(&self) -> watch::Receiver<Arc<Trace>> {
         self.trace.clone()
+    }
+
+    /// Every frame as it arrives. A reader that falls behind is told how many batches it missed.
+    /// `None` for a joined engine, whose full traffic is not sent between programs.
+    pub fn frames(&self) -> Option<broadcast::Receiver<Arc<[TimedFrame]>>> {
+        let frames = self.frames.as_ref()?.upgrade()?;
+        Some(frames.subscribe())
     }
 }
 
