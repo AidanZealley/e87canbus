@@ -98,12 +98,17 @@ pub fn reading(signal: &Signal, data: &Payload) -> Option<String> {
     if let Some(name) = name {
         return Some(name);
     }
-    let number = format!("{value:.*}", decimals(signal.scale));
+    let number = number(signal, value);
     Some(if signal.unit.is_empty() {
         number
     } else {
         format!("{number} {}", signal.unit)
     })
+}
+
+/// A value without its unit, as precisely as the signal can say it.
+pub fn number(signal: &Signal, value: f64) -> String {
+    format!("{value:.*}", decimals(signal.scale))
 }
 
 /// Enough places to show one step of the signal, up to three.

@@ -1,6 +1,12 @@
 //! Live traffic, one row per id.
 
+mod detail;
+mod editor;
+mod history;
 mod rows;
+mod signal_text;
+
+use std::collections::BTreeMap;
 
 use e87_core::can::Bus;
 use e87_core::catalogue::Confidence;
@@ -15,8 +21,9 @@ use gpui_kit::component::table::{
 use gpui_kit::component::{ActiveTheme as _, Icon, SelectionKey, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, actions, div,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
+    actions, div,
 };
 
 use crate::bus_color;
@@ -24,6 +31,8 @@ use crate::known::{Key, Known, known, reading};
 use crate::live::Live;
 use crate::problems::grouped;
 use crate::shortcut;
+use editor::{Editor, EditorEvent, label};
+use history::History;
 use rows::{Filter, Listed, Rows, Sort};
 
 actions!(sniffer, [Pause, Find, IgnoreBusy]);
@@ -38,6 +47,7 @@ pub fn bind_keys(cx: &mut App) {
         shortcut("secondary-i", IgnoreBusy, Some(CONTEXT), cx),
     ];
     cx.bind_keys(keys);
+    editor::bind_keys(cx);
 }
 
 pub struct Sniffer {
@@ -45,9 +55,21 @@ pub struct Sniffer {
     search: Entity<InputState>,
     /// Owns what is listed and how.
     table: Entity<TableState<Rows>>,
-    /// Kept apart from the table's own selection, which lets go of rows that are filtered out.
+    history: Entity<History>,
+    /// The id shown in detail. Kept apart from the table's own selection, which lets go of rows
+    /// that are filtered out.
     selected: Option<Key>,
+    /// Edits not yet saved. Looking at another id does not lose them.
+    drafts: BTreeMap<Key, Entity<Editor>>,
+    /// Has the keyboard whenever this page is shown, so its shortcuts work without a click.
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for Sniffer {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Sniffer {
@@ -60,11 +82,12 @@ impl Sniffer {
                 .col_resizable(false)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Id, name or sender"));
+        let history = History::follow(&live, cx);
         let trace = live.read(cx).trace().clone();
         let _subscriptions = vec![
             cx.observe(&trace, |this, trace, cx| {
                 let trace = trace.read(cx);
-                let (latest, now_us) = (trace.latest().clone(), trace.hub_time_us());
+                let (latest, now_us) = (trace.latest().clone(), trace.now_us());
                 this.change(cx, |rows| rows.show(latest, now_us));
             }),
             cx.observe(&live, |this, live, cx| {
@@ -88,7 +111,10 @@ impl Sniffer {
             live,
             search,
             table,
+            history,
             selected: None,
+            drafts: BTreeMap::new(),
+            focus: cx.focus_handle(),
             _subscriptions,
         }
     }
@@ -119,11 +145,36 @@ impl Sniffer {
 
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         let trace = self.live.read(cx).trace().read(cx);
-        let (latest, now_us) = (trace.latest().clone(), trace.hub_time_us());
+        let (latest, now_us) = (trace.latest().clone(), trace.now_us());
+        let history = self.history.read(cx).samples().clone();
         self.change(cx, |rows| {
-            rows.set_paused(!rows.is_paused());
+            if rows.is_paused() {
+                rows.resume();
+            } else {
+                rows.pause(history);
+            }
             rows.show(latest, now_us)
         });
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.table.update(cx, |table, cx| table.clear_selection(cx));
+        cx.notify();
+    }
+
+    fn edit(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = cx.new(|cx| Editor::new(self.live.clone(), key, window, cx));
+        cx.subscribe_in(&editor, window, move |this, _, event, window, cx| {
+            this.drafts.remove(&key);
+            if matches!(event, EditorEvent::StartAgain) {
+                this.edit(key, window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.drafts.insert(key, editor);
+        cx.notify();
     }
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -254,9 +305,19 @@ impl Sniffer {
 
 impl Render for Sniffer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let detail = self.selected.map(|key| {
+            div()
+                .flex_none()
+                .w_96()
+                .h_full()
+                .border_l_1()
+                .border_color(cx.theme().border)
+                .child(self.render_detail(key, cx))
+        });
         v_flex()
             .id("sniffer")
             .size_full()
+            .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Pause, _, cx| this.toggle_pause(cx)))
             .on_action(cx.listener(|this, _: &IgnoreBusy, _, cx| {
@@ -268,12 +329,19 @@ impl Render for Sniffer {
             }))
             .child(self.render_toolbar(cx))
             .child(
-                div().flex_1().min_h_0().child(
-                    DataTable::new(&self.table)
-                        .small()
-                        .bordered(false)
-                        .accessibility_label("Traffic"),
-                ),
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(
+                        div().flex_1().min_w_0().h_full().child(
+                            DataTable::new(&self.table)
+                                .small()
+                                .bordered(false)
+                                .accessibility_label("Traffic"),
+                        ),
+                    )
+                    .children(detail),
             )
     }
 }
@@ -299,7 +367,7 @@ impl TableDelegate for Rows {
         match index {
             BUS => Column::new("bus", "Bus").width(76.),
             ID => Column::new("id", "Id").width(72.).sortable(),
-            NAME => Column::new("name", "Name").min_width(140.).sortable(),
+            NAME => Column::new("name", "Name").min_width(210.).sortable(),
             DATA => Column::new("data", "Data").width(232.),
             VALUES => Column::new("values", "Values").min_width(160.),
             EVERY => Column::new("every", "Every")
@@ -440,11 +508,9 @@ impl Rows {
 /// A warning that a name has not been confirmed on this car.
 fn unconfirmed(known: &Known) -> Option<&'static str> {
     match known {
-        Known::Message(message) => match message.confidence {
-            Confidence::Reported => Some("Reported"),
-            Confidence::Likely => Some("Likely"),
-            Confidence::Confirmed => None,
-        },
+        Known::Message(message) => {
+            (message.confidence != Confidence::Confirmed).then(|| label(message.confidence))
+        }
         Known::Module(..) => None,
         Known::Awake(_) => Some("Reported"),
     }
