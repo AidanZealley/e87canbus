@@ -1,5 +1,7 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
+mod sessions;
+
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -164,7 +166,7 @@ fn every_page_warns_while_anything_may_be_sent(cx: &mut TestAppContext) {
     assert!(!app.shows("sending-warning"));
     // The lowest level above listening is enough.
     app.allow_sending(Bus::Kcan, Access::Modules);
-    for page in ["secondary-1", "secondary-2", "secondary-3"] {
+    for page in ["secondary-1", "secondary-2", "secondary-3", "secondary-4"] {
         app.press(page);
         app.wait("the page to draw", |_| true);
         assert!(app.shows("sending-warning"), "no warning after {page}");
@@ -209,7 +211,7 @@ fn losing_the_hub_replaces_the_page_and_the_warning(cx: &mut TestAppContext) {
         .live
         .read_with(app.cx, |live, _| live.state().connection.clone());
     assert_eq!(connection, Connection::Disconnected);
-    app.press("secondary-3");
+    app.press("secondary-4");
     assert!(app.shows("docs"), "the docs need no hub");
 }
 

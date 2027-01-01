@@ -24,39 +24,56 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    Window, actions, div,
+    InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement as _, Render, Styled as _,
+    Subscription, Window, actions, div,
 };
 
 use crate::car::{CarPage, OpenBus};
 use crate::docs::Docs;
 use crate::hub_dialog;
 use crate::live::{self, Live};
+use crate::marking::{HeldBy, Marking};
 use crate::preferences::{Appearance, Preferences};
 use crate::problems::{Problem, frames, grouped, problems};
+use crate::sessions::{OpenId, Sessions};
 use crate::shortcut;
 use crate::sniffer::Sniffer;
 
 actions!(
     e87,
-    [ShowCar, ShowSniffer, ShowDocs, StopSending, ChangeHub]
+    [
+        ShowCar,
+        ShowSniffer,
+        ShowSessions,
+        ShowDocs,
+        Mark,
+        StopSending,
+        ChangeHub
+    ]
 );
 
 pub fn bind_keys(cx: &mut App) {
     let keys = [
         shortcut("secondary-1", ShowCar, None, cx),
         shortcut("secondary-2", ShowSniffer, None, cx),
-        shortcut("secondary-3", ShowDocs, None, cx),
+        shortcut("secondary-3", ShowSessions, None, cx),
+        shortcut("secondary-4", ShowDocs, None, cx),
+        // Not while typing, where m is a letter.
+        shortcut(MARK_KEY, Mark, Some("!Input"), cx),
         shortcut("secondary-.", StopSending, None, cx),
         shortcut("secondary-k", ChangeHub, None, cx),
     ];
     cx.bind_keys(keys);
 }
 
+/// Held for as long as something lasts, on any page.
+const MARK_KEY: &str = "m";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Car,
     Sniffer,
+    Sessions,
     Docs,
 }
 
@@ -66,7 +83,9 @@ pub struct Shell {
     page: Page,
     car: Entity<CarPage>,
     sniffer: Entity<Sniffer>,
+    sessions: Entity<Sessions>,
     docs: Entity<Docs>,
+    marking: Entity<Marking>,
     /// Keeps the keyboard when no control has it, so shortcuts always work.
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -82,6 +101,9 @@ impl Shell {
     ) -> Self {
         let car = cx.new(|cx| CarPage::new(live.clone(), cx));
         let sniffer = cx.new(|cx| Sniffer::new(live.clone(), window, cx));
+        let marking = cx.new(|cx| Marking::new(live.clone(), cx));
+        let sessions =
+            cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
         let docs = cx.new(|cx| Docs::new(project, window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -96,6 +118,18 @@ impl Shell {
             cx.observe_window_appearance(window, |this, window, cx| {
                 this.preferences.appearance.apply(window, cx);
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                // Another window hears the key come up.
+                if !window.is_window_active() {
+                    this.marking
+                        .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
+                }
+            }),
+            cx.subscribe_in(&sessions, window, |this, _, OpenId(key), window, cx| {
+                this.sniffer
+                    .update(cx, |sniffer, cx| sniffer.show_id(*key, cx));
+                this.show(Page::Sniffer, window, cx);
+            }),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
             cx.subscribe_in(&car, window, |this, _, OpenBus(bus), window, cx| {
                 this.sniffer
@@ -109,7 +143,9 @@ impl Shell {
             page: Page::Car,
             car,
             sniffer,
+            sessions,
             docs,
+            marking,
             focus,
             _subscriptions,
         }
@@ -133,7 +169,7 @@ impl Shell {
         match self.page {
             Page::Sniffer if connected => window.focus(&self.sniffer.focus_handle(cx), cx),
             Page::Docs => window.focus(&self.docs.focus_handle(cx), cx),
-            Page::Car | Page::Sniffer => window.focus(&self.focus, cx),
+            Page::Car | Page::Sniffer | Page::Sessions => window.focus(&self.focus, cx),
         }
     }
 
@@ -274,6 +310,7 @@ impl Shell {
                     SidebarMenu::new()
                         .child(item(Page::Car, "Car", IconName::CarFront, cx))
                         .child(item(Page::Sniffer, "Sniffer", IconName::AudioWaveform, cx))
+                        .child(item(Page::Sessions, "Sessions", IconName::NotebookPen, cx))
                         .child(item(Page::Docs, "Docs", IconName::BookOpen, cx)),
                 ),
             )
@@ -335,6 +372,7 @@ impl Shell {
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
         match (self.page, &self.live.read(cx).state().connection) {
             (Page::Docs, _) => self.docs.clone().into_any_element(),
+            (Page::Sessions, _) => self.sessions.clone().into_any_element(),
             (Page::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
             (Page::Sniffer, Connection::Connected { .. }) => {
                 self.sniffer.clone().into_any_element()
@@ -403,6 +441,7 @@ impl Shell {
     }
 
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let waiting = self.render_waiting(cx).map(IntoElement::into_any_element);
         let live = self.live.read(cx);
         let theme = cx.theme();
         let found = problems(live.state());
@@ -429,8 +468,34 @@ impl Shell {
             )
         });
         StatusBar::new()
-            .left(problem_button(found, cx))
+            .left(
+                h_flex()
+                    .gap_2()
+                    .child(problem_button(found, cx))
+                    .children(waiting),
+            )
             .right(h_flex().gap_4().children(flows))
+    }
+}
+
+impl Shell {
+    /// Requests from the agent, seen from any page.
+    fn render_waiting(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let session = self.live.read(cx).state().session.as_ref()?;
+        let label = match session.unanswered().count() {
+            0 => return None,
+            1 => "1 request waiting for you".into(),
+            count => format!("{count} requests waiting for you"),
+        };
+        Some(
+            Button::new("waiting")
+                .ghost()
+                .xsmall()
+                .label(label)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.show(Page::Sessions, window, cx);
+                })),
+        )
     }
 }
 
@@ -531,6 +596,19 @@ impl Render for Shell {
             )
             .on_action(cx.listener(|this, _: &ShowSniffer, window, cx| {
                 this.show(Page::Sniffer, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
+                this.show(Page::Sessions, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Mark, window, cx| {
+                this.marking
+                    .update(cx, |marking, cx| marking.press(HeldBy::Key, window, cx));
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == MARK_KEY {
+                    this.marking
+                        .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
+                }
             }))
             .on_action(
                 cx.listener(|this, _: &ShowDocs, window, cx| this.show(Page::Docs, window, cx)),
