@@ -1,24 +1,38 @@
-//! Invented traffic, so the app and the command-line tool can be developed without a car.
+//! Invented traffic and modules, so the app and the command-line tool can be developed without a
+//! car.
+
+pub mod module;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e87_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
 use e87_core::hub::Link;
-use e87_core::module::{Announcement, Node, Version};
+use e87_core::module::{Definition, is_module_id};
 use tokio::sync::mpsc;
 
 use crate::buses::{Buses, Health, Received};
+use module::{SimulatedModule, Surroundings};
+
+const MODULES: [&str; 2] = [
+    include_str!("../../../modules/button-pad.toml"),
+    include_str!("../../../modules/steering.toml"),
+];
+/// Longer than a frame takes at 100 kbit/s, and about how soon the firmware answers.
+const ANSWER_AFTER: Duration = Duration::from_millis(2);
 
 pub struct Simulated {
     frames: mpsc::Sender<TimedFrame>,
+    /// Frames the hub sent, for the modules to hear.
+    sent: mpsc::Sender<Frame>,
 }
 
 impl Simulated {
     /// Must be called inside a Tokio runtime.
     pub fn start() -> (Self, Received) {
         let (frames, received) = mpsc::channel(4096);
-        tokio::spawn(drive(frames.clone()));
-        (Self { frames }, received)
+        let (sent, heard) = mpsc::channel(4096);
+        tokio::spawn(drive(frames.clone(), heard));
+        (Self { frames, sent }, received)
     }
 }
 
@@ -28,9 +42,12 @@ impl Buses for Simulated {
     }
 
     fn send(&mut self, frame: Frame) -> Result<(), String> {
-        self.frames
-            .try_send(timed(frame, true))
-            .map_err(|_| "the simulated bus is full".into())
+        let full = "the simulated bus is full";
+        self.frames.try_send(timed(frame, true)).map_err(|_| full)?;
+        if frame.bus == Bus::Kcan && is_module_id(frame.id) {
+            self.sent.try_send(frame).map_err(|_| full)?;
+        }
+        Ok(())
     }
 
     fn health(&mut self, _: Bus) -> Health {
@@ -43,11 +60,40 @@ impl Buses for Simulated {
 }
 
 /// A gentle lap: speed and engine speed rise and fall together every 40 seconds.
-async fn drive(frames: mpsc::Sender<TimedFrame>) {
+async fn drive(frames: mpsc::Sender<TimedFrame>, mut sent: mpsc::Receiver<Frame>) {
+    let mut modules = MODULES.map(|text| {
+        SimulatedModule::new(Definition::parse(text).expect("definition files are tested"))
+    });
     let mut tick = tokio::time::interval(Duration::from_millis(10));
-    for step in 0_u64.. {
-        tick.tick().await;
-        for frame in traffic(step) {
+    let mut step = 0_u64;
+    loop {
+        let replies = tokio::select! {
+            _ = tick.tick() => {
+                let mut due = traffic(step);
+                if step.is_multiple_of(100) {
+                    let announced = modules.iter_mut().filter_map(SimulatedModule::announce);
+                    due.extend(announced.map(on_kcan));
+                }
+                step += 1;
+                due
+            }
+            frame = sent.recv() => {
+                let Some(frame) = frame else { return };
+                let around = Surroundings {
+                    kph: kph(step),
+                    seconds: step as f64 / 100.0,
+                };
+                let heard = modules
+                    .iter_mut()
+                    .flat_map(|module| module.hear(frame.id, frame.data.as_slice(), around));
+                let replies: Vec<Frame> = heard.map(on_kcan).collect();
+                if !replies.is_empty() {
+                    tokio::time::sleep(ANSWER_AFTER).await;
+                }
+                replies
+            }
+        };
+        for frame in replies {
             if frames.send(timed(frame, false)).await.is_err() {
                 return;
             }
@@ -55,10 +101,27 @@ async fn drive(frames: mpsc::Sender<TimedFrame>) {
     }
 }
 
+fn on_kcan((id, data): (CanId, Payload)) -> Frame {
+    Frame {
+        bus: Bus::Kcan,
+        id,
+        data,
+    }
+}
+
+/// From standing still to 160 km/h and back.
+fn effort(step: u64) -> f64 {
+    0.5 - 0.5 * (step as f64 / 100.0 * std::f64::consts::TAU / 40.0).cos()
+}
+
+fn kph(step: u64) -> f64 {
+    effort(step) * 160.0
+}
+
 fn traffic(step: u64) -> Vec<Frame> {
     let due = |every_ms: u64| step.is_multiple_of(every_ms / 10);
     let seconds = step as f64 / 100.0;
-    let effort = 0.5 - 0.5 * (seconds * std::f64::consts::TAU / 40.0).cos();
+    let effort = effort(step);
     let counter = (step / 2 % 15) as u8;
     let mut frames = Vec::new();
     let mut add = |bus, id, data: &[u8]| {
@@ -70,7 +133,7 @@ fn traffic(step: u64) -> Vec<Frame> {
     };
 
     if due(20) {
-        let [low, high] = ((effort * 1600.0) as u16).to_le_bytes();
+        let [low, high] = ((kph(step) * 10.0) as u16).to_le_bytes();
         let speed = [low, 0x90 | high, 0, 0x80, 0, 0xFF, counter << 4 | 0x0F, 0];
         add(Bus::Kcan, 0x1A0, &speed);
         add(Bus::Ptcan, 0x1A0, &speed);
@@ -105,15 +168,6 @@ fn traffic(step: u64) -> Vec<Frame> {
                 &[0x00, 0x42, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
             );
         }
-        let pad = Announcement {
-            module_type: 1,
-            version: Version(0, 1, 0),
-            access: Access::Modules,
-            unsaved: false,
-            faults: 0,
-            counter: (step / 100) as u8,
-        };
-        add(Bus::Kcan, Node::new(1).announce_id().raw(), &pad.encode());
     }
     frames
 }

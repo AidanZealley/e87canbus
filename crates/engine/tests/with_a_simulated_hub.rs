@@ -9,8 +9,9 @@ use e87_core::can::{Access, Bus, CanId, Frame};
 use e87_core::catalogue::{Confidence, Message, Messages};
 use e87_core::hub::HubRole;
 use e87_core::module::Node;
+use e87_core::module::Value;
 use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Command, CommandError, Connection, Engine, Project, State};
+use e87_engine::{Command, CommandError, Connection, Engine, ModuleRequest, Project, State};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
 use tokio::net::TcpListener;
@@ -149,6 +150,92 @@ async fn nothing_is_sent_without_the_right_access() {
         bus(state, Bus::Kcan).unwrap().access == Access::Listen
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_modules_settings_are_tried_saved_and_reverted() {
+    let engine = connected(&hub().await).await;
+    let steering = ModuleAddress::Can(Node::new(2));
+    until(&engine, |state| state.modules.contains_key(&steering)).await;
+    let ask = async |request| {
+        let address = steering.clone();
+        engine.run(Command::Module { address, request }).await
+    };
+    let module = || engine.state().borrow().modules[&steering].clone();
+    let (active, third_curve) = (0x0100, 0x0112);
+
+    assert_eq!(
+        ask(ModuleRequest::ReadSettings).await,
+        Err(CommandError::NeedsAccess)
+    );
+    let allow = Command::SetAccess {
+        bus: Bus::Kcan,
+        access: Access::Modules,
+    };
+    engine.run(allow).await.unwrap();
+    until(&engine, |state| {
+        bus(state, Bus::Kcan).unwrap().access == Access::Modules
+    })
+    .await;
+
+    ask(ModuleRequest::ReadSettings).await.unwrap();
+    assert_eq!(module().settings.len(), 4);
+    assert_eq!(module().settings[&active], Value::Choice(0));
+    assert!(matches!(
+        module().settings[&third_curve],
+        Value::SteeringCurve(_)
+    ));
+
+    let attempt = |id, value| ModuleRequest::Try { id, value };
+    let refused = ask(attempt(active, Value::Choice(9))).await;
+    assert!(matches!(refused, Err(CommandError::Failed(_))));
+    ask(attempt(active, Value::Choice(2))).await.unwrap();
+    assert!(module().announcement().unwrap().unsaved);
+    assert_eq!(module().settings[&active], Value::Choice(2));
+
+    ask(ModuleRequest::Save).await.unwrap();
+    assert!(!module().announcement().unwrap().unsaved);
+    ask(attempt(active, Value::Choice(3))).await.unwrap();
+    ask(ModuleRequest::Restart).await.unwrap();
+    assert_eq!(module().settings[&active], Value::Choice(2));
+    ask(ModuleRequest::Defaults).await.unwrap();
+    assert_eq!(module().settings[&active], Value::Choice(0));
+    ask(ModuleRequest::Revert).await.unwrap();
+    assert_eq!(module().settings[&active], Value::Choice(2));
+
+    ask(ModuleRequest::ReadReadings).await.unwrap();
+    assert_eq!(module().readings.len(), 3);
+
+    let install = ModuleRequest::Install {
+        module: "steering".into(),
+    };
+    assert!(matches!(ask(install).await, Err(CommandError::Failed(_))));
+}
+
+#[tokio::test]
+async fn losing_the_hub_answers_whoever_was_waiting() {
+    let engine = connected(&hub().await).await;
+    let pad = ModuleAddress::Can(Node::new(1));
+    until(&engine, |state| state.modules.contains_key(&pad)).await;
+    let allow = Command::SetAccess {
+        bus: Bus::Kcan,
+        access: Access::Modules,
+    };
+    engine.run(allow).await.unwrap();
+    until(&engine, |state| {
+        bus(state, Bus::Kcan).unwrap().access == Access::Modules
+    })
+    .await;
+    let read = engine.run(Command::Module {
+        address: pad,
+        request: ModuleRequest::ReadSettings,
+    });
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        engine.run(Command::Disconnect).await
+    };
+    let (read, left) = tokio::join!(read, leave);
+    assert_eq!((read, left), (Err(CommandError::Interrupted), Ok(())));
 }
 
 #[tokio::test]

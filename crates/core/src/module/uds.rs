@@ -72,6 +72,20 @@ pub enum Refusal {
 #[error("not a message this platform uses: {0:02X?}")]
 pub struct Unrecognised(pub Vec<u8>);
 
+impl Unrecognised {
+    /// What a module answers to a message it cannot make sense of. Never empty: neither carrier
+    /// delivers an empty message.
+    pub fn refuse(&self) -> Vec<u8> {
+        let service = self.0.first().copied().unwrap_or_default();
+        let refusal = match self.0.as_slice() {
+            [0x31, _, _, _] => Refusal::Range,
+            [0x22 | 0x2E | 0x31 | 0x11, ..] => Refusal::Length,
+            _ => Refusal::Unsupported,
+        };
+        vec![0x7F, service, refusal as u8]
+    }
+}
+
 impl Routine {
     fn from_id(id: u16) -> Option<Self> {
         [Routine::Save, Routine::Revert, Routine::Defaults]

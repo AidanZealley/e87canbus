@@ -11,10 +11,13 @@ workspace = true
 
 [dependencies]
 e87-core.workspace = true
+espflash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-serial.workspace = true
 
 [dev-dependencies]
 e87-hub.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -23,12 +23,14 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it |
 | Live traffic, known messages, the open session | The engine | One task. The app and `e87` both send it commands |
+| One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | `car/` and `sessions/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
 
 ## Rules that must always hold
 
-1. Every hub bus and every module starts at `listen`, which is electrically silent.
+1. Every hub bus starts at `listen`, which is electrically silent. So does a new module, and one whose
+   saved settings are damaged. Only its own saved setting lets a module start any higher.
 2. F-CAN is never above `listen`.
 3. A hub returns to `listen` when the client that asked for more goes away, for any reason.
 4. A hub wired into the car never imitates the car's own units with repeating frames.
@@ -60,10 +62,17 @@ Settings, readings and faults use four UDS services: read, write, start routine 
 `crates/core/src/module/uds.rs`.
 
 - A write takes effect immediately and is lost on restart until `save`.
-- `revert` goes back to the saved settings and `defaults` uses the definition file's.
+- `revert` goes back to the saved settings. `defaults` uses the definition file's and leaves the
+  module's access alone, because access is not in that file.
+- Access is a setting too. Over K-CAN a module can be told to be silent, but only USB can undo that.
+- One laptop talks to a module at a time. The hub ensures it, because only one client may send.
+- The laptop sends eight frames of a long message, then waits for the module. That bounds what the
+  hub's CAN controller has to hold.
 - Over USB the same messages travel as text lines beside the debug log. See
   `crates/core/src/module/usb.rs`. One module on a desk needs no hub and no CAN bus.
 - Firmware is flashed over USB only. K-CAN would take several minutes.
+- Every ESP32 board looks the same over USB, so a board is asked what it is. One that does not answer
+  is shown as silent, which may mean blank.
 
 An alone-on-the-bench CAN bus needs two active nodes, because something must acknowledge each frame.
 A hub at `listen` does not.
