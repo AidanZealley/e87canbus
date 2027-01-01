@@ -12,6 +12,9 @@ cargo fmt --all
 cargo test -p e87-app                       # the first app build takes several minutes
 scripts/screenshot-app.sh out.png           # see the app without a screen
 cargo run -p e87-hub -- --simulate          # traffic without a car
+pio test -d firmware -e native              # firmware logic, without a board
+pio run -d firmware                         # every module's firmware
+UPDATE_HEADERS=1 cargo test -p e87-core --test firmware_headers   # after editing modules/*.toml
 ```
 
 ## Conventions
