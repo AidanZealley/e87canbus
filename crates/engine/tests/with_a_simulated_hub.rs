@@ -190,6 +190,23 @@ async fn losing_the_hub_answers_whoever_was_waiting() {
 }
 
 #[tokio::test]
+async fn anyone_connected_may_stop_a_bus_sending() {
+    let address = hub().await;
+    let (starter, stopper) = (connected(&address).await, connected(&address).await);
+    let access = |access| Command::SetAccess {
+        bus: Bus::Kcan,
+        access,
+    };
+    starter.run(access(Access::Modules)).await.unwrap();
+    until(&stopper, |state| state.access(Bus::Kcan) == Access::Modules).await;
+
+    stopper.run(access(Access::Listen)).await.unwrap();
+    until(&starter, |state| state.access(Bus::Kcan) == Access::Listen).await;
+    let reason = refusal(&starter, send(Bus::Kcan, 0x711, "0322F197")).await;
+    assert_eq!(reason, "sending is off for K-CAN");
+}
+
+#[tokio::test]
 async fn commands_need_a_hub() {
     let engine = engine();
     let answer = engine.run(send(Bus::Kcan, 0x711, "00")).await;

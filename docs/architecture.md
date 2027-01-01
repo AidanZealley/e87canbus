@@ -21,7 +21,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | State | Owner | Notes |
 |---|---|---|
 | A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
-| Who may send on a bus | The hub | Belongs to one connection and ends with it |
+| Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
 | Live traffic, known messages, the open session | The engine | One task. The app and `e87` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | `car/` and `sessions/` files | The engine | Nothing else writes them while it is running |

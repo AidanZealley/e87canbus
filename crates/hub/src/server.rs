@@ -158,6 +158,12 @@ impl<B: Buses> Hub<B> {
         if access > bus.highest_access() {
             return Err(format!("{} is read-only", bus.label()));
         }
+        // Anyone may make a bus safer, including by taking it from whoever turned sending on.
+        if access == Access::Listen {
+            self.release(bus);
+            self.publish_buses();
+            return Ok(());
+        }
         if let Some((holder, _)) = self.grants[&bus].holder.filter(|(holder, _)| *holder != id) {
             return Err(format!(
                 "{} is already in use by {}",
@@ -165,12 +171,8 @@ impl<B: Buses> Hub<B> {
                 self.clients[&holder].name
             ));
         }
-        if access == Access::Listen {
-            self.release(bus);
-        } else {
-            self.buses.set_access(bus, access)?;
-            self.grant(bus).holder = Some((id, access));
-        }
+        self.buses.set_access(bus, access)?;
+        self.grant(bus).holder = Some((id, access));
         self.publish_buses();
         Ok(())
     }
