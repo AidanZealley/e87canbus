@@ -1,6 +1,6 @@
 //! UDS messages as text lines on a module's USB serial port, at 115200 baud.
 //!
-//! `>` starts a request and `<` a response, followed by hex and a CRC: `>22F197*B33B`. Every
+//! `>` starts a request and `<` a response, followed by hex and a CRC: `>22F197*F794`. Every
 //! other line, including the ESP32's own boot messages, is the module's debug log.
 
 use crate::can::parse_hex;
@@ -71,6 +71,8 @@ mod tests {
     #[test]
     fn messages_share_the_port_with_the_debug_log() {
         let line = encode_request(&[0x22, 0xF1, 0x97]);
+        // The firmware's tests read the same line.
+        assert_eq!(line, ">22F197*F794\n");
         assert_eq!(decode(&line), Line::Request(vec![0x22, 0xF1, 0x97]));
         assert_eq!(
             decode("rst:0x1 (POWERON)\r\n"),
