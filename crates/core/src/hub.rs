@@ -37,6 +37,8 @@ pub enum FromHub {
         version: String,
         name: String,
         role: HubRole,
+        /// The hub's clock, which has no battery and may be days out.
+        now_us: u64,
     },
     Pong,
     /// Frames in the order they were seen, batched a few times per screen refresh.
@@ -81,7 +83,7 @@ pub struct BusStatus {
     pub received: u64,
     pub sent: u64,
     pub errors: u64,
-    /// Frames lost because the hub or a client could not keep up. Never hidden from the user.
+    /// Frames this client will never see, because the hub or the client could not keep up.
     pub dropped: u64,
 }
 

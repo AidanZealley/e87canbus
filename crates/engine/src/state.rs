@@ -55,6 +55,17 @@ pub struct HubInfo {
     pub role: HubRole,
 }
 
+impl std::fmt::Display for HubInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let role = match self.role {
+            HubRole::Car => "in the car",
+            HubRole::Bench => "on the bench",
+            HubRole::Simulated => "invented traffic",
+        };
+        write!(f, "{} ({role})", self.name)
+    }
+}
+
 /// One row per id, as a sniffer shows it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Trace {
@@ -67,7 +78,7 @@ pub struct TraceRow {
     pub count: u64,
     /// Smoothed gap between frames. `None` until the second one.
     pub every_ms: Option<f32>,
-    /// When each byte last changed, in the hub's clock. Zero if it never has.
+    /// When each byte last changed, on the same clock as frames. Zero if it never has.
     pub changed_us: [u64; 8],
 }
 

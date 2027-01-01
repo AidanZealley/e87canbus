@@ -289,7 +289,8 @@ pub struct Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "FrameTuple", into = "FrameTuple")]
 pub struct TimedFrame {
-    /// Microseconds since the Unix epoch, by the hub's clock.
+    /// Microseconds since the Unix epoch. By the hub's clock on the wire and the laptop's once
+    /// the engine has it.
     pub at_us: u64,
     pub frame: Frame,
     /// Whether the hub sent it.

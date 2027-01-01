@@ -51,6 +51,23 @@ markers, notes, findings and requests to the same list. An agent asks for someth
 person marks each try against that request, then answers it. Asking with frames asks permission to
 send them, and a yes approves exactly those frames until the session ends.
 
+Each session is a folder in `sessions/`, named after the date and title:
+
+| File | Contents |
+|---|---|
+| `session.toml` | Title, goal, entries, approved frames, and counts of frames saved and lost |
+| `frames.log` | Every frame, in the text format of `candump -L`, which most CAN tools open |
+
+Both are complete at every moment, so a crash leaves a usable session without an end time.
+`frames.log` is not compressed: at the most the three buses can carry it grows by about 1.5 GB an
+hour, and plain text opens everywhere. `zstd` makes it about five times smaller for keeping.
+
+All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
+be days out, so the engine corrects it once per connection.
+
+One process owns these files at a time. It holds a lock on `sessions/engine.lock`, which the system
+releases even after a crash.
+
 Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
 arriving through `e87` speaks for an agent, so a command cannot claim to be someone else. An agent
 may read a module but not change it.

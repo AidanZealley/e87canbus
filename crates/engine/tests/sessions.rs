@@ -2,13 +2,12 @@
 
 mod common;
 
-use common::{bus, connected, frame, hub, repository, until};
+use common::{bus, connected, engine, frame, hub, until};
 use e87_core::can::{Access, Bus, Frame};
 use e87_core::module::Value;
 use e87_core::module::uds::ModuleAddress;
 use e87_engine::{
-    Author, Command, CommandError, Done, Engine, EntryNumber, Lasted, ModuleRequest, Project,
-    Session, What,
+    Author, Command, CommandError, Done, Engine, EntryNumber, Lasted, ModuleRequest, Session, What,
 };
 
 fn start(title: &str) -> Command {
@@ -55,37 +54,39 @@ fn refused(result: Result<Done, CommandError>) -> String {
 
 #[tokio::test]
 async fn a_person_and_an_agent_share_one_session() {
-    let person = Engine::start(Project::open(repository()).unwrap());
+    let person = engine();
     let agent = person.for_agent();
 
     assert_eq!(agent.run(ask(vec![])).await, Err(CommandError::NoSession));
     agent.run(start("DTC button!")).await.unwrap();
     assert!(person.run(start("Another")).await.is_err());
 
-    assert_eq!(agent.run(ask(vec![])).await, Ok(Done::Added(1)));
-    assert_eq!(person.run(mark(Some(1), true)).await, Ok(Done::Added(2)));
+    assert_eq!(agent.run(ask(vec![])).await, Ok(Done::Added(2)));
+    assert_eq!(person.run(mark(Some(2), true)).await, Ok(Done::Added(3)));
     assert_eq!(open(&agent).unanswered().count(), 1);
-    person.run(Command::EndMark { entry: 2 }).await.unwrap();
-    assert!(person.run(Command::EndMark { entry: 2 }).await.is_err());
-    assert!(person.run(mark(Some(2), false)).await.is_err());
-    person.run(answer(1, true)).await.unwrap();
-    assert!(person.run(answer(1, false)).await.is_err());
+    person.run(Command::EndMark { entry: 3 }).await.unwrap();
+    assert!(person.run(Command::EndMark { entry: 3 }).await.is_err());
+    assert!(person.run(mark(Some(3), false)).await.is_err());
+    person.run(answer(2, true)).await.unwrap();
+    assert!(person.run(answer(2, false)).await.is_err());
     person.run(mark(None, true)).await.unwrap();
 
     let session = open(&agent);
     assert!(session.info.name.ends_with("-dtc-button"));
     assert_eq!(session.unanswered().count(), 0);
     let authors: Vec<Author> = session.entries.iter().map(|entry| entry.by).collect();
-    assert_eq!(authors, [Author::Agent, Author::Person, Author::Person]);
+    let person_and_agent = [Author::Agent, Author::Person, Author::Person];
+    assert_eq!(authors[0], Author::Engine);
+    assert_eq!(authors[1..], person_and_agent);
     let What::Marker {
-        ask: Some(1),
+        ask: Some(2),
         lasted: Lasted::Until(until_us),
         ..
-    } = session.entry(2).unwrap().what
+    } = session.entry(3).unwrap().what
     else {
-        panic!("not a finished marker: {:?}", session.entry(2));
+        panic!("not a finished marker: {:?}", session.entry(3));
     };
-    assert!(until_us >= session.entry(2).unwrap().at_us);
+    assert!(until_us >= session.entry(3).unwrap().at_us);
 
     person.run(Command::EndSession).await.unwrap();
     agent.run(start("DTC button")).await.unwrap();
@@ -121,15 +122,15 @@ async fn an_agent_sends_only_what_a_person_approved_and_only_with_access() {
     // Nothing is approved without a session, or by asking, or by the agent itself.
     refused(agent.run(send(wanted)).await);
     agent.run(start("Talk to the pad")).await.unwrap();
-    assert_eq!(agent.run(ask(vec![wanted])).await, Ok(Done::Added(1)));
+    assert_eq!(agent.run(ask(vec![wanted])).await, Ok(Done::Added(2)));
     refused(agent.run(send(wanted)).await);
-    refused(agent.run(answer(1, true)).await);
+    refused(agent.run(answer(2, true)).await);
     let approve = Command::Approve {
         frames: vec![wanted],
     };
     refused(agent.run(approve).await);
 
-    person.run(answer(1, true)).await.unwrap();
+    person.run(answer(2, true)).await.unwrap();
     agent.run(send(wanted)).await.unwrap();
     until(&person, |state| bus(state, Bus::Kcan).unwrap().sent == 1).await;
     refused(agent.run(send(similar)).await);
@@ -152,7 +153,7 @@ async fn an_agent_sends_only_what_a_person_approved_and_only_with_access() {
 
 #[tokio::test]
 async fn an_agent_may_look_at_a_module_but_not_change_it() {
-    let person = Engine::start(Project::open(repository()).unwrap());
+    let person = engine();
     let agent = person.for_agent();
     let nobody = ModuleAddress::Usb("nowhere".into());
     let ask = |request| Command::Module {

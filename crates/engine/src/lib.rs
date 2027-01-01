@@ -5,9 +5,11 @@
 //! the results, which is how a person in the app and an agent in a terminal see the same thing.
 
 mod actor;
+mod clock;
 mod link;
 mod modules;
 mod project;
+mod recording;
 mod session;
 mod state;
 

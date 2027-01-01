@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
-use common::{bus, connected, frame, hub, repository, until};
+use common::{bus, connected, engine, frame, hub, project_folder, until};
 use e87_core::can::{Access, Bus, CanId};
 use e87_core::catalogue::{Confidence, Message, Messages};
 use e87_core::module::uds::ModuleAddress;
@@ -191,22 +191,14 @@ async fn losing_the_hub_answers_whoever_was_waiting() {
 
 #[tokio::test]
 async fn commands_need_a_hub() {
-    let engine = Engine::start(Project::open(repository()).unwrap());
+    let engine = engine();
     let answer = engine.run(send(Bus::Kcan, 0x711, "00")).await;
     assert_eq!(answer, Err(CommandError::NotConnected));
 }
 
 #[tokio::test]
 async fn known_messages_are_saved_as_they_change() {
-    let root = std::env::temp_dir().join(format!("e87-engine-{}", std::process::id()));
-    for folder in ["car", "modules"] {
-        fs::create_dir_all(root.join(folder)).unwrap();
-        for entry in fs::read_dir(repository().join(folder)).unwrap() {
-            let file = entry.unwrap();
-            fs::copy(file.path(), root.join(folder).join(file.file_name())).unwrap();
-        }
-    }
-
+    let root = project_folder();
     let engine = Engine::start(Project::open(&root).unwrap());
     let message = Message {
         bus: Bus::Kcan,
@@ -234,5 +226,4 @@ async fn known_messages_are_saved_as_they_change() {
             .get(message.bus, message.id),
         Some(&message)
     );
-    fs::remove_dir_all(root).unwrap();
 }
