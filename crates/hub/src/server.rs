@@ -4,12 +4,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::{BusStatus, CLIENT_TIMEOUT_MS, FromHub, HubRole, PROTOCOL, ToHub};
+use e87_core::hub::{
+    BusStatus, CLIENT_TIMEOUT_MS, FromHub, HubRole, PROTOCOL, RepeatingFrame, ToHub,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use tokio::time::{interval, timeout};
+use tokio::time::{Instant, interval, sleep_until, timeout};
 
 use crate::buses::{Buses, Received};
 
@@ -17,6 +19,8 @@ use crate::buses::{Buses, Received};
 const FLUSH: Duration = Duration::from_millis(16);
 /// Messages a slow client may fall behind by before it starts losing frames.
 const CLIENT_BACKLOG: usize = 256;
+/// The fastest anything in the car repeats is every 10 ms.
+const FASTEST_REPEAT_MS: u32 = 5;
 
 pub struct Identity {
     pub name: String,
@@ -57,9 +61,17 @@ pub async fn serve(
                 Some(frame) => hub.seen(frame),
                 None => return Ok(()),
             },
+            _ = until(hub.next_repeat()) => hub.send_repeats(),
             _ = flush.tick() => hub.flush(),
             _ = status.tick() => hub.publish_buses(),
         }
+    }
+}
+
+async fn until(due: Option<Instant>) {
+    match due {
+        Some(due) => sleep_until(due).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -70,12 +82,19 @@ struct Client {
     missed: BTreeMap<Bus, u64>,
 }
 
-/// Who may send on a bus. `holder` is set exactly when access is above `Listen`.
+/// Who may send on a bus, and what it repeats there. `holder` is set exactly when access is above `Listen`.
 #[derive(Default)]
 struct Grant {
     holder: Option<(ClientId, Access)>,
     received: u64,
     sent: u64,
+    /// Sent again and again for the holder, so they end when it stops holding the bus.
+    repeats: Vec<Repeat>,
+}
+
+struct Repeat {
+    frame: RepeatingFrame,
+    due: Instant,
 }
 
 impl Grant {
@@ -150,7 +169,7 @@ impl<B: Buses> Hub<B> {
             }
             ToHub::SetAccess { bus, access } => self.set_access(id, bus, access),
             ToHub::Send { frames } => self.send(id, &frames),
-            ToHub::SetRepeating { .. } => Err("repeating frames are not available yet".into()),
+            ToHub::SetRepeating { frames } => self.set_repeating(id, &frames),
         }
     }
 
@@ -179,6 +198,57 @@ impl<B: Buses> Hub<B> {
 
     /// Checks every frame before sending any, so a refused request has no effect.
     fn send(&mut self, id: ClientId, frames: &[Frame]) -> Result<(), String> {
+        self.check_may_send(id, frames)?;
+        frames.iter().try_for_each(|frame| self.buses.send(*frame))
+    }
+
+    fn set_repeating(&mut self, id: ClientId, frames: &[RepeatingFrame]) -> Result<(), String> {
+        if self.identity.role == HubRole::Car && !frames.is_empty() {
+            return Err("a hub in the car never repeats frames".into());
+        }
+        if frames.iter().any(|it| it.every_ms < FASTEST_REPEAT_MS) {
+            return Err(format!(
+                "frames repeat every {FASTEST_REPEAT_MS} ms at most"
+            ));
+        }
+        let plain: Vec<Frame> = frames.iter().map(|it| it.frame).collect();
+        self.check_may_send(id, &plain)?;
+        let now = Instant::now();
+        for bus in Bus::ALL {
+            if self.holds(id, bus) {
+                let on_bus = frames.iter().filter(|it| it.frame.bus == bus);
+                self.grant(bus).repeats = on_bus
+                    .map(|it| Repeat {
+                        frame: *it,
+                        due: now,
+                    })
+                    .collect();
+            }
+        }
+        Ok(())
+    }
+
+    /// When the next repeat is due, if anything is repeating.
+    fn next_repeat(&self) -> Option<Instant> {
+        let repeats = self.grants.values().flat_map(|grant| &grant.repeats);
+        repeats.map(|it| it.due).min()
+    }
+
+    fn send_repeats(&mut self) {
+        let now = Instant::now();
+        for repeat in self.grants.values_mut().flat_map(|it| &mut it.repeats) {
+            if repeat.due > now {
+                continue;
+            }
+            // A full or faulty bus shows in its status. Trying again when next due is right.
+            let _ = self.buses.send(repeat.frame.frame);
+            let every = Duration::from_millis(repeat.frame.every_ms.into());
+            // Keeps the rhythm, but does not rush to catch up after a pause.
+            repeat.due = (repeat.due + every).max(now);
+        }
+    }
+
+    fn check_may_send(&self, id: ClientId, frames: &[Frame]) -> Result<(), String> {
         for frame in frames {
             if !self.holds(id, frame.bus) {
                 return Err(format!("sending is off for {}", frame.bus.label()));
@@ -191,7 +261,7 @@ impl<B: Buses> Hub<B> {
                 ));
             }
         }
-        frames.iter().try_for_each(|frame| self.buses.send(*frame))
+        Ok(())
     }
 
     fn holds(&self, id: ClientId, bus: Bus) -> bool {
@@ -201,7 +271,9 @@ impl<B: Buses> Hub<B> {
     }
 
     fn release(&mut self, bus: Bus) {
-        self.grant(bus).holder = None;
+        let grant = self.grant(bus);
+        grant.holder = None;
+        grant.repeats.clear();
         if let Err(error) = self.buses.set_access(bus, Access::Listen) {
             eprintln!("could not return {bus} to listen-only: {error}");
         }

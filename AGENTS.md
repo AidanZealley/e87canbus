@@ -12,6 +12,7 @@ cargo fmt --all
 cargo test -p e87-app                       # the first app build takes several minutes
 scripts/screenshot-app.sh out.png           # see the app without a screen
 cargo run -p e87-hub -- --simulate          # traffic without a car
+cargo run -p e87-cli -- help                # join the session open in the app
 ```
 
 ## Conventions

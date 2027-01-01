@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{bus, connected, engine, frame, hub, until};
 use e87_core::can::{Access, Bus, Frame};
+use e87_core::hub::RepeatingFrame;
 use e87_core::module::Value;
 use e87_core::module::uds::ModuleAddress;
 use e87_engine::{
@@ -192,4 +195,62 @@ async fn an_agent_may_look_at_a_module_but_not_change_it() {
     }
     // Opening a USB port can restart the board on the other end.
     refused(agent.run(Command::UseUsb { on: true }).await);
+}
+
+#[tokio::test]
+async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
+    let person = connected(&hub().await).await;
+    let agent = person.for_agent();
+    let (ping, pong) = (frame(Bus::Kcan, 0x711, "01"), frame(Bus::Kcan, 0x711, "02"));
+    let repeat = |frame| Command::SetRepeating {
+        frames: vec![RepeatingFrame {
+            frame,
+            every_ms: 20,
+        }],
+    };
+    let access = |access| Command::SetAccess {
+        bus: Bus::Kcan,
+        access,
+    };
+    let approve = |frames| Command::Approve { frames };
+    let sending = async || {
+        let sent = || {
+            let trace = person.trace();
+            let row = trace.borrow().rows.get(&(Bus::Kcan, ping.id)).copied();
+            row.map_or(0, |row| row.count)
+        };
+        // Long enough for what was already on its way to arrive.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let before = sent();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        sent() > before
+    };
+    let at = |wanted| until(&person, move |state| state.access(Bus::Kcan) == wanted);
+
+    person.run(start("Repeat")).await.unwrap();
+    person.run(access(Access::Modules)).await.unwrap();
+    at(Access::Modules).await;
+    refused(agent.run(repeat(ping)).await);
+    person.run(approve(vec![ping, pong])).await.unwrap();
+    agent.run(repeat(ping)).await.unwrap();
+    assert!(sending().await);
+
+    // Approving something else as well leaves it running. Dropping the approval stops it.
+    person.run(approve(vec![ping])).await.unwrap();
+    assert!(sending().await);
+    person.run(approve(vec![pong])).await.unwrap();
+    assert!(!sending().await);
+
+    agent.run(repeat(pong)).await.unwrap();
+    assert!(sending().await);
+    person.run(access(Access::Listen)).await.unwrap();
+    at(Access::Listen).await;
+    person.run(access(Access::Modules)).await.unwrap();
+    at(Access::Modules).await;
+    assert!(!sending().await, "it came back with access");
+
+    agent.run(repeat(pong)).await.unwrap();
+    assert!(sending().await);
+    person.run(Command::EndSession).await.unwrap();
+    assert!(!sending().await, "it outlived the session");
 }

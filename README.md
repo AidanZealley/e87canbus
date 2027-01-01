@@ -20,7 +20,10 @@ cargo run -p e87-hub -- --simulate
 cargo run -p e87-app
 ```
 
-`cargo run -p e87-cli -- trace` lists the same traffic in a terminal.
+With the app open, `cargo run -p e87-cli -- trace` lists the same traffic in a terminal. To work
+without a screen, leave `cargo run -p e87-cli -- serve` running instead of the app.
+
+[Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
 
 ## Layout
 

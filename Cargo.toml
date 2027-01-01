@@ -18,7 +18,7 @@ e87-engine = { path = "crates/engine" }
 e87-hub = { path = "crates/hub" }
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
 jiff = "0.2"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
@@ -35,3 +35,9 @@ all = { level = "warn", priority = -1 }
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Comparing a recording reads millions of lines.
+[profile.dev.package.e87-core]
+opt-level = 2
+[profile.dev.package.e87-engine]
+opt-level = 1
