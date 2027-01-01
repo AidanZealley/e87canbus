@@ -9,9 +9,14 @@ use thiserror::Error;
 use crate::can::{CanError, CanId, Payload};
 
 pub const MAX_STEPS: usize = 4;
-const FORMAT: u8 = 1;
-const HEADER_LEN: usize = 20;
-const STEP_LEN: usize = 13;
+/// A rule's message counts as seen recently for this long. The DSC status it was chosen for
+/// repeats about every 200 ms.
+pub const RULE_FRESH_MS: u32 = 1_000;
+/// A repeating button must wait at least this long in each round.
+pub const SHORTEST_ROUND_MS: u32 = 10;
+pub const FORMAT: u8 = 1;
+pub const HEADER_LEN: usize = 20;
+pub const STEP_LEN: usize = 13;
 
 /// Something a button can be pointed at, from `car/actions.toml` or a module definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,10 +38,12 @@ pub struct Sequence {
     #[serde(default = "once")]
     pub repeat: u8,
     pub steps: Vec<Step>,
-    /// Do nothing while this matches, or when its message has not been seen recently.
+    /// Do nothing while this matches, or when its message has not been seen recently. Checked
+    /// before every round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_when: Option<Rule>,
-    /// Light the button fully while this matches and dimly otherwise.
+    /// Light the button fully while this matches and dimly otherwise, including when its message
+    /// has not been seen recently.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lit_when: Option<Rule>,
 }
@@ -50,7 +57,8 @@ fn once() -> u8 {
 pub enum Trigger {
     #[default]
     Press,
-    /// Keep repeating until released, always finishing the steps it has started.
+    /// Keep repeating until released, always finishing the steps it has started. A tap runs them
+    /// once.
     WhileHeld,
 }
 
@@ -107,7 +115,7 @@ pub enum ButtonError {
     Repeat,
     #[error("a rule can test bytes 0 to 7, not {0}")]
     RuleByte(u8),
-    #[error("a button that repeats must wait at least 10 ms between rounds")]
+    #[error("a button that repeats must wait at least {SHORTEST_ROUND_MS} ms between rounds")]
     TooFast,
     #[error("not a button setting this version understands")]
     Format,
@@ -125,7 +133,7 @@ impl Sequence {
         }
         let repeats = self.repeat > 1 || self.trigger == Trigger::WhileHeld;
         let round: u32 = self.steps.iter().map(|step| u32::from(step.wait_ms)).sum();
-        if repeats && round < 10 {
+        if repeats && round < SHORTEST_ROUND_MS {
             return Err(ButtonError::TooFast);
         }
         for rule in [self.blocked_when, self.lit_when].into_iter().flatten() {

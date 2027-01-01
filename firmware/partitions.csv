@@ -1,0 +1,5 @@
+# Name,   Type, SubType, Offset,   Size
+# One program and no second copy, because firmware is only installed over USB.
+nvs,      data, nvs,     0x9000,   0x6000
+app,      app,  factory, 0x10000,  0x300000
+coredump, data, coredump,0x310000, 0x10000
