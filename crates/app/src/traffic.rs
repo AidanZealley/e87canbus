@@ -613,7 +613,8 @@ fn values(rows: &Rows, key: Key) -> String {
 }
 
 /// How often an id is sent, such as `100/s`.
-fn rate(every_ms: Option<f32>) -> String {
+/// How often an id is sent.
+pub fn rate(every_ms: Option<f32>) -> String {
     match every_ms {
         None => "Once".into(),
         Some(ms) if ms <= 1_000.0 => format!("{:.0}/s", 1_000.0 / ms),

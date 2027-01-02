@@ -321,6 +321,38 @@ fn anything_can_be_searched_for_from_any_page(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_diagram_leads_to_what_a_unit_says(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    // What may be sent is in reach before anything is chosen.
+    app.wait("the hub", |app| app.shows("access-kcan"));
+    app.press("secondary-k");
+    app.type_text("engine");
+    app.press("enter");
+    // The first is a message, so go to the unit from there.
+    app.wait("the message", |app| app.shows("detail"));
+    app.press("secondary-1");
+    app.wait("the diagram", |app| app.shows("part-dme"));
+    app.click("part-dme");
+    app.wait("what it sends", |app| app.shows("sent-kcan-0x0AA"));
+    assert!(!app.shows("access-kcan"));
+    app.click("sent-kcan-0x0AA");
+    app.wait("the message in Traffic", |app| app.shows("detail"));
+}
+
+#[gpui_kit::test]
+fn a_unit_is_found_on_the_diagram(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.press("secondary-2");
+    app.press("secondary-k");
+    app.type_text("junction");
+    app.wait("its messages and then the unit", |app| {
+        app.shows(IndexPath::new(0).section(1))
+    });
+    app.click(IndexPath::new(0).section(1));
+    app.wait("what it sends", |app| app.shows("sent-kcan-0x316"));
+}
+
+#[gpui_kit::test]
 fn quitting_ends_the_open_session(cx: &mut TestAppContext) {
     let app = App::open(cx);
     app.run(Command::StartSession {

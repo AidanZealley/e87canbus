@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use e87_core::can::{Access, Bus};
-use e87_core::hub::BusStatus;
+use e87_core::hub::{BusStatus, HubRole};
 use e87_engine::{Command, CommandError, Connection, Done, Engine, State, Trace};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
@@ -206,6 +206,15 @@ pub fn sending(state: &State) -> impl Iterator<Item = &BusStatus> {
     buses(state)
         .iter()
         .filter(|status| status.access > Access::Listen)
+}
+
+/// Where a hub is.
+pub fn role(role: HubRole) -> &'static str {
+    match role {
+        HubRole::Car => "In the car",
+        HubRole::Bench => "Bench",
+        HubRole::Simulated => "Simulated",
+    }
 }
 
 /// The engine writes errors as fragments. On their own they read better as a sentence.

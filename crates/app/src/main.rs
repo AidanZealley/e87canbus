@@ -3,6 +3,7 @@
 mod car;
 mod docs;
 mod hub_dialog;
+mod inspector;
 mod known;
 mod live;
 mod look;
