@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::{Back, Forward, Place, Shell, ToggleSidebar, dot, named};
-use crate::bench::is_bench;
+use crate::fake_car::{Offer, offer};
 use crate::look::{self, Look as _};
 
 pub fn icon(place: &Place) -> IconName {
@@ -19,7 +19,7 @@ pub fn icon(place: &Place) -> IconName {
         Place::Car => IconName::CarFront,
         Place::Traffic => IconName::TextAlignStart,
         Place::Investigations => IconName::ScanSearch,
-        Place::Bench => IconName::Gauge,
+        Place::FakeCar => IconName::Gauge,
         Place::Profiles => IconName::LayoutGrid,
         Place::Docs(_) => IconName::BookOpen,
         Place::Module(_) => module_icon(),
@@ -199,9 +199,10 @@ impl Shell {
     /// A tab can hold any page.
     fn render_new_tab(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.entity().downgrade();
-        let bench = is_bench(self.shared.live.read(cx).state()).then_some(Place::Bench);
+        let fake = offer(self.shared.live.read(cx).state()) != Offer::Never;
+        let fake = fake.then_some(Place::FakeCar);
         let places = [Place::Car, Place::Traffic, Place::Investigations];
-        let places = places.into_iter().chain(bench);
+        let places = places.into_iter().chain(fake);
         let places = places.chain([Place::Profiles, self.docs(cx)]);
         let modules = self.modules_listed(cx).into_iter().map(Place::Module);
         let places: Vec<_> = places
@@ -213,7 +214,7 @@ impl Shell {
                     Place::Docs(_) => "Docs".into(),
                     Place::Car
                     | Place::Traffic
-                    | Place::Bench
+                    | Place::FakeCar
                     | Place::Profiles
                     | Place::Module(_) => self.title(&place, cx),
                 };

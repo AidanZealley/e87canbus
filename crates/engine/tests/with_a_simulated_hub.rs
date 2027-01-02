@@ -329,9 +329,15 @@ async fn a_bench_has_modules_and_no_car() {
     until(&engine, |state| state.may_send(Bus::Kcan, speed)).await;
     // 80.0 km/h.
     let frame = frame(Bus::Kcan, 0x1A0, "2093008000FF0F00");
+    let (title, goal) = ("Bench".into(), String::new());
+    let start = Command::StartInvestigation { title, goal };
+    engine.run(start).await.unwrap();
+    let frames = vec![frame];
+    engine.run(Command::Approve { frames }).await.unwrap();
     let every_ms = 20;
     let frames = vec![RepeatingFrame { frame, every_ms }];
-    engine.run(Command::SetRepeating { frames }).await.unwrap();
+    let agent = engine.for_agent();
+    agent.run(Command::SetRepeating { frames }).await.unwrap();
     until(&engine, |state| faults(state) == Some(0)).await;
     let (address, request) = (steering.clone(), ModuleRequest::ReadReadings);
     engine
@@ -345,6 +351,6 @@ async fn a_bench_has_modules_and_no_car() {
     );
 
     let frames = Vec::new();
-    engine.run(Command::SetRepeating { frames }).await.unwrap();
+    agent.run(Command::SetRepeating { frames }).await.unwrap();
     until(&engine, |state| faults(state) == Some(1)).await;
 }

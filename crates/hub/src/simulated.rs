@@ -7,10 +7,9 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
-use cancraft_core::fake_car::{Answer, Car, Control, Controls, Looks, Pace, STEP_MS};
+use cancraft_core::fake_car::{self, Answer, Car, Control, Controls, Looks, Pace, STEP_MS};
 use cancraft_core::hub::Link;
 use cancraft_core::module::Definition;
-use cancraft_core::pretend;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
@@ -70,10 +69,18 @@ impl Simulated {
         Self::with(None, our_modules())
     }
 
-    /// A parked car for someone to drive, whose ids are hidden where the seed says. Our modules
-    /// would not know it, so it has none.
+    /// A parked car for someone to drive, with our modules in it.
+    pub fn driven() -> (Cockpit, Self, Received) {
+        Self::by_a_person(Car::new(), our_modules())
+    }
+
+    /// The same with its ids hidden where the seed says. Our modules would not know it, so it has
+    /// none.
     pub fn practice(seed: u64) -> (Cockpit, Self, Received) {
-        let car = Car::shuffled(seed);
+        Self::by_a_person(Car::shuffled(seed), Vec::new())
+    }
+
+    fn by_a_person(car: Car, modules: Vec<SimulatedModule>) -> (Cockpit, Self, Received) {
         let (controls, worked) = watch::channel(Controls::default());
         let (looks, seen) = watch::channel(car.looks().clone());
         let cockpit = Cockpit {
@@ -85,7 +92,7 @@ impl Simulated {
             controls: worked,
             looks,
         };
-        let (simulated, received) = Self::with(Some(Driven { car, by }), Vec::new());
+        let (simulated, received) = Self::with(Some(Driven { car, by }), modules);
         (cockpit, simulated, received)
     }
 
@@ -205,8 +212,8 @@ async fn run(
 }
 
 fn road_speed(frame: &Frame) -> Option<(f64, Instant)> {
-    let says = (frame.bus, frame.id) == (Bus::Kcan, pretend::ROAD_SPEED);
-    let kph = says.then(|| pretend::kph(&frame.data)).flatten()?;
+    let says = (frame.bus, frame.id) == (Bus::Kcan, fake_car::ROAD_SPEED);
+    let kph = says.then(|| fake_car::road_speed(&frame.data)).flatten()?;
     Some((kph, Instant::now()))
 }
 

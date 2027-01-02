@@ -232,6 +232,14 @@ pub fn sending(state: &State) -> impl Iterator<Item = &BusStatus> {
         .filter(|status| status.access > Access::Listen)
 }
 
+/// Whether the hub is one that modules are tried on, away from a car.
+pub fn is_bench(state: &State) -> bool {
+    matches!(
+        &state.connection,
+        Connection::Connected { hub, .. } if hub.role == HubRole::Bench
+    )
+}
+
 /// Where a hub is.
 pub fn role(role: HubRole) -> &'static str {
     match role {

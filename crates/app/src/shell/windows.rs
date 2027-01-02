@@ -15,11 +15,10 @@ use gpui_kit::{
 use tokio::runtime::Handle;
 
 use super::{Place, Shell};
-use crate::bench::Bench;
+use crate::fake_car::FakeCar;
 use crate::investigations::Hunt;
 use crate::live::{Live, sentence};
 use crate::marking::Marking;
-use crate::practice::Practice;
 use crate::preferences::Preferences;
 use crate::traffic::History;
 
@@ -32,8 +31,7 @@ pub struct Shared {
     pub marking: Entity<Marking>,
     pub history: Entity<History>,
     pub hunt: Entity<Hunt>,
-    pub bench: Entity<Bench>,
-    pub practice: Entity<Practice>,
+    pub fake_car: Entity<FakeCar>,
     windows: Entity<Windows>,
 }
 
@@ -53,8 +51,7 @@ impl Shared {
             marking: cx.new(|cx| Marking::new(live.clone(), cx)),
             history: History::follow(&live, cx),
             hunt: Hunt::follow(&live, project.clone(), cx),
-            bench: cx.new(|_| Bench::new(live.clone())),
-            practice: cx.new(|cx| Practice::new(live.clone(), runtime, cx)),
+            fake_car: cx.new(|_| FakeCar::new(live.clone(), runtime)),
             windows: cx.new(|_| Windows(Vec::new())),
             live,
             project,

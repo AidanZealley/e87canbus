@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::can::Payload;
 
 fn run(car: &mut Car, controls: &Controls, seconds: f32) -> Vec<Frame> {
     let steps = (seconds / STEP) as usize;
@@ -35,7 +34,9 @@ fn bytes(data: &str, at: std::ops::Range<usize>) -> &str {
 fn messages_look_like_the_recorded_and_published_ones() {
     let mut car = Car::new();
     let frames = run(&mut car, &driving(80.0), 1.0);
-    assert_eq!(bytes(&latest(&frames, Bus::Kcan, 0x1A0), 0..2), "2093");
+    let speed = latest(&frames, Bus::Kcan, 0x1A0);
+    assert_eq!(bytes(&speed, 0..2), "2093");
+    assert_eq!(road_speed(&speed.parse().unwrap()), Some(80.0));
     assert_eq!(bytes(&latest(&frames, Bus::Kcan, 0x0CE), 0..4), "00050005");
     assert_eq!(bytes(&latest(&frames, Bus::Kcan, 0x19E), 0..2), "00E0");
 

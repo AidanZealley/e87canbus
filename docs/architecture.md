@@ -26,10 +26,9 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | The countdown under way | The engine | Only which request and when it began. What to do now follows from that and the clock, so every window agrees |
 | The fake car on a bench | The engine | The app sends it where the controls are. What the car looks like is the car's own, on `Engine::looks` |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
-| What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
 | Which step or id is being looked at, and what it did | The app's `Hunt` | Reads the recording as it grows and works everything out again. It writes nothing |
 | Which pages are open, and where | Each window's `Shell` | A window makes its own view of each page. What those show is in `Shared`, which every window has the same of |
-| Where a practice car's controls are | The app's `Practice` | It also runs the car and its hub, inside the app. The car only reads them |
+| Where the fake car's controls are | The app's `FakeCar` | The car only reads them. Away from a bench it also runs the car and a hub for it, inside the app |
 | `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
 
@@ -138,8 +137,7 @@ An agent's repeating frames are part of their approvals. The engine compares wha
 repeating with what it last told the hub after everything it does, so ending an approval, an
 investigation or access always ends the repeat. So does another computer taking the bus.
 
-The app's Bench page is how a person repeats frames. Only one of them speaks for the car at a time.
-A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
+Only an agent repeats messages. A person who wants a car on the bench starts the fake one. Playing a
 recording or starting the fake car ends every repeat of the car's ids, and none can start until it
 is over. Our modules' own ids are never played, so those can still be repeated.
 

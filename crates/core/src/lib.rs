@@ -10,5 +10,4 @@ pub mod catalogue;
 pub mod fake_car;
 pub mod hub;
 pub mod module;
-pub mod pretend;
 pub mod profile;

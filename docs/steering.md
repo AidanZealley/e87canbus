@@ -35,8 +35,8 @@ works out the current it would ask for, reports it, and sets up no output at all
 - Assistance leaves at once and arrives gradually, reaching full in about 1.6 seconds.
 - A disconnected, shorted or misbehaving valve stays switched off until the module restarts.
 
-On a desk, the app's Bench page can give it a road speed. Its Jump buttons change that faster than a car
-can, to check that it is not believed. See [bringing up a module](modules.md).
+On a desk, the app's [fake car](fake-car.md) can give it a road speed. Its Jump buttons change that
+faster than a car can, to check that it is not believed. See [bringing up a module](modules.md).
 
 Every limit is in `road_speed.h`, `valve.h` or `steering.h`, and none has been checked on the car.
 

@@ -6,6 +6,22 @@ its controls, and it sends the messages that the units of a real one would.
 It is as close as public information about related cars allows. **Nothing it does is known of our
 car.** When the real car turns out to differ, change the fake one and its row below.
 
+## Using it
+
+The app's **Fake car** page shows it from the side, from above and from the driver's seat. Click a
+part of a picture to work it, or use the controls beside them. Each says where its message is and how
+sure that is when you point at it.
+
+- **With no hub, or a simulated one,** it runs inside the app with simulated modules. The simulated
+  button pad has nobody to press it, so only what you do on the page moves the car.
+- **On a bench** it speaks for the car, and does what your modules ask. Allow the car's messages on
+  K-CAN first. It goes on while you look at other pages, until you stop it or stop sending.
+- **With a hub in the car** it has no page. To use it, press the hub's name at the top left and choose
+  **Use the fake car**, which leaves that hub first.
+
+It is right-hand drive. The drawings are our own, from published dimensions. They are line art to
+recognise the car by, and not plans to measure from.
+
 ## Where it comes from
 
 | Source | What it is | Used for |

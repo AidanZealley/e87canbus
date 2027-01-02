@@ -588,6 +588,10 @@ impl Actor {
         frames: Vec<RepeatingFrame>,
         by: Author,
     ) -> Result<Done, CommandError> {
+        if by != Author::Agent {
+            let reason = "only an agent repeats frames, as part of what was approved";
+            return Err(CommandError::NotAllowed(reason.into()));
+        }
         {
             let state = self.state.borrow();
             let Connection::Connected { hub, .. } = &state.connection else {
@@ -608,49 +612,27 @@ impl Actor {
             if frames.iter().any(|it| is_played_over(&state, &it.frame)) {
                 return refuse("something else is speaking for the car".into());
             }
-            // Two of one message would tell a module two things at once.
-            let others = match by {
-                Author::Agent => state.repeating.clone(),
-                Author::Person | Author::Engine => {
-                    let open = state.investigation.iter();
-                    open.flat_map(Investigation::repeats).collect()
-                }
-            };
-            let id = |it: &RepeatingFrame| (it.frame.bus, it.frame.id);
-            let mut taken = frames.iter().map(id);
-            if let Some((_, id)) = taken.find(|mine| others.iter().any(|it| id(it) == *mine)) {
-                let who = match by {
-                    Author::Agent => "the person",
-                    Author::Person | Author::Engine => "an agent",
-                };
-                return refuse(format!("{who} is already repeating {id}"));
-            }
         }
-        if by == Author::Agent {
-            return self.in_investigation(|investigation| {
-                investigation.repeat(&frames);
-                Ok(Done::Done)
-            });
-        }
-        self.change(|state| state.repeating = frames);
-        Ok(Done::Done)
+        self.in_investigation(|investigation| {
+            investigation.repeat(&frames);
+            Ok(Done::Done)
+        })
     }
 
-    /// Brings the hub's repeats into line with the state, which is the only record of what should
-    /// be repeating. Repeats end with access, as they do in the hub, and when something else
+    /// Brings the hub's repeats into line with the approvals, which are the only record of what
+    /// should be repeating. Repeats end with access, as they do in the hub, and when something else
     /// starts speaking for the car. None resume by themselves afterwards.
     fn update_repeats(&mut self) {
         let state = self.state.borrow().clone();
         let allowed = |it: &RepeatingFrame| {
             state.may_send(it.frame.bus, it.frame.id) && !is_played_over(&state, &it.frame)
         };
-        let wanted = state.repeats();
-        let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
+        let open = state.investigation.iter();
+        let wanted = open.flat_map(Investigation::repeats);
+        let (kept, ended): (Vec<_>, Vec<_>) = wanted.partition(allowed);
         if !ended.is_empty() {
-            self.change(|state| state.repeating.retain(allowed));
             let still = self.in_investigation(|investigation| {
-                let agents: Vec<_> = investigation.repeats().filter(allowed).collect();
-                investigation.repeat(&agents);
+                investigation.repeat(&kept);
                 Ok(())
             });
             if let Err(error @ CommandError::Failed(_)) = still {

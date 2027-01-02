@@ -1,8 +1,8 @@
 //! The desktop app. It shows the engine's state and sends it commands; it keeps no copy of either.
 
-mod bench;
 mod car;
 mod docs;
+mod fake_car;
 mod fields;
 mod functions;
 mod hub_dialog;
@@ -14,7 +14,6 @@ mod look;
 mod marking;
 mod module;
 mod pad;
-mod practice;
 mod preferences;
 mod problems;
 mod profiles;

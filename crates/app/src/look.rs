@@ -1,7 +1,8 @@
 //! Every colour, size and font in the app.
 //!
 //! Views take colours from [`Palette`] and the components get the same ones through their theme, so
-//! nothing else names a colour. Colour means something here: a bus, or something to worry about.
+//! nothing else names a colour. Colour means something here: a bus, something to worry about, or a light on
+//! the car.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -86,6 +87,15 @@ pub struct Palette {
     kcan: Rgba,
     ptcan: Rgba,
     fcan: Rgba,
+    lamps: [Rgba; 3],
+}
+
+/// The colour of a light on a car.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lamp {
+    White,
+    Amber,
+    Red,
 }
 
 static DARK: Palette = Palette {
@@ -108,6 +118,7 @@ static DARK: Palette = Palette {
     kcan: rgba(0xdba95cff),
     ptcan: rgba(0x7f9ff5ff),
     fcan: rgba(0x67bf9bff),
+    lamps: [rgba(0xfff6dcff), rgba(0xf0a63cff), rgba(0xf0584aff)],
 };
 
 static LIGHT: Palette = Palette {
@@ -130,6 +141,7 @@ static LIGHT: Palette = Palette {
     kcan: rgba(0xc0862aff),
     ptcan: rgba(0x4a70ddff),
     fcan: rgba(0x2f9a70ff),
+    lamps: [rgba(0xffd75eff), rgba(0xe08a00ff), rgba(0xd2291bff)],
 };
 
 impl Palette {
@@ -140,6 +152,10 @@ impl Palette {
             Bus::Ptcan => self.ptcan,
             Bus::Fcan => self.fcan,
         }
+    }
+
+    pub fn lamp(&self, lamp: Lamp) -> Rgba {
+        self.lamps[lamp as usize]
     }
 
     /// Behind words that were searched for.

@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use cancraft_core::can::{Access, Bus};
 use cancraft_core::module::uds::ModuleAddress;
-use cancraft_engine::{CarKind, Command, Connection};
+use cancraft_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -26,9 +26,9 @@ use gpui_kit::{
     Styled, Subscription, Window, actions, div, px,
 };
 
-use crate::bench::{BenchPage, is_bench};
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
+use crate::fake_car::{self, Bar, FakeCarPage, Offer, Sort, offer};
 use crate::hub_dialog;
 use crate::investigations::{Investigations, OpenId, lists_saved, words};
 use crate::known::module_name;
@@ -36,7 +36,6 @@ use crate::live;
 use crate::look::{self, Look as _, button};
 use crate::marking::HeldBy;
 use crate::module::{ChooseAccess, ModulePage};
-use crate::practice::practice_button;
 use crate::preferences::Preferences;
 use crate::profiles::{OpenModule, ProfilesPage};
 use crate::search::{Chosen, Search, Target};
@@ -54,7 +53,7 @@ actions!(
         ShowTraffic,
         ShowInvestigations,
         ShowDocs,
-        ShowBench,
+        ShowFakeCar,
         ShowProfiles,
         Mark,
         Back,
@@ -75,7 +74,7 @@ pub fn bind_keys(cx: &mut App) {
         shortcut("secondary-2", ShowTraffic, None, cx),
         shortcut("secondary-3", ShowInvestigations, None, cx),
         shortcut("secondary-4", ShowDocs, None, cx),
-        shortcut("secondary-5", ShowBench, None, cx),
+        shortcut("secondary-5", ShowFakeCar, None, cx),
         shortcut("secondary-6", ShowProfiles, None, cx),
         // Not while typing, where m is a letter.
         shortcut(MARK_KEY, Mark, Some("!Input"), cx),
@@ -107,7 +106,8 @@ pub struct Shell {
     traffic: Entity<Traffic>,
     investigations: Entity<Investigations>,
     docs: Entity<Docs>,
-    bench_page: Entity<BenchPage>,
+    fake_car_page: Entity<FakeCarPage>,
+    fake_car_bar: Entity<Bar>,
     profiles: Entity<ProfilesPage>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
@@ -122,7 +122,7 @@ impl Shell {
         let Shared {
             live,
             marking,
-            bench,
+            fake_car,
             project,
             ..
         } = shared.clone();
@@ -137,7 +137,9 @@ impl Shell {
         });
         let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
-        let bench_page = cx.new(|cx| BenchPage::new(live.clone(), bench.clone(), window, cx));
+        let fake_car_page =
+            cx.new(|cx| FakeCarPage::new(live.clone(), fake_car.clone(), window, cx));
+        let fake_car_bar = cx.new(|cx| Bar::new(live.clone(), fake_car.clone(), window, cx));
         let profiles = cx.new(|cx| ProfilesPage::new(live.clone(), cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -155,7 +157,7 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe(&marking, |_, _, cx| cx.notify()),
-            cx.observe(&bench, |_, _, cx| cx.notify()),
+            cx.observe(&fake_car, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &investigations,
                 window,
@@ -178,7 +180,7 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(
-                &bench_page,
+                &fake_car_page,
                 window,
                 |this, _, _: &ChooseAccess, window, cx| {
                     this.choose_access(window, cx);
@@ -240,7 +242,8 @@ impl Shell {
             traffic,
             investigations,
             docs,
-            bench_page,
+            fake_car_page,
+            fake_car_bar,
             profiles,
             modules: BTreeMap::new(),
             search,
@@ -351,7 +354,7 @@ impl Shell {
                 let focus = page.map_or(self.focus.clone(), |page| page.focus_handle(cx));
                 window.focus(&focus, cx);
             }
-            Place::Car | Place::Traffic | Place::Investigations | Place::Bench => {
+            Place::Car | Place::Traffic | Place::Investigations | Place::FakeCar => {
                 window.focus(&self.focus, cx);
             }
         }
@@ -365,7 +368,7 @@ impl Shell {
                 Some(investigation) => investigation.info.title.clone().into(),
                 None => "Investigations".into(),
             },
-            Place::Bench => "Bench".into(),
+            Place::FakeCar => "Fake car".into(),
             Place::Profiles => "Profiles".into(),
             Place::Docs(page) => {
                 let title = self.docs.read(cx).title(page.as_deref());
@@ -386,7 +389,7 @@ impl Shell {
     fn change_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match &self.shared.live.read(cx).state().connection {
             Connection::Connecting { address, .. } | Connection::Connected { address, .. }
-                if self.shared.live.read(cx).state().car() != CarKind::Practice =>
+                if !self.shared.fake_car.read(cx).is_in_this_app() =>
             {
                 address.clone()
             }
@@ -399,24 +402,33 @@ impl Shell {
                 this.connect(window, cx);
             });
         };
-        let practice = self.start_practice();
-        hub_dialog::open(&current, connect, practice, window, cx);
+        let fake_car = self.start_fake_car(cx);
+        hub_dialog::open(&current, connect, fake_car, window, cx);
     }
 
     #[cfg(test)]
-    pub fn practice(&self) -> &Entity<crate::practice::Practice> {
-        &self.shared.practice
+    pub fn fake_car(&self) -> &Entity<fake_car::FakeCar> {
+        &self.shared.fake_car
     }
 
-    fn start_practice(&self) -> impl Fn(&mut Window, &mut App) + use<> {
-        let practice = self.shared.practice.clone();
-        move |window, cx| practice.update(cx, |practice, cx| practice.start(window, cx))
+    /// Gets into a fake car, and goes to its page unless the point is to find what it hides.
+    fn start_fake_car(
+        &self,
+        cx: &Context<Self>,
+    ) -> impl Fn(Sort, &mut Window, &mut App) + Clone + use<> {
+        let shell = cx.entity().downgrade();
+        move |sort, window, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                let car = this.shared.fake_car.clone();
+                car.update(cx, |car, cx| car.start(sort, window, cx));
+                if sort != Sort::Practice {
+                    this.go(Place::FakeCar, window, cx);
+                }
+            });
+        }
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.shared
-            .practice
-            .update(cx, |practice, cx| practice.leave(cx));
         let address = self.shared.preferences.read(cx).hub.clone();
         self.shared.live.update(cx, |live, cx| {
             live.attempt(Command::Connect { address }, window, cx);
@@ -461,7 +473,7 @@ impl Shell {
                 let summary = page.and_then(|page| page.read(cx).summary(cx));
                 summary.map(SharedString::from)
             }
-            Place::Car | Place::Bench | Place::Profiles | Place::Docs(_) => None,
+            Place::Car | Place::FakeCar | Place::Profiles | Place::Docs(_) => None,
         };
         let page = match place {
             Place::Module(address) => self.module_page(address, cx).cloned(),
@@ -545,18 +557,18 @@ impl Shell {
 
     /// Shown on every page but its own, which has the same button.
     fn render_pretending(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if *self.tabs.place() == Place::Bench {
+        if *self.tabs.place() == Place::FakeCar {
             return None;
         }
-        let bench = self.shared.bench.read(cx);
-        bench.asked()?;
-        let kph = bench.kph(cx).unwrap_or_default();
-        let text = format!("Pretending to be the car, {kph:.0} km/h");
+        let car = self.shared.fake_car.read(cx);
+        let looks = car.looks().filter(|_| car.is_on_bench())?;
+        let text = format!("The fake car is the car here, {:.0} km/h", looks.kph);
         let stop = button("stop-pretending")
             .label("Stop")
             .tooltip("Modules stop hearing a car")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.shared.bench.update(cx, |bench, cx| bench.stop(cx));
+            .on_click(cx.listener(|this, _, window, cx| {
+                let car = this.shared.fake_car.clone();
+                car.update(cx, |car, cx| car.stop(window, cx));
             }));
         let colour = cx.palette().bus(Bus::Kcan);
         Some(under_way("pretending", colour, text, stop))
@@ -600,9 +612,7 @@ impl Shell {
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
             (Place::Profiles, _) => self.profiles.clone().into_any_element(),
             (Place::Investigations, _) => self.investigations.clone().into_any_element(),
-            (Place::Bench, Connection::Connected { .. }) => {
-                self.bench_page.clone().into_any_element()
-            }
+            (Place::FakeCar, _) => self.fake_car_page.clone().into_any_element(),
             (Place::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
             (Place::Traffic, Connection::Connected { .. }) => {
                 self.traffic.clone().into_any_element()
@@ -632,7 +642,7 @@ impl Shell {
                                         this.change_hub(window, cx);
                                     })),
                             )
-                            .child(practice_button(self.start_practice()))
+                            .children(fake_car::buttons(self.start_fake_car(cx)))
                             .child(
                                 Button::new("stop-trying")
                                     .ghost()
@@ -669,7 +679,7 @@ impl Shell {
                                 this.change_hub(window, cx);
                             })),
                     )
-                    .child(practice_button(self.start_practice())),
+                    .children(fake_car::buttons(self.start_fake_car(cx))),
             )
             .into_any_element(),
         }
@@ -726,7 +736,8 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.palette();
         // A slider can only be in one place.
-        let practice = self.is_first(cx).then(|| self.shared.practice.clone());
+        let bar = self.is_first(cx) && *self.tabs.place() != Place::FakeCar;
+        let bar = bar.then(|| self.fake_car_bar.clone());
         v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -753,9 +764,9 @@ impl Render for Shell {
                 this.docs_listed = true;
                 this.go(this.docs(cx), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowBench, window, cx| {
-                if is_bench(this.shared.live.read(cx).state()) {
-                    this.go(Place::Bench, window, cx);
+            .on_action(cx.listener(|this, _: &ShowFakeCar, window, cx| {
+                if offer(this.shared.live.read(cx).state()) != Offer::Never {
+                    this.go(Place::FakeCar, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowProfiles, window, cx| {
@@ -817,7 +828,7 @@ impl Render for Shell {
                             .rounded(px(8.))
                             .child(self.render_heading(cx))
                             .child(div().flex_1().min_h_0().child(self.render_page(cx)))
-                            .children(practice),
+                            .children(bar),
                     ),
             )
             .child(self.render_footer(cx))

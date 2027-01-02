@@ -27,7 +27,6 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
             "refusal": state.refusal,
             "investigation": state.investigation,
             "highlights": state.highlights,
-            "repeating": state.repeating,
             "stand_in": state.stand_in,
             "person_present": state.attended,
         }));

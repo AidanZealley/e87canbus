@@ -249,17 +249,16 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
     })
     .await;
     person.run(approve(vec![ping, pong])).await.unwrap();
-    for handle in [&person, &agent] {
-        let frames = vec![RepeatingFrame {
-            frame: ping,
-            every_ms: 1,
-        }];
-        let too_fast = handle.run(Command::SetRepeating { frames }).await;
-        assert!(matches!(too_fast, Err(CommandError::Failed(_))));
-        let state = person.state().borrow().clone();
-        let approved = &state.investigation.as_ref().unwrap().approved;
-        assert!(state.repeating.is_empty() && approved.iter().all(|it| it.every_ms.is_none()));
-    }
+    refused(person.run(repeat(ping)).await);
+    let frames = vec![RepeatingFrame {
+        frame: ping,
+        every_ms: 1,
+    }];
+    let too_fast = agent.run(Command::SetRepeating { frames }).await;
+    assert!(matches!(too_fast, Err(CommandError::Failed(_))));
+    let state = person.state().borrow().clone();
+    let approved = &state.investigation.as_ref().unwrap().approved;
+    assert!(approved.iter().all(|it| it.every_ms.is_none()));
     agent.run(repeat(ping)).await.unwrap();
     assert!(sending().await);
 
@@ -302,7 +301,7 @@ async fn nothing_repeats_while_another_laptop_has_the_bus() {
     let repeats = || {
         let state = person.state().borrow().clone();
         let mut approved = state.investigation.iter().flat_map(|it| &it.approved);
-        approved.any(|it| it.every_ms.is_some()) || !state.repeating.is_empty()
+        approved.any(|it| it.every_ms.is_some())
     };
     person.run(start("Repeat")).await.unwrap();
     let frames = vec![ping];
@@ -325,53 +324,9 @@ async fn nothing_repeats_while_another_laptop_has_the_bus() {
 
     let reason = refused(agent.run(repeat()).await);
     assert!(reason.contains("another computer"), "{reason}");
-    assert!(matches!(
-        person.run(repeat()).await,
-        Err(CommandError::Failed(_))
-    ));
     assert!(!repeats());
     // Nor was anything sent for the hub to refuse.
     assert_eq!(person.state().borrow().refusal, None);
-}
-
-#[tokio::test]
-async fn a_person_and_an_agent_never_repeat_the_same_message() {
-    let person = connected(&hub().await).await;
-    let agent = person.for_agent();
-    let (ping, pong) = (frame(Bus::Kcan, 0x711, "01"), frame(Bus::Kcan, 0x711, "02"));
-    let repeat = |frames: Vec<Frame>| {
-        let every_ms = 20;
-        let frames = frames.into_iter();
-        let frames = frames.map(|frame| RepeatingFrame { frame, every_ms });
-        let frames = frames.collect();
-        Command::SetRepeating { frames }
-    };
-    let failed = |result| match result {
-        Err(CommandError::Failed(reason)) => reason,
-        other => panic!("expected a failure, not {other:?}"),
-    };
-    let (bus, access) = (Bus::Kcan, Access::Modules);
-    person
-        .run(Command::SetAccess { bus, access })
-        .await
-        .unwrap();
-    until(&person, |it| it.may_send(Bus::Kcan, ping.id)).await;
-    person.run(start("Repeat")).await.unwrap();
-    let frames = vec![ping];
-    person.run(Command::Approve { frames }).await.unwrap();
-
-    person.run(repeat(vec![pong])).await.unwrap();
-    let reason = failed(agent.run(repeat(vec![ping])).await);
-    assert_eq!(reason, "the person is already repeating 0x711");
-    // Their own can be changed.
-    person.run(repeat(vec![ping])).await.unwrap();
-    person.run(repeat(vec![])).await.unwrap();
-
-    agent.run(repeat(vec![ping])).await.unwrap();
-    let reason = failed(person.run(repeat(vec![pong])).await);
-    assert_eq!(reason, "an agent is already repeating 0x711");
-    agent.run(repeat(vec![])).await.unwrap();
-    person.run(repeat(vec![pong])).await.unwrap();
 }
 
 fn led(times: u32) -> Command {

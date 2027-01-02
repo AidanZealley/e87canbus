@@ -1,11 +1,10 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
-mod bench;
 mod curve;
+mod fake_car;
 mod functions;
 mod investigations;
 mod module;
-mod practice;
 mod profiles;
 mod usb;
 mod windows;
@@ -14,7 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cancraft_core::can::{Access, Bus, CanId};
+use cancraft_core::can::{Access, Bus, CanId, Frame};
 use cancraft_core::catalogue::{Confidence, Messages};
 use cancraft_core::hub::HubRole;
 use cancraft_engine::{Command, Connection, Engine, Project};
