@@ -105,6 +105,7 @@ async fn nobody_is_asked_when_nobody_is_there() {
         frames: vec![frame(Bus::Kcan, 0x711, "00")],
         expects: None,
         why: String::new(),
+        countdown: None,
     };
     assert_eq!(engine.run(ask).await, Err(CommandError::NoOneThere));
     let status = engine.state().borrow().clone();

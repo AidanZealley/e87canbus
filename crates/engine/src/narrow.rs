@@ -513,6 +513,7 @@ mod tests {
             let ask = What::Ask {
                 text: String::new(),
                 frames: Vec::new(),
+                countdown: None,
                 answer: None,
             };
             self.add(at * SECOND, Author::Agent, ask)
@@ -626,6 +627,22 @@ mod tests {
         let change = found.ids[0].change.as_ref().unwrap();
         assert_eq!(change.bytes[0].values.len(), 3);
         assert_eq!(change.elsewhere, 0);
+    }
+
+    #[test]
+    fn marking_quiet_time_does_not_make_it_busy() {
+        let quiet = |mark: bool| {
+            let mut investigation = empty();
+            let request = investigation.ask(1);
+            if mark {
+                investigation.press(2, Some(request));
+            }
+            investigation.expect(Expects::Quiet, &[request]);
+            investigation.done(request, 15, true);
+            narrow(&car(), &investigation)
+        };
+        assert_eq!(quiet(true).quiet_us, quiet(false).quiet_us);
+        assert_eq!(quiet(true).steps.len(), 1);
     }
 
     #[test]

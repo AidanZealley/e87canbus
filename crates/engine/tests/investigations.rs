@@ -8,9 +8,10 @@ use cancraft_core::can::{Access, Bus, Frame};
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::Value;
 use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::narrow::Expects;
 use cancraft_engine::{
-    Author, Command, CommandError, Done, Engine, EntryNumber, Investigation, Lasted, ModuleRequest,
-    What,
+    Author, Command, CommandError, Countdown, Done, Engine, EntryNumber, Investigation, Lasted,
+    ModuleRequest, What,
 };
 use common::{bus, connected, engine, frame, hub, until};
 
@@ -35,6 +36,7 @@ fn ask(frames: Vec<Frame>) -> Command {
         frames,
         expects: None,
         why: String::new(),
+        countdown: None,
     }
 }
 
@@ -370,4 +372,111 @@ async fn a_person_and_an_agent_never_repeat_the_same_message() {
     assert_eq!(reason, "an agent is already repeating 0x711");
     agent.run(repeat(vec![])).await.unwrap();
     person.run(repeat(vec![pong])).await.unwrap();
+}
+
+fn led(times: u32) -> Command {
+    Command::Ask {
+        text: "Hold the DTC button".into(),
+        frames: vec![],
+        expects: Some(Expects::Change),
+        why: "It should change every time".into(),
+        countdown: Some(Countdown {
+            times,
+            hold_ms: 500,
+        }),
+    }
+}
+
+/// Every marker, by the request it is a try at.
+fn tries(investigation: &Investigation) -> Vec<(EntryNumber, Lasted)> {
+    let entries = investigation.entries.iter();
+    entries
+        .filter_map(|entry| match entry.what {
+            What::Marker {
+                ask: Some(ask),
+                lasted,
+                ..
+            } => Some((ask, lasted)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_countdown_marks_every_try_and_can_be_done_again() {
+    let person = connected(&hub().await).await;
+    let agent = person.for_agent();
+    agent.run(start("DTC button")).await.unwrap();
+    let Ok(Done::Added(request)) = agent.run(led(1)).await else {
+        panic!("not added");
+    };
+    let begin = Command::StartCountdown { entry: request };
+    refused(agent.run(begin.clone()).await);
+
+    // Stopping leaves nothing behind.
+    person.run(begin.clone()).await.unwrap();
+    assert!(person.run(begin.clone()).await.is_err());
+    assert!(person.run(mark(None, true)).await.is_err());
+    person.run(Command::StopCountdown).await.unwrap();
+    assert!(tries(&open(&person)).is_empty());
+    assert_eq!(open(&person).unanswered().count(), 1);
+
+    person.run(begin.clone()).await.unwrap();
+    let started_us = person.state().borrow().counting.unwrap().started_us;
+    let state = until(&person, |state| state.counting.is_none()).await;
+    let investigation = state.investigation.clone().unwrap();
+    assert_eq!(investigation.unanswered().count(), 0);
+    let marked = tries(&investigation);
+    assert_eq!(marked, [(request, Lasted::Until(started_us + 3_500_000))]);
+    // The agent is told of it even if it has said something meanwhile.
+    let news = investigation.news(started_us + 3_600_000);
+    assert!(news.iter().any(|(_, entry)| entry.number == request));
+    assert!(person.run(begin).await.is_err());
+
+    let again = Command::Again { entry: request };
+    refused(agent.run(again.clone()).await);
+    let Ok(Done::Added(second)) = person.run(again.clone()).await else {
+        panic!("not added");
+    };
+    let investigation = open(&person);
+    let What::Ask { answer, .. } = &investigation.entry(request).unwrap().what else {
+        panic!("not a request");
+    };
+    assert!(!answer.as_ref().unwrap().yes);
+    let asked: Vec<EntryNumber> = investigation.unanswered().map(|it| it.number).collect();
+    assert_eq!(asked, [second]);
+    let test = investigation.test_of(second);
+    assert_eq!(test, Some((Expects::Change, "It should change every time")));
+    assert!(investigation.countdown(second).is_some());
+    // It is not done yet, so it cannot have gone wrong.
+    assert!(person.run(Command::Again { entry: second }).await.is_err());
+}
+
+#[tokio::test]
+async fn a_countdown_ends_with_whatever_it_depends_on() {
+    let person = connected(&hub().await).await;
+    let begin = async || {
+        let Ok(Done::Added(entry)) = person.run(led(3)).await else {
+            panic!("not added");
+        };
+        let begin = Command::StartCountdown { entry };
+        person.run(begin).await.unwrap();
+        entry
+    };
+    person.run(start("One")).await.unwrap();
+    let request = begin().await;
+    person.run(answer(request, false)).await.unwrap();
+    until(&person, |state| state.counting.is_none()).await;
+
+    begin().await;
+    person.run(Command::EndInvestigation).await.unwrap();
+    until(&person, |state| state.counting.is_none()).await;
+
+    person.run(start("Two")).await.unwrap();
+    let request = begin().await;
+    person.run(Command::Disconnect).await.unwrap();
+    until(&person, |state| state.counting.is_none()).await;
+    assert!(tries(&open(&person)).is_empty());
+    let begin = Command::StartCountdown { entry: request };
+    assert_eq!(person.run(begin).await, Err(CommandError::NotConnected));
 }

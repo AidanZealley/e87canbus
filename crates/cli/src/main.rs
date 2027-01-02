@@ -20,7 +20,7 @@ use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
 use cancraft_engine::narrow::{Narrowing, narrow};
 use cancraft_engine::{
-    Command, Done, Engine, EntryNumber, Project, SavedInvestigation, What, now_us,
+    Command, Countdown, Done, Engine, EntryNumber, Project, SavedInvestigation, What, now_us,
 };
 use clap::Parser;
 use wait::News;
@@ -110,14 +110,19 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
             text,
             expect,
             why,
+            times,
+            seconds,
             send,
             timeout,
         } => {
+            let hold_ms = seconds.map(|seconds| (seconds * 1000.).round() as u32);
+            let countdown = hold_ms.map(|hold_ms| Countdown { times, hold_ms });
             let ask = Command::Ask {
                 text,
                 frames: send.iter().map(|frame| frame.0).collect(),
                 expects: expect.map(Into::into),
                 why,
+                countdown,
             };
             let entry = add(engine, ask).await?;
             let news = wait::answer(engine, root, entry, timeout).await?;

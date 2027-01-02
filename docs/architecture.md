@@ -23,6 +23,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | A module's settings | The module | The app reads them, edits a draft and writes it back. None are saved on the laptop |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
 | Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
+| The countdown under way | The engine | Only which request and when it began. What to do now follows from that and the clock, so every window agrees |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
 | Which step or id is being looked at, and what it did | The app's `Hunt` | Reads the recording as it grows and works everything out again. It writes nothing |
@@ -57,6 +58,11 @@ An investigation is one sitting with the car: a title, a goal and numbered entri
 agents add markers, notes, findings and requests to the same list. An agent asks for something with
 `Ask`. The person marks each try against that request, then answers it. Asking with frames asks
 permission to send them, and a yes approves exactly those frames until the investigation ends.
+
+A request can carry a `Countdown`. The person starts it, and the engine marks every try and answers the
+request in one go when it ends. Until then nothing is written, so stopping one leaves nothing to undo.
+One that went wrong is asked again as a new request. The first is then answered "no", which is enough
+for its tries not to count.
 
 A `Test` says what the right id should have done while something was tried: changed, not changed, or
 nothing while the car was left alone. Taken in order, the tests narrow down the ids. Which are left

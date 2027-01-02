@@ -301,6 +301,7 @@ pub fn entry(entry: &Entry) -> (String, String) {
             text,
             frames,
             answer,
+            ..
         } => {
             let number = entry.number;
             let verdict = match (answer, frames.is_empty()) {

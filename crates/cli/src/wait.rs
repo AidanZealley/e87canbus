@@ -41,13 +41,17 @@ async fn investigation(
     let name = open.context("no investigation is open")?.info.name;
     within(seconds, nothing_yet, async {
         loop {
-            match &state.borrow_and_update().investigation {
-                Some(now) if now.info.name == name => {
-                    if ready(now) {
-                        return Ok(now.clone());
+            {
+                let state = state.borrow_and_update();
+                match &state.investigation {
+                    Some(now) if now.info.name == name => {
+                        // Halfway through a countdown they can neither be asked nor told anything.
+                        if state.counting.is_none() && ready(now) {
+                            return Ok(now.clone());
+                        }
                     }
+                    _ => return Ok(SavedInvestigation::read(root, &name)?.investigation),
                 }
-                _ => return Ok(SavedInvestigation::read(root, &name)?.investigation),
             }
             state.changed().await?;
         }

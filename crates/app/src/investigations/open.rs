@@ -6,7 +6,8 @@ use std::rc::Rc;
 use cancraft_core::can::Bus;
 use cancraft_engine::narrow::Expects;
 use cancraft_engine::{
-    Agent, Approved, Author, Command, Entry, EntryNumber, Investigation, State, What, now_us,
+    Agent, Approved, Author, Command, Countdown, Entry, EntryNumber, Investigation, State, What,
+    now_us,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,30 +26,41 @@ use super::evidence::name;
 use super::flow::{self, FEW, Labels, Pointed, flow};
 use super::hunt::{Chosen, Found, looked_at};
 use super::words::Presence;
-use super::{Investigations, OpenId, text, words};
+use super::{Investigations, OpenId, countdown, text, words};
 use crate::inspector::mono;
 use crate::known::Key;
 use crate::look::{self, Look as _, Palette, button};
 use crate::shell::dot;
 
 /// Tests anyone can do without an agent, what each asks for, and what the right id then does.
-const TESTS: [(&str, &str, Expects); 3] = [
+const TESTS: [(&str, &str, Expects, Countdown); 3] = [
     (
         "Leave everything alone",
-        "Leave everything alone for 15 seconds, then press Done",
+        "Leave everything alone",
         Expects::Quiet,
+        Countdown {
+            times: 1,
+            hold_ms: 15_000,
+        },
     ),
     (
         "Do what you are looking for",
-        "Do what you are looking for, three times. Hold M each time, then press Done",
+        "Press and hold what you are looking for",
         Expects::Change,
+        THREE_TIMES,
     ),
     (
         "Do something else nearby",
-        "Do something else nearby, three times. Hold M each time, then press Done",
+        "Press and hold something else nearby",
         Expects::NoChange,
+        THREE_TIMES,
     ),
 ];
+
+const THREE_TIMES: Countdown = Countdown {
+    times: 3,
+    hold_ms: 2000,
+};
 
 impl Investigations {
     /// For the heading of the page.
@@ -60,18 +72,21 @@ impl Investigations {
             .dropdown_caret(true)
             .tooltip("Narrow it down yourself, without an agent")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                TESTS.into_iter().fold(menu, |menu, (name, text, expects)| {
-                    let page = page.clone();
-                    menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
-                        let ask = Command::Ask {
-                            text: text.into(),
-                            frames: Vec::new(),
-                            expects: Some(expects),
-                            why: String::new(),
-                        };
-                        let _ = page.update(cx, |this, cx| this.run(ask, window, cx));
-                    }))
-                })
+                TESTS
+                    .into_iter()
+                    .fold(menu, |menu, (name, text, expects, countdown)| {
+                        let page = page.clone();
+                        menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                            let ask = Command::Ask {
+                                text: text.into(),
+                                frames: Vec::new(),
+                                expects: Some(expects),
+                                why: String::new(),
+                                countdown: Some(countdown),
+                            };
+                            let _ = page.update(cx, |this, cx| this.run(ask, window, cx));
+                        }))
+                    })
             });
         let end = button("end-investigation")
             .label("End investigation")
@@ -98,42 +113,18 @@ impl Investigations {
         &self,
         state: &State,
         investigation: &Investigation,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = cx.palette();
-        let found = self.hunt.read(cx).found().clone();
-        let names = words::steps(&found.narrowing.steps);
-        let evidence = self.render_evidence(&found, &names, state, &investigation.info, cx);
-        let steps = found.narrowing.steps.len();
+        let counting = state
+            .counting
+            .and_then(|counting| self.render_countdown(counting, investigation, window, cx));
+        let left = counting.unwrap_or_else(|| self.render_search(state, investigation, cx));
         h_flex()
             .size_full()
             .items_stretch()
-            .child(
-                v_flex()
-                    .id("search")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(self.render_summary(&found, &names, state, cx))
-                    .child(
-                        div()
-                            .id("flow")
-                            .flex_1()
-                            .flex_basis(flow::LEAST_HEIGHT)
-                            .min_h(flow::LEAST_HEIGHT)
-                            .overflow_x_scroll()
-                            .track_scroll(&self.steps_scrolled)
-                            .child(
-                                div()
-                                    .size_full()
-                                    .min_w(flow::least_width(steps))
-                                    .child(self.render_flow(&found, &names, state, cx)),
-                            ),
-                    )
-                    .children(evidence),
-            )
+            .child(left)
             .child(
                 v_flex()
                     .id("together")
@@ -148,6 +139,43 @@ impl Investigations {
                     .child(self.render_agent(state.agent, investigation, cx))
                     .children(self.render_between(state, investigation, cx)),
             )
+            .into_any_element()
+    }
+
+    fn render_search(
+        &self,
+        state: &State,
+        investigation: &Investigation,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let found = self.hunt.read(cx).found().clone();
+        let names = words::steps(&found.narrowing.steps);
+        let evidence = self.render_evidence(&found, &names, state, &investigation.info, cx);
+        let steps = found.narrowing.steps.len();
+        v_flex()
+            .id("search")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .child(self.render_summary(&found, &names, state, cx))
+            .child(
+                div()
+                    .id("flow")
+                    .flex_1()
+                    .flex_basis(flow::LEAST_HEIGHT)
+                    .min_h(flow::LEAST_HEIGHT)
+                    .overflow_x_scroll()
+                    .track_scroll(&self.steps_scrolled)
+                    .child(
+                        div()
+                            .size_full()
+                            .min_w(flow::least_width(steps))
+                            .child(self.render_flow(&found, &names, state, cx)),
+                    ),
+            )
+            .children(evidence)
             .into_any_element()
     }
 
@@ -201,6 +229,10 @@ impl Investigations {
             ),
         };
         let about = problem.clone().unwrap_or(about);
+        let again = looked_at.filter(|_| one.is_none()).and_then(|step| {
+            let investigation = state.investigation.as_ref()?;
+            self.render_again(narrowing.steps[step].test, investigation, cx)
+        });
         h_flex()
             .flex_none()
             .items_start()
@@ -221,6 +253,7 @@ impl Investigations {
                     )
                     .child(div().max_w(rems(38.)).text_color(palette.text).child(about)),
             )
+            .children(again)
             .child(
                 v_flex()
                     .flex_none()
@@ -487,6 +520,7 @@ impl Investigations {
         let What::Ask {
             text,
             frames: asked,
+            countdown,
             ..
         } = &entry.what
         else {
@@ -502,16 +536,22 @@ impl Investigations {
             ("Done", "Could not")
         };
         let tries = investigation.tries_at(number).count();
-        let test = investigation
-            .entries
-            .iter()
-            .find_map(|entry| match &entry.what {
-                What::Test { expects, of, why } if of.contains(&number) => Some((*expects, why)),
-                _ => None,
-            });
+        let test = investigation.test_of(number);
         let why = test.map(|(_, why)| why).filter(|why| !why.is_empty());
-        let why = why.map(|why| div().text_color(palette.text).child(why.clone()));
+        let why = why.map(|why| div().text_color(palette.text).child(why.to_owned()));
         let nothing_to_mark = test.is_some_and(|(expects, _)| expects == Expects::Quiet);
+        // Marking even one by hand is a choice to do the rest that way too.
+        let led = countdown.filter(|_| tries == 0);
+        let counting = state.counting.is_some_and(|it| it.ask == number);
+        let plan = led.filter(|_| !counting).map(|countdown| {
+            let plan = countdown::plan(countdown);
+            let by_hand = match nothing_to_mark {
+                true => "",
+                false => " To mark it yourself instead, hold M each time.",
+            };
+            let text = format!("{plan}. Press Start, and the app says when.{by_hand}");
+            div().text_color(palette.quiet).child(text)
+        });
         let frames = asked.iter().map(|frame| {
             mono(cx)
                 .text_color(palette.text)
@@ -546,7 +586,8 @@ impl Investigations {
                 ))
                 .children(words::why_not_sent(state, asked).map(|why| div().child(why)))
             })
-            .when(!permission && !nothing_to_mark, |this| {
+            .children(plan)
+            .when(!permission && !nothing_to_mark && led.is_none(), |this| {
                 this.child(
                     h_flex()
                         .gap_2()
@@ -569,7 +610,7 @@ impl Investigations {
                         }),
                 )
             })
-            .child(
+            .children((!counting).then(|| {
                 h_flex()
                     .flex_wrap()
                     .gap_2()
@@ -583,12 +624,21 @@ impl Investigations {
                             this.answer(number, false, window, cx);
                         },
                     )))
-                    .child(button(id("yes")).primary().label(yes).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.answer(number, true, window, cx);
-                        },
-                    ))),
-            )
+                    .child(match led {
+                        Some(_) => button(id("start"))
+                            .primary()
+                            .label("Start")
+                            .disabled(state.counting.is_some())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run(Command::StartCountdown { entry: number }, window, cx);
+                            })),
+                        None => button(id("yes")).primary().label(yes).on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.answer(number, true, window, cx);
+                            },
+                        )),
+                    })
+            }))
             .into_any_element()
     }
 
