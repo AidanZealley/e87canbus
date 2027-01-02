@@ -8,11 +8,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cancraft_core::can::Frame;
-use cancraft_engine::{Approved, Author, Command, Entry, EntryNumber, Investigation, State, What};
+use cancraft_engine::{
+    Approved, Author, Command, Entry, EntryNumber, Investigation, InvestigationInfo, State, What,
+};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
     v_flex,
@@ -24,10 +27,12 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rems,
 };
 
+use crate::bench::is_bench;
 use crate::known::Key;
 use crate::live::{Live, sentence};
 use crate::look::{self, Look as _, Palette, button};
 use crate::marking::Marking;
+use crate::module::ChooseAccess;
 use crate::problems::frames;
 use crate::shell::dot;
 
@@ -49,6 +54,12 @@ pub struct Investigations {
 pub struct OpenId(pub Key);
 
 impl EventEmitter<OpenId> for Investigations {}
+impl EventEmitter<ChooseAccess> for Investigations {}
+
+/// Whether the page lists saved ones, which is where each is played and stopped.
+pub fn lists_saved(state: &State) -> bool {
+    state.investigation.is_none()
+}
 
 impl Investigations {
     pub fn new(
@@ -174,52 +185,8 @@ impl Investigations {
     fn render_closed(&self, state: &State, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.palette();
         let ready = !text(&self.title, cx).is_empty();
-        let past = state.investigations.iter().map(|investigation| {
-            let folder = self
-                .project
-                .join("investigations")
-                .join(&investigation.name);
-            h_flex()
-                .min_h(px(58.))
-                .px_5()
-                .gap_4()
-                .border_b_1()
-                .border_color(palette.line)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_semibold()
-                                .child(investigation.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_color(palette.quiet)
-                                .child(investigation.goal.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_24()
-                        .text_color(palette.quiet)
-                        .child(words::day(investigation)),
-                )
-                .child(
-                    div()
-                        .w_16()
-                        .text_color(palette.text)
-                        .child(words::length(investigation)),
-                )
-                .child(
-                    button(SharedString::from(format!("show-{}", investigation.name)))
-                        .label("Show files")
-                        .on_click(move |_, _, cx| cx.reveal_path(&folder)),
-                )
-        });
+        let past = state.investigations.iter();
+        let past: Vec<_> = past.map(|it| self.render_past(it, state, cx)).collect();
         v_flex()
             .id("investigation-list")
             .size_full()
@@ -262,7 +229,116 @@ impl Investigations {
                             ),
                     ),
             )
+            .children((is_bench(state) && !past.is_empty()).then(|| self.render_playing(state, cx)))
             .children(past)
+            .into_any_element()
+    }
+
+    /// What playing one does, and where, before anyone does it.
+    fn render_playing(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let some_left_out = state.plays_on().len() < 2;
+        let choose = some_left_out.then(|| {
+            button("choose-access")
+                .label("Choose what may be sent")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ChooseAccess)))
+        });
+        h_flex()
+            .id("plays-on")
+            .test_support()
+            .min_h(look::TOOLBAR)
+            .px_5()
+            .py_2()
+            .gap_4()
+            .border_b_1()
+            .border_color(palette.line)
+            .text_color(palette.text)
+            .child(div().flex_1().min_w_0().child(words::plays_on(state)))
+            .children(choose)
+    }
+
+    /// One that has ended.
+    fn render_past(
+        &self,
+        investigation: &InvestigationInfo,
+        state: &State,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = cx.palette();
+        let name = investigation.name.clone();
+        let id = |control: &str| SharedString::from(format!("{control}-{name}"));
+        let folder = self.project.join("investigations").join(&name);
+        let playing = state.playing.as_ref();
+        let playing = playing.filter(|it| it.investigation == name);
+        let about = match playing {
+            Some(playing) => {
+                let length = words::length_us(investigation).filter(|it| *it > 0);
+                let bar = length.map(|length| {
+                    Progress::new(id("played"))
+                        .w(px(200.))
+                        .value(playing.position_us as f32 / length as f32 * 100.)
+                        .accessibility_label("How much has been played")
+                });
+                h_flex()
+                    .gap_3()
+                    .children(bar)
+                    // Its length is beside it already.
+                    .child(words::minutes(playing.position_us))
+            }
+            None => div().truncate().child(investigation.goal.clone()),
+        };
+        let play = match playing {
+            Some(_) => Some(button(id("stop")).label("Stop").on_click(
+                cx.listener(|this, _, window, cx| this.run(Command::StopPlaying, window, cx)),
+            )),
+            None => is_bench(state).then(|| {
+                let investigation = name.clone();
+                button(id("play"))
+                    .label("Play")
+                    .disabled(state.plays_on().is_empty())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let investigation = investigation.clone();
+                        this.run(Command::Play { investigation }, window, cx);
+                    }))
+            }),
+        };
+        h_flex()
+            .min_h(px(58.))
+            .px_5()
+            .gap_4()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_semibold()
+                            .child(investigation.title.clone()),
+                    )
+                    .child(about.text_color(palette.quiet)),
+            )
+            .child(
+                div()
+                    .w_24()
+                    .text_color(palette.quiet)
+                    .child(words::day(investigation)),
+            )
+            .child(
+                div()
+                    .w_16()
+                    .text_color(palette.text)
+                    .child(words::length(investigation)),
+            )
+            // One width for both, so the columns stay put when it changes.
+            .children(play.map(|play| play.w(px(46.))))
+            .child(
+                button(id("show"))
+                    .label("Show files")
+                    .on_click(move |_, _, cx| cx.reveal_path(&folder)),
+            )
             .into_any_element()
     }
 

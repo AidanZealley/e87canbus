@@ -188,6 +188,14 @@ impl State {
         own.map_or(Access::Listen, |it| it.access)
     }
 
+    /// The buses a recording would be played on, as they allow this engine the car's ids.
+    pub fn plays_on(&self) -> BTreeSet<Bus> {
+        let buses = Bus::ALL.into_iter();
+        buses
+            .filter(|bus| self.own_access(*bus) == Access::Car)
+            .collect()
+    }
+
     /// Whether the hub would pass this on if this engine sent it.
     pub fn may_send(&self, bus: Bus, id: CanId) -> bool {
         self.own_access(bus).permits(id)

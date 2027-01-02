@@ -20,10 +20,11 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 
 | State | Owner | Notes |
 |---|---|---|
-| A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
+| A module's settings | The module | The app reads them, edits a draft and writes it back. None are saved on the laptop |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
 | Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
+| What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
 | `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
 
@@ -92,9 +93,10 @@ An agent's repeating frames are part of their approvals. The engine compares wha
 repeating with what it last told the hub after everything it does, so ending an approval, an
 investigation or access always ends the repeat. So does another computer taking the bus.
 
-Only one of them speaks for the car at a time. A person and an agent cannot repeat the same message,
-and whoever started first keeps it. Playing a recording ends every repeat of the car's ids, and none
-can start until it is over. Our modules' own ids are never played, so those can still be repeated.
+The app's Bench page is how a person repeats frames. Only one of them speaks for the car at a time.
+A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
+recording ends every repeat of the car's ids, and none can start until it is over. Our modules' own
+ids are never played, so those can still be repeated.
 
 ## Module ids on K-CAN
 

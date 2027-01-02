@@ -166,6 +166,17 @@ With a second board running the steering bench build:
 7. Unplug the steering module. After a few seconds the button pad shows a CAN bus problem, and a press
    flashes red. Plug it in again, allow its messages again, and both recover.
 
+**Does the steering follow a road speed?** Without a car it hears none, so it asks for no current. A
+bench hub can join the same bus through its K-CAN connector. Keep two terminators on in total.
+
+1. In the app, allow the car's messages on K-CAN, which the Bench page leads to. Press **Start** there
+   and choose a speed.
+2. The steering module's page should show that speed, and its "No road speed" fault should clear. With
+   a curve chosen, the current it asks for should fall as the speed rises.
+3. Press **Jump to 0** from a high speed. The fault should come back and stay until the speed is back
+   up, or until you stop for a few seconds and start again. No car can slow down that fast, so it must
+   not be believed.
+
 With an oscilloscope or a third device, also check that a board at `listen` leaves the bus completely
 quiet, including while it starts. That is what makes it safe to connect to the car.
 
