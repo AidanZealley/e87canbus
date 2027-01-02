@@ -37,6 +37,11 @@ How to find what a button does:
   cancraft message save < message.toml            add it to the known messages
   cancraft end
 
+Something that turns or moves, such as the steering wheel, is found by what follows it:
+  cancraft ask \"Turn the steering wheel\" --expect follow --between \"Half a turn left\" \
+      \"Half a turn right\" --from-middle --seconds 20
+  cancraft ask \"Set the fan\" --expect follow --settings 1,4,2,6,3 --seconds 4
+
 To go through an old recording with the person, or alone: cancraft reopen NAME, then log and narrow.
 
 Ids are written bus:id, such as kcan:0x316. Frames are bus:id#data, such as kcan:711#0322F197.
@@ -106,12 +111,35 @@ pub enum Action {
         #[arg(long, default_value = "", requires = "expect")]
         why: String,
         /// Lead them through it: the app counts down, says when to start and stop, and marks each
-        /// try. They press Start when they are ready. This is how long one try lasts.
+        /// try. They press Start when they are ready. This is how long one try lasts, or one
+        /// setting.
         #[arg(long, conflicts_with = "send")]
         seconds: Option<f64>,
         /// How many tries the countdown has.
         #[arg(long, default_value_t = 1, requires = "seconds")]
         times: u32,
+        /// Show a target that goes slowly to and fro between these two, which they keep up with.
+        /// Name them as the person would, such as "Released" and "Halfway down".
+        #[arg(
+            long,
+            num_args = 2,
+            value_names = ["LOW", "HIGH"],
+            requires = "seconds",
+            conflicts_with_all = ["times", "settings"]
+        )]
+        between: Vec<String>,
+        /// It rests in the middle, as a steering wheel does, and goes both ways.
+        #[arg(long, requires = "between")]
+        from_middle: bool,
+        /// Have them go to each of these numbered settings in turn.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            allow_negative_numbers = true,
+            requires = "seconds",
+            conflicts_with = "times"
+        )]
+        settings: Vec<i32>,
         /// Ask whether you may send this frame. Repeat it for several.
         #[arg(long, value_name = "FRAME", conflicts_with = "expect")]
         send: Vec<FrameArg>,
@@ -248,6 +276,8 @@ pub enum Expect {
     Change,
     /// It never changes, because this is something else.
     NoChange,
+    /// A number in it goes where --between or --settings leads the person.
+    Follow,
 }
 
 impl From<Expect> for Expects {
@@ -256,6 +286,7 @@ impl From<Expect> for Expects {
             Expect::Quiet => Self::Quiet,
             Expect::Change => Self::Change,
             Expect::NoChange => Self::NoChange,
+            Expect::Follow => Self::Follow,
         }
     }
 }

@@ -380,7 +380,7 @@ fn led(times: u32) -> Command {
         frames: vec![],
         expects: Some(Expects::Change),
         why: "It should change every time".into(),
-        countdown: Some(Countdown {
+        countdown: Some(Countdown::Hold {
             times,
             hold_ms: 500,
         }),

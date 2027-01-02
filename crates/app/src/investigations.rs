@@ -7,6 +7,7 @@ mod evidence;
 mod flow;
 mod hunt;
 mod open;
+mod target;
 pub mod words;
 
 use std::collections::BTreeMap;

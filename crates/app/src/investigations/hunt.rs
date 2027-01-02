@@ -24,6 +24,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 const AROUND_US: u64 = 3_000_000;
 /// More rows than this are only counted.
 const ROWS: usize = 24;
+/// How closely the path that led somebody is drawn.
+const LED_EVERY_US: usize = 100_000;
 /// The most changes drawn in one row. More would only be a solid block.
 const POINTS: u64 = 400;
 
@@ -68,6 +70,8 @@ pub struct Evidence {
     pub between: Range<u64>,
     /// How much of that has been recorded.
     pub heard_us: u64,
+    /// Where the person was led in that time, from 0 for the low end to 1.
+    pub led: Vec<Vec<(u64, f32)>>,
     pub rows: Vec<Row>,
     /// How many more rows there would be.
     pub more: usize,
@@ -78,6 +82,8 @@ pub struct Row {
     pub key: Key,
     /// When its value changed, and to what, from 0 for its lowest to 1.
     pub points: Vec<(u64, f32)>,
+    /// Its value goes down where the person was led up.
+    pub other_way: bool,
 }
 
 impl Hunt {
@@ -237,6 +243,7 @@ fn evidence(
         return Evidence {
             step: None,
             heard_us: between.end,
+            led: led(&narrowing.steps, investigation),
             rows: id
                 .map(|id| row(history, id, &between))
                 .into_iter()
@@ -257,23 +264,29 @@ fn evidence(
     };
     let between = match step.expects {
         Expects::Quiet => from_us..until_us,
-        Expects::Change | Expects::NoChange => {
+        Expects::Change | Expects::NoChange | Expects::Follow => {
             from_us.saturating_sub(AROUND_US)..until_us + AROUND_US
         }
     };
     let came_in = narrowing.ids.iter().filter(|id| has_reached(id, place));
     let mut came_in: Vec<&Narrowed> = came_in.collect();
-    came_in.sort_by_key(|id| match step.expects {
-        // What changes by itself is what this step shows.
-        Expects::Quiet => (false, !id.restless),
-        Expects::Change | Expects::NoChange => {
-            (id.out.is_some_and(|out| out.step == place), id.restless)
+    came_in.sort_by_key(|id| {
+        let here = id.out.is_some_and(|out| out.step == place);
+        match step.expects {
+            // What changes by itself is what this step shows.
+            Expects::Quiet => (false, !id.restless, 0),
+            Expects::Change | Expects::NoChange => (here, id.restless, 0),
+            Expects::Follow => {
+                let like = id.dial.as_ref().map_or(0., |dial| dial.like.abs());
+                (here, false, -(like * 1000.) as i32)
+            }
         }
     });
     let more = came_in.len().saturating_sub(ROWS);
     came_in.truncate(ROWS);
     Evidence {
         step: Some(place),
+        led: led(&[step], investigation),
         rows: came_in
             .iter()
             .map(|id| row(history, id, &between))
@@ -289,17 +302,58 @@ pub fn has_reached(id: &Narrowed, step: usize) -> bool {
     id.out.is_none_or(|out| out.step >= step)
 }
 
-/// Draws the bits that matter or, when none do, all of them, to show why they do not.
+/// The paths of those steps that led along one.
+fn led(steps: &[Step], investigation: &Investigation) -> Vec<Vec<(u64, f32)>> {
+    let led = steps.iter().filter(|step| step.expects == Expects::Follow);
+    led.filter_map(|step| {
+        let (plan, when) = (investigation.led_by(step.marker?)?, step.when?);
+        let moments = (when.from_us..=when.until_us).step_by(LED_EVERY_US);
+        let places = moments.filter_map(|at_us| {
+            let place = plan.target((at_us - when.from_us) as i64)?;
+            Some((at_us, place))
+        });
+        Some(heights(places.collect()))
+    })
+    .collect()
+}
+
+/// From 0 for the lowest to 1 for the highest.
+fn heights(values: Vec<(u64, f64)>) -> Vec<(u64, f32)> {
+    let all = values.iter().map(|(_, value)| *value);
+    let low = all.clone().fold(f64::INFINITY, f64::min);
+    let span = (all.fold(f64::NEG_INFINITY, f64::max) - low).max(f64::MIN_POSITIVE);
+    let height = |(at_us, value)| (at_us, ((value - low) / span) as f32);
+    values.into_iter().map(height).collect()
+}
+
+/// Draws the number that followed, or else the bits that matter or, when none do, all of them, to
+/// show why they do not. Bits are no number, so each of their values is only a step above the last.
 fn row(history: &History, id: &Narrowed, between: &Range<u64>) -> Row {
-    let mask = if id.mask == 0 { u64::MAX } else { id.mask };
+    let dial = id.dial.as_ref();
+    let mask = match dial {
+        Some(dial) => dial.mask,
+        None if id.mask == 0 => u64::MAX,
+        None => id.mask,
+    };
     let values = history.values(id.bus, id.id, mask, between.clone());
-    let heights: BTreeSet<u64> = values.iter().map(|(_, value)| *value).collect();
-    let heights: Vec<u64> = heights.into_iter().collect();
-    let most = heights.len().saturating_sub(1).max(1) as f32;
+    let values = match dial {
+        Some(dial) => {
+            let read = values
+                .iter()
+                .map(|(at_us, bits)| (*at_us, dial.read(*bits)));
+            heights(read.collect())
+        }
+        None => {
+            let all: BTreeSet<u64> = values.iter().map(|(_, value)| *value).collect();
+            let all: Vec<u64> = all.into_iter().collect();
+            let step =
+                |(at_us, value): &(u64, u64)| (*at_us, all.partition_point(|it| it < value) as f64);
+            heights(values.iter().map(step).collect())
+        }
+    };
     let apart = (between.end - between.start) / POINTS;
     let mut points: Vec<(u64, f32)> = Vec::new();
-    for (at_us, value) in values {
-        let height = heights.partition_point(|it| *it < value) as f32 / most;
+    for (at_us, height) in values {
         let crowded = points.len() > POINTS as usize / 2;
         match points.last_mut() {
             // The last of several that would share a pixel is where it ends up.
@@ -310,5 +364,6 @@ fn row(history: &History, id: &Narrowed, between: &Range<u64>) -> Row {
     Row {
         key: (id.bus, id.id),
         points,
+        other_way: dial.is_some_and(|dial| dial.like < 0.),
     }
 }

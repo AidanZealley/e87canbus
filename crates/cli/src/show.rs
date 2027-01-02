@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
-use cancraft_core::catalogue::{Message, Messages};
+use cancraft_core::catalogue::{ByteOrder, Message, Messages};
 use cancraft_engine::compare::{Change, Comparison, Step, Try};
-use cancraft_engine::narrow::{Expects, Narrowing};
+use cancraft_engine::narrow::{self, Expects, Narrowing};
 use cancraft_engine::{
-    Author, Connection, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, State, Trace,
-    TraceRow, What, now_us,
+    Author, Connection, Countdown, Dial, Entry, EntryNumber, Investigation, InvestigationInfo,
+    Lasted, State, Trace, TraceRow, What, now_us,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -259,11 +259,7 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
             countdown,
             answer,
         } => {
-            let countdown = countdown.map(|plan| {
-                let hold = seconds(u64::from(plan.hold_ms) * 1000);
-                format!(" ({} times {hold}, by countdown)", plan.times)
-            });
-            let countdown = countdown.unwrap_or_default();
+            let countdown = countdown.as_ref().map(led).unwrap_or_default();
             let frames: String = frames
                 .iter()
                 .map(|it| format!(" {}:{}#{}", it.bus, it.id, it.data))
@@ -280,6 +276,21 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
     };
     let at = when(entry.at_us, investigation);
     format!("{} {at} {by} {}", entry.number, what.trim_end())
+}
+
+/// How the app leads the person through a request.
+fn led(plan: &Countdown) -> String {
+    let long = seconds(plan.try_us());
+    match plan {
+        Countdown::Hold { times, .. } => format!(" ({times} times {long}, by countdown)"),
+        Countdown::Follow { low, high, .. } => {
+            format!(" (following a target between \"{low}\" and \"{high}\" for {long})")
+        }
+        Countdown::Settings { settings, .. } => {
+            let settings: Vec<_> = settings.iter().map(i32::to_string).collect();
+            format!(" (settings {} in {long})", settings.join(", "))
+        }
+    }
 }
 
 fn seconds(us: u64) -> String {
@@ -383,11 +394,24 @@ pub fn narrowing(narrowing: &Narrowing, messages: &Messages) {
             step.test, step.number
         );
     }
-    if narrowing.quiet_us < 10_000_000 {
+    // A number that follows a target does so however noisy it is.
+    let by_bits = |step: &narrow::Step| step.expects != Expects::Follow;
+    if narrowing.steps.iter().any(by_bits) && narrowing.quiet_us < 10_000_000 {
         println!("Too little quiet time to recognise noise. Ask for 15 s with nothing touched.");
     }
-    let changes = narrowing.ids.iter().filter_map(|id| id.change.as_ref());
-    let mut changes: Vec<&Change> = changes.collect();
+    let dials = narrowing.ids.iter();
+    let dials = dials.filter_map(|id| Some((id.bus, id.id, id.dial.as_ref()?)));
+    let mut dials: Vec<(Bus, CanId, &Dial)> = dials.collect();
+    dials.sort_by(|a, b| b.2.like.abs().total_cmp(&a.2.like.abs()));
+    for (bus, id, dial) in dials.iter().take(FEW) {
+        print_dial(*bus, *id, dial, messages);
+    }
+    if dials.len() > FEW {
+        println!("And {} more.", dials.len() - FEW);
+    }
+    // Single bits say nothing more about one that is known to be a number.
+    let changes = narrowing.ids.iter().filter(|id| id.dial.is_none());
+    let mut changes: Vec<&Change> = changes.filter_map(|id| id.change.as_ref()).collect();
     changes.sort_by_key(|change| change.elsewhere);
     for change in changes.iter().take(FEW) {
         print_change(change, messages);
@@ -397,11 +421,37 @@ pub fn narrowing(narrowing: &Narrowing, messages: &Messages) {
     }
 }
 
+fn print_dial(bus: Bus, id: CanId, dial: &Dial, messages: &Messages) {
+    let name = messages
+        .get(bus, id)
+        .map_or("unknown", |message| &message.name);
+    let way = match dial.like < 0. {
+        true => ", the other way round",
+        false => "",
+    };
+    println!(
+        "{} {name} ({:.0}% alike{way}, {:.1} s behind)",
+        IdArg(bus, id),
+        (dial.like.abs() * 100.).floor(),
+        dial.late_ms as f64 / 1000.
+    );
+    let signal = &dial.signal;
+    let order = match signal.order {
+        ByteOrder::Little => "little",
+        ByteOrder::Big => "big",
+    };
+    println!(
+        "    signal: start = {}, length = {}, order = \"{order}\", signed = {}",
+        signal.start, signal.length, signal.signed
+    );
+}
+
 fn expected(expects: Expects) -> &'static str {
     match expects {
         Expects::Quiet => "quiet",
         Expects::Change => "change",
         Expects::NoChange => "no change",
+        Expects::Follow => "follow",
     }
 }
 

@@ -16,9 +16,10 @@ use gpui_kit::{
 };
 
 use super::Investigations;
+use super::target::target;
 use crate::look::{self, Look as _, between, button};
 
-/// Sounds as each try starts and ends. Dropping it is silence.
+/// Sounds as each try starts and ends, and at each new setting. Dropping it is silence.
 pub(super) fn sound(
     plan: Countdown,
     counting: Counting,
@@ -26,12 +27,21 @@ pub(super) fn sound(
     cx: &mut Context<Investigations>,
 ) -> Task<()> {
     cx.spawn_in(window, async move |_, cx| {
-        let mut before = Doing::GetReady;
-        while let Some(Cue { doing, left_us, .. }) = plan.cue(counting.started_us, now_us()) {
-            if doing != before && doing != Doing::GetReady {
+        let mut before = (Doing::GetReady, None);
+        while let Some(cue) = plan.cue(counting.started_us, now_us()) {
+            let (setting, left_us) = match &plan {
+                Countdown::Settings { each_ms, .. } if cue.doing == Doing::Now => {
+                    let each_us = u64::from(*each_ms) * 1000;
+                    // The last moment of a setting belongs to it, and the next one is a whole one.
+                    (plan.target(cue.into_us), (cue.left_us - 1) % each_us + 1)
+                }
+                _ => (None, cue.left_us),
+            };
+            let now = (cue.doing, setting);
+            if now != before && cue.doing != Doing::GetReady {
                 let _ = cx.update(|window, _| window.play_system_bell());
             }
-            before = doing;
+            before = now;
             let left = Duration::from_micros(left_us);
             cx.background_executor().timer(left).await;
         }
@@ -39,21 +49,35 @@ pub(super) fn sound(
 }
 
 /// `3 times, 2 s each`.
-pub(super) fn plan(countdown: Countdown) -> String {
-    let seconds = f64::from(countdown.hold_ms) / 1000.;
-    match countdown.times {
-        1 => format!("Once, for {seconds} s"),
-        times => format!("{times} times, {seconds} s each"),
+pub(super) fn plan(countdown: &Countdown) -> String {
+    match countdown {
+        Countdown::Hold { times: 1, hold_ms } => {
+            format!("Once, for {} s", f64::from(*hold_ms) / 1000.)
+        }
+        Countdown::Hold { times, hold_ms } => {
+            format!("{times} times, {} s each", f64::from(*hold_ms) / 1000.)
+        }
+        Countdown::Follow { seconds, .. } => {
+            format!("Keep up with a target on the screen for {seconds} s, as well as you can")
+        }
+        Countdown::Settings { settings, each_ms } => {
+            let settings: Vec<String> = settings.iter().map(i32::to_string).collect();
+            let seconds = f64::from(*each_ms) / 1000.;
+            format!("Go to {}, {seconds} s each", settings.join(", "))
+        }
     }
 }
 
-fn word(doing: Doing, expects: Option<Expects>) -> &'static str {
-    match (doing, expects) {
+fn word(doing: Doing, plan: &Countdown, expects: Option<Expects>) -> &'static str {
+    match (doing, plan) {
+        (Doing::GetReady, Countdown::Settings { .. }) => "Start at",
         (Doing::GetReady, _) => "Get ready",
-        (Doing::Hold, Some(Expects::Quiet)) => "Touch nothing",
-        (Doing::Hold, _) => "Hold",
-        (Doing::LetGo, Some(Expects::Quiet)) => "Done",
-        (Doing::LetGo, _) => "Let go",
+        (Doing::Now, Countdown::Follow { .. }) => "Follow",
+        (Doing::Now, Countdown::Settings { .. }) => "Set it to",
+        (Doing::Now, Countdown::Hold { .. }) if expects == Some(Expects::Quiet) => "Touch nothing",
+        (Doing::Now, Countdown::Hold { .. }) => "Hold",
+        (Doing::LetGo, Countdown::Hold { .. }) if expects != Some(Expects::Quiet) => "Let go",
+        (Doing::LetGo, _) => "Done",
     }
 }
 
@@ -67,6 +91,7 @@ impl Investigations {
         self.counting = state.counting;
         self.sound = state.counting.and_then(|counting| {
             let plan = state.investigation.as_ref()?.countdown(counting.ask)?;
+            let plan = plan.clone();
             let here = window.is_window_active();
             here.then(|| sound(plan, counting, window, cx))
         });
@@ -90,20 +115,63 @@ impl Investigations {
             doing,
             number,
             left_us,
+            into_us,
         } = plan.cue(counting.started_us, now_us())?;
         let palette = cx.palette();
-        let now = doing == Doing::Hold;
-        let hold_us = u64::from(plan.hold_ms) * 1000;
+        let now = doing == Doing::Now;
         let left = match doing {
             Doing::GetReady => 0.,
-            Doing::Hold => left_us as f32 / hold_us as f32,
+            Doing::Now => left_us as f32 / plan.try_us() as f32,
             Doing::LetGo => 0.,
         };
-        let seconds = match doing {
-            Doing::GetReady | Doing::Hold => left_us.div_ceil(1_000_000).to_string(),
-            Doing::LetGo => String::new(),
+        let figure = match (doing, plan) {
+            (Doing::LetGo, _) => String::new(),
+            (_, Countdown::Settings { .. }) => plan
+                .target(into_us)
+                .map_or_else(String::new, |setting| setting.to_string()),
+            _ => left_us.div_ceil(1_000_000).to_string(),
         };
-        let tries = (1..=plan.times).map(|this| {
+        let figure = div()
+            .h(px(120.))
+            .text_size(px(112.))
+            .line_height(px(120.))
+            .font_semibold()
+            .text_color(if now { palette.ink } else { palette.quiet })
+            .child(figure);
+        let (figure, soon) = match plan {
+            Countdown::Follow {
+                low,
+                high,
+                from_middle,
+                ..
+            } => {
+                let target = target(plan, low, high, *from_middle, into_us, palette);
+                let soon = (doing == Doing::GetReady)
+                    .then(|| format!("Starts in {}", left_us.div_ceil(1_000_000)));
+                (target, soon.or(Some(String::new())))
+            }
+            Countdown::Settings { each_ms, .. } => {
+                let next = plan.target(into_us + i64::from(*each_ms) * 1000);
+                let here = plan.target(into_us);
+                let soon = match doing {
+                    Doing::GetReady => format!("Begins in {}", left_us.div_ceil(1_000_000)),
+                    Doing::Now if next != here => {
+                        next.map_or_else(String::new, |next| format!("{next} is next"))
+                    }
+                    Doing::Now | Doing::LetGo => String::new(),
+                };
+                (figure.into_any_element(), Some(soon))
+            }
+            Countdown::Hold { .. } => (figure.into_any_element(), None),
+        };
+        let soon = soon.map(|soon| {
+            div()
+                .h(px(20.))
+                .text_size(look::TITLE)
+                .text_color(palette.quiet)
+                .child(soon)
+        });
+        let tries = (1..=plan.times()).map(|this| {
             let done = this < number || (this == number && doing == Doing::LetGo);
             div().size(px(10.)).rounded_full().map(|dot| match done {
                 true => dot.bg(palette.ink),
@@ -113,7 +181,7 @@ impl Investigations {
                 }),
             })
         });
-        let several = plan.times > 1;
+        let several = plan.times() > 1;
         let countdown = v_flex()
             .id("countdown")
             .test_support()
@@ -141,17 +209,10 @@ impl Investigations {
                     .line_height(px(72.))
                     .font_semibold()
                     .whitespace_nowrap()
-                    .child(word(doing, expects)),
+                    .child(word(doing, plan, expects)),
             )
-            .child(
-                div()
-                    .h(px(120.))
-                    .text_size(px(112.))
-                    .line_height(px(120.))
-                    .font_semibold()
-                    .text_color(if now { palette.ink } else { palette.quiet })
-                    .child(seconds),
-            )
+            .child(figure)
+            .children(soon)
             .child(
                 div()
                     .w(px(320.))
@@ -171,7 +232,7 @@ impl Investigations {
                 h_flex()
                     .gap_3()
                     .children(tries)
-                    .child(format!("{number} of {}", plan.times))
+                    .child(format!("{number} of {}", plan.times()))
             }))
             .child(
                 button("stop-countdown")

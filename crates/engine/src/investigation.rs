@@ -335,13 +335,23 @@ impl Investigation {
     }
 
     /// The plan of a request that is waiting to be done.
-    pub fn countdown(&self, request: EntryNumber) -> Option<Countdown> {
-        match self.entry(request)?.what {
+    pub fn countdown(&self, request: EntryNumber) -> Option<&Countdown> {
+        match &self.entry(request)?.what {
             What::Ask {
                 countdown,
                 answer: None,
                 ..
-            } => countdown,
+            } => countdown.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// What led the person while a marker was made, or will lead them through a request. `None`
+    /// when nothing said where anything should be.
+    pub fn led_by(&self, number: EntryNumber) -> Option<&Countdown> {
+        match &self.entry(number)?.what {
+            What::Marker { ask, .. } => self.led_by((*ask)?),
+            What::Ask { countdown, .. } => countdown.as_ref().filter(|plan| plan.leads()),
             _ => None,
         }
     }
@@ -351,6 +361,7 @@ impl Investigation {
         let Counting { ask, started_us } = counting;
         let plan = self
             .countdown(ask)
+            .cloned()
             .ok_or_else(|| format!("request {ask} has no countdown to finish"))?;
         for (index, Try { from_us, until_us }) in plan.tries(started_us).enumerate() {
             let marker = What::Marker {
@@ -392,7 +403,7 @@ impl Investigation {
                 What::Ask {
                     text: text.clone(),
                     frames: Vec::new(),
-                    countdown: *countdown,
+                    countdown: countdown.clone(),
                     answer: None,
                 }
             }
@@ -421,6 +432,11 @@ impl Investigation {
                 Some(What::Marker { .. }) => {}
                 Some(What::Ask { frames, .. }) if frames.is_empty() => {}
                 _ => return Err(format!("entry {number} is not something that was tried")),
+            }
+            if expects == Expects::Follow && self.led_by(number).is_none() {
+                return Err(format!(
+                    "nothing in entry {number} was there to be followed"
+                ));
             }
             let another = self
                 .entries
@@ -452,8 +468,12 @@ impl Investigation {
         number
     }
 
+    /// Whether a marker can be made by hand for this.
     pub(crate) fn check_ask(&self, number: EntryNumber) -> Result<(), String> {
         match self.entry(number).map(|entry| &entry.what) {
+            Some(What::Ask { .. }) if self.led_by(number).is_some() => Err(format!(
+                "request {number} has a target to follow, so only its countdown can mark it"
+            )),
             Some(What::Ask { .. }) => Ok(()),
             _ => Err(format!("entry {number} is not a request")),
         }
