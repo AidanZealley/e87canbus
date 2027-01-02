@@ -7,6 +7,7 @@ pub mod action;
 pub mod can;
 pub mod candump;
 pub mod catalogue;
+pub mod fake_car;
 pub mod hub;
 pub mod module;
 pub mod pretend;

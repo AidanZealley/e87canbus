@@ -60,7 +60,8 @@ impl Car {
                 };
                 for id in 0..20_u16 {
                     let counter = (step % 15) as u8;
-                    let wander = ((step as f64 / 70.0 + f64::from(id)).sin() * 90.0) as i8 as u8;
+                    // Quick, so that no bit of it can turn over just once at every press.
+                    let wander = ((step as f64 / 8.0 + f64::from(id)).sin() * 90.0) as i8 as u8;
                     let sum = counter ^ wander ^ id as u8;
                     send(
                         Bus::ALL[usize::from(id % 3)],
