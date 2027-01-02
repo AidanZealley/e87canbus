@@ -97,6 +97,32 @@ async fn playing_ends_when_told_to_and_with_its_access() {
 }
 
 #[tokio::test]
+async fn playing_ends_when_another_laptop_takes_the_bus() {
+    let address = hub().await;
+    let engine = connected_in(&folder_with_a_recording(), &address).await;
+    let other = connected_in(&project_folder(), &address).await;
+    let mine = |engine: &Engine| {
+        engine
+            .state()
+            .borrow()
+            .may_send(Bus::Kcan, CanId::new(0x5F0))
+    };
+    engine.run(access(Access::Car)).await.unwrap();
+    until(&engine, |_| mine(&engine)).await;
+    engine.run(play()).await.unwrap();
+
+    other.run(access(Access::Listen)).await.unwrap();
+    other.run(access(Access::Car)).await.unwrap();
+    until(&other, |_| mine(&other)).await;
+    until(&engine, |state| {
+        state.access(Bus::Kcan) == Access::Car && state.playing.is_none()
+    })
+    .await;
+    let refused = engine.run(play()).await;
+    assert!(matches!(refused, Err(CommandError::Failed(_))));
+}
+
+#[tokio::test]
 async fn only_a_person_plays_and_never_to_a_car() {
     let root = folder_with_a_recording();
     let engine = ready(&root).await;

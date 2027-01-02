@@ -11,10 +11,21 @@ use cancraft_core::module::{Announcement, Definition, Encoding, Kind, REVISIONS,
 const SAVED_ACCESS: u16 = uds::SAVED + uds::ACCESS;
 
 /// What the readings show. The simulated car decides it.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct Surroundings {
-    pub kph: f64,
+    /// None when nothing on K-CAN says.
+    pub kph: Option<f64>,
     pub seconds: f64,
+}
+
+/// Standing still.
+impl Default for Surroundings {
+    fn default() -> Self {
+        Self {
+            kph: Some(0.0),
+            seconds: 0.0,
+        }
+    }
 }
 
 /// Stored as the bytes that travel, as the firmware does.
@@ -55,8 +66,8 @@ impl SimulatedModule {
     }
 
     /// Once a second, like the real thing. Nothing while it may not send.
-    pub fn announce(&mut self) -> Option<(CanId, Payload)> {
-        let announcement = self.announcement();
+    pub fn announce(&mut self, around: Surroundings) -> Option<(CanId, Payload)> {
+        let announcement = self.announcement(around);
         self.counter = self.counter.checked_add(1).unwrap_or(1);
         let may_send = self.in_use.access >= Access::Modules;
         may_send.then(|| {
@@ -140,7 +151,7 @@ impl SimulatedModule {
             return Ok(value.clone());
         }
         Ok(match id {
-            uds::IDENTITY => self.announcement().encode().into(),
+            uds::IDENTITY => self.announcement(around).encode().into(),
             uds::MODULE_KEY => self.definition.key.clone().into(),
             uds::SERIAL_NUMBER => b"SIMULATED".into(),
             uds::NODE => vec![self.definition.node.number()],
@@ -151,7 +162,7 @@ impl SimulatedModule {
                 let value = match reading.key.as_str() {
                     "uptime" => around.seconds - self.started,
                     "supply" => 13.8,
-                    "speed" => around.kph,
+                    "speed" => around.kph.unwrap_or_default(),
                     "target" | "measured" => self.milliamps(around.kph),
                     _ => 0.0,
                 };
@@ -189,7 +200,9 @@ impl SimulatedModule {
         Ok(())
     }
 
-    fn milliamps(&self, kph: f64) -> f64 {
+    /// None at all without a road speed, as in the firmware.
+    fn milliamps(&self, kph: Option<f64>) -> f64 {
+        let Some(kph) = kph else { return 0.0 };
         let value = |id| {
             let bytes = self.in_use.values.get(&id)?;
             self.definition.setting(id)?.kind.decode(bytes).ok()
@@ -203,14 +216,16 @@ impl SimulatedModule {
         }
     }
 
-    fn announcement(&self) -> Announcement {
+    fn announcement(&self, around: Surroundings) -> Announcement {
+        let mut faults = self.definition.faults.iter();
+        let no_speed = faults.find(|it| it.key == "speed" && around.kph.is_none());
         Announcement {
             module_type: self.definition.module_type,
             version: Version(0, 1, 0),
             access: self.in_use.access,
             unsaved: self.in_use != self.saved,
             revision: self.revision,
-            faults: 0,
+            faults: no_speed.map_or(0, |it| 1 << it.bit),
             counter: self.counter,
         }
     }
@@ -331,10 +346,10 @@ mod tests {
         ask(&mut module, &[0x2E, 0x01, 0x00, 1]);
         ask(&mut module, &[0x31, 0x01, 0x02, 0x01]);
         ask(&mut module, &[0x2E, 0x01, 0x00, 3]);
-        assert!(module.announcement().unsaved);
+        assert!(module.announcement(Surroundings::default()).unsaved);
         ask(&mut module, &[0x11, 0x01]);
         assert_eq!(ask(&mut module, &active), [0x62, 0x01, 0x00, 1]);
-        assert!(!module.announcement().unsaved);
+        assert!(!module.announcement(Surroundings::default()).unsaved);
     }
 
     #[test]
@@ -351,9 +366,9 @@ mod tests {
     #[test]
     fn a_silent_module_says_nothing() {
         let mut module = steering();
-        assert!(module.announce().is_some());
+        assert!(module.announce(Surroundings::default()).is_some());
         ask(&mut module, &[0x2E, 0x00, 0x01, 0]);
-        assert!(module.announce().is_none());
+        assert!(module.announce(Surroundings::default()).is_none());
         let request = CanId::new(0x712);
         let heard = module.hear(request, &[3, 0x22, 0xF1, 0x01], Surroundings::default());
         assert!(heard.is_empty());
@@ -363,7 +378,7 @@ mod tests {
     fn a_button_can_choose_the_curve() {
         let mut module = steering();
         module.hear(CanId::new(0x732), &[1, 1], Surroundings::default());
-        assert_eq!(module.announcement().revision, 1);
+        assert_eq!(module.announcement(Surroundings::default()).revision, 1);
         assert_eq!(ask(&mut module, &[0x22, 0x01, 0x00]), [0x62, 0x01, 0x00, 1]);
         assert_eq!(
             ask(&mut module, &[0x22, 0x03, 0x01]),

@@ -89,7 +89,7 @@ agent may read a module but not change it.
 
 An agent's repeating frames are part of their approvals. The engine compares what should be repeating
 with what it last told the hub after everything it does, so ending an approval, a session or access
-always ends the repeat.
+always ends the repeat. So does another computer taking the bus.
 
 ## Module ids on K-CAN
 

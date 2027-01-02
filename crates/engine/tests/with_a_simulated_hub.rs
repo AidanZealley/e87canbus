@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId};
 use cancraft_core::catalogue::{Confidence, Message, Messages};
+use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::module::{Node, Value};
 use cancraft_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project, State};
-use common::{bus, connected, engine, frame, hub, project_folder, until};
+use common::{bench, bus, connected, engine, frame, hub, project_folder, until};
 use tokio::time::timeout;
 
 async fn refusal(engine: &Engine, command: Command) -> String {
@@ -299,4 +300,51 @@ async fn known_messages_are_saved_as_they_change() {
             .get(message.bus, message.id),
         Some(&message)
     );
+}
+
+/// As on a real bench, where someone has to pretend to be the car.
+#[tokio::test]
+async fn a_bench_has_modules_and_no_car() {
+    let engine = connected(&bench().await).await;
+    let steering = ModuleAddress::Can(Node::new(2));
+    let faults = |state: &State| Some(state.modules.get(&steering)?.announcement()?.faults);
+    until(&engine, |state| faults(state) == Some(1)).await;
+    let state = engine.state().borrow().clone();
+    let all = [Bus::Kcan, Bus::Ptcan, Bus::Fcan];
+    assert!(all.iter().all(|it| state.access(*it) == Access::Listen));
+    let speed = CanId::new(0x1A0);
+    assert!(
+        !engine
+            .trace()
+            .borrow()
+            .rows
+            .contains_key(&(Bus::Kcan, speed))
+    );
+
+    let (bus, access) = (Bus::Kcan, Access::Car);
+    engine
+        .run(Command::SetAccess { bus, access })
+        .await
+        .unwrap();
+    until(&engine, |state| state.may_send(Bus::Kcan, speed)).await;
+    // 80.0 km/h.
+    let frame = frame(Bus::Kcan, 0x1A0, "2093008000FF0F00");
+    let every_ms = 20;
+    let frames = vec![RepeatingFrame { frame, every_ms }];
+    engine.run(Command::SetRepeating { frames }).await.unwrap();
+    until(&engine, |state| faults(state) == Some(0)).await;
+    let (address, request) = (steering.clone(), ModuleRequest::ReadReadings);
+    engine
+        .run(Command::Module { address, request })
+        .await
+        .unwrap();
+    let state = engine.state().borrow().clone();
+    assert_eq!(
+        state.modules[&steering].readings[&0x0300],
+        Value::Number(80.0)
+    );
+
+    let frames = Vec::new();
+    engine.run(Command::SetRepeating { frames }).await.unwrap();
+    until(&engine, |state| faults(state) == Some(1)).await;
 }

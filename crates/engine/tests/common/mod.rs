@@ -23,6 +23,12 @@ pub async fn hub() -> String {
     hub_with(buses, received).await
 }
 
+/// Our modules with no car.
+pub async fn bench() -> String {
+    let (buses, received) = Simulated::bench();
+    hub_as(HubRole::Bench, buses, received).await
+}
+
 pub async fn hub_with(buses: impl Buses, received: Received) -> String {
     hub_as(HubRole::Simulated, buses, received).await
 }
