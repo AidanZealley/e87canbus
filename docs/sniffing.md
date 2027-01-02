@@ -21,7 +21,8 @@ the agent can know them beforehand. **Practice car**, beside the controls, can s
 Names you save there are never mixed with your real car's.
 
 Without the app, leave `cancraft serve` running instead. Nobody can answer requests then, so the
-agent asks in the conversation and uses `cancraft mark "held DTC" --seconds 3` while you do it.
+agent asks in the conversation, uses `cancraft mark "held DTC" --seconds 3` while you do it, and then
+makes a test of that.
 
 If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same. `cargo install
 --path crates/cli` installs it.
@@ -39,36 +40,54 @@ If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same.
 
 Start with `cancraft status`. Then, for each question:
 
-1. **Get quiet time.** Ask for 15 seconds with nothing touched. This is how noise is recognised.
-2. **Ask for three tries** of one exact action with `cancraft ask`. Say how long to hold it. The
-   command returns when the person answers, and lists their tries.
-3. **Run `cancraft compare`.** It lists the ids that changed in every try and would not have by
-   chance.
+1. **Get quiet time.** `cancraft ask "…" --expect quiet`, for 15 seconds with nothing touched. This
+   is how noise is recognised.
+2. **Ask for three tries** of one exact action with `--expect change`. Say how long to hold it.
+3. **Try to prove it wrong.** With `--expect no-change`, ask for a similar action that should not
+   change it, such as a neighbouring button.
 4. **Check the best candidate** with `cancraft history ID --entries REQUEST`. The data should change
    just after each press and again at each release.
-5. **Try to prove it wrong.** Ask for a similar action that should not change it, such as a
-   neighbouring button.
-6. **Record it** with `cancraft finding`, and `cancraft highlight` it so the person can watch it
+5. **Record it** with `cancraft finding`, and `cancraft highlight` it so the person can watch it
    live.
+
+Each of those is a test. Every try at it rules out the ids that did something else, and the command
+prints how many are left and what they did. `cancraft narrow` prints it again. The person sees the
+same steps, so say with `--why` what each one is for. They may be learning.
+
+If the person marked something you had not asked for, `cancraft test change ENTRY` makes a test of it
+afterwards.
+
+**Stay with them.** `cancraft ask` returns when they answer, or when they write to you instead. At
+any other time keep `cancraft next` waiting. It returns as soon as they finish a try, answer, write
+something or end the investigation, and prints the command to carry on with so nothing is missed or
+told twice. Reply with `cancraft note`, because they are looking at the app and not at your chat.
+Say briefly what you see and what comes next.
 
 Ask for one thing at a time, in words that need no CAN knowledge. The person may be in a dark car
 with one hand free.
 
-### Reading a comparison
+### Reading the result
 
 ```text
-Tries: 5 (+21.40s for 2.1 s), 6 (+25.02s for 1.9 s), 7 (+29.11s for 2.0 s). Compared with 46.2 s nearby.
+142 ids heard. Left after each step:
+    test 3 quiet, 1: 142
+    test 5 change, 1 (marker 6): 11
+    test 5 change, 2 (marker 7): 3
+    test 5 change, 3 (marker 8): 2
 kcan:0x316 DTC button (never otherwise)
     byte 0 mask 01: 00→01→00, 00→01→00, 00→01→00
 ptcan:0x19E unknown (2 times otherwise)
     byte 1 mask 04: 00→04 stayed, 04→00 stayed, 00→04 stayed
-41 other ids changed as they always do.
 ```
 
 - `00→01→00` changed and went back, like a button being held.
 - `00→04 stayed` changed and remained, like a mode being switched. Alternating values mean a toggle.
 - "only sent during the tries" means the id is silent until something happens.
 - Ids that also change at other times come last and need more doubt.
+
+Quiet time rules nothing out by itself. It shows what changes all the time, which is then ignored.
+
+`cancraft compare 6 7 8` compares some tries by themselves and adds nothing to the investigation.
 
 When nothing is found:
 
@@ -127,5 +146,5 @@ contain the car's VIN**. Never commit one or paste raw frames from one into a pu
 On a bench hub, **Play** on the Investigations page sends a recording to your modules as if the car
 were there. It says which buses it will be played on, as only those allowed the car's messages are.
 
-`cancraft investigations` lists them, and `log`, `compare` and `history` take
+`cancraft investigations` lists them, and `log`, `narrow`, `compare` and `history` take
 `--investigation NAME`, so an old recording can answer a new question without the car.

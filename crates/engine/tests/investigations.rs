@@ -33,6 +33,8 @@ fn ask(frames: Vec<Frame>) -> Command {
     Command::Ask {
         text: "Hold the DTC button, three times".into(),
         frames,
+        expects: None,
+        why: String::new(),
     }
 }
 

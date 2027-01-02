@@ -16,9 +16,11 @@ use tempfile::NamedTempFile;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
 
+use crate::clock::now_us;
 use crate::investigation::Author;
-use crate::state::{State, Trace};
+use crate::state::{Agent, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Request};
 
 const LOCK: &str = "engine.lock";
@@ -62,12 +64,15 @@ impl Claim {
         }))
     }
 
-    /// Serves until the engine stops. Must be called inside a Tokio runtime.
-    pub fn serve(&self, engine: &Engine) -> io::Result<()> {
+    /// Serves until the engine stops, and tells whether anyone is there. Must be called inside a
+    /// Tokio runtime.
+    pub fn serve(&self, engine: &Engine) -> io::Result<watch::Receiver<Agent>> {
         let listener = self.socket.as_file().try_clone()?;
         listener.set_nonblocking(true)?;
-        tokio::spawn(listen(UnixListener::from_std(listener)?, engine.visitor()));
-        Ok(())
+        let listener = UnixListener::from_std(listener)?;
+        let (agent, seen) = watch::channel(Agent::NeverSeen);
+        tokio::spawn(listen(listener, engine.visitor(), agent));
+        Ok(seen)
     }
 }
 
@@ -106,25 +111,37 @@ enum Said {
     Answer(Result<Done, CommandError>),
 }
 
-async fn listen(listener: UnixListener, visitor: Visitor) {
+async fn listen(listener: UnixListener, visitor: Visitor, agent: watch::Sender<Agent>) {
     let mut state = visitor.state.clone();
+    let mut joined = JoinSet::new();
     loop {
         tokio::select! {
+            Some(_) = joined.join_next() => if joined.is_empty() {
+                agent.send_replace(Agent::Gone { since_us: now_us() });
+            },
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
+                    if joined.is_empty() {
+                        agent.send_replace(Agent::Here { since_us: now_us() });
+                    }
                     let visitor = visitor.clone();
-                    tokio::spawn(async move {
+                    joined.spawn(async move {
                         // A broken connection affects only the `cancraft` at the other end.
                         let _ = attend(stream, visitor).await;
                     });
                 }
                 Err(error) => {
                     eprintln!("cancraft can no longer join: {error}");
+                    joined.detach_all();
                     return;
                 }
             },
             // Fails once the engine has stopped.
-            _ = state.wait_for(|_| false) => return,
+            _ = state.wait_for(|_| false) => {
+                // Each leaves by itself, once it has passed on what it was told.
+                joined.detach_all();
+                return;
+            }
         }
     }
 }

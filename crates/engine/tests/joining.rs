@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId};
-use cancraft_engine::{Author, Command, CommandError, Done, Engine, Project};
+use cancraft_engine::{Agent, Author, Command, CommandError, Done, Engine, Project};
 use common::{bus, connected_in, frame, hub, project_folder, until};
 use tokio::time::timeout;
 
@@ -79,12 +79,32 @@ async fn whoever_joins_sees_and_changes_the_same_investigation_as_an_agent() {
 }
 
 #[tokio::test]
+async fn the_person_can_see_whether_an_agent_is_there() {
+    let root = project_folder();
+    let app = Engine::start(Project::open(&root).unwrap());
+    assert_eq!(app.state().borrow().agent, Agent::NeverSeen);
+    let waiting = Engine::join(&root).await.unwrap().unwrap();
+    until(&app, |state| matches!(state.agent, Agent::Here { .. })).await;
+    let Agent::Here { since_us } = app.state().borrow().agent else {
+        unreachable!()
+    };
+    // A second one coming and going changes nothing.
+    drop(Engine::join(&root).await.unwrap().unwrap());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(app.state().borrow().agent, Agent::Here { since_us });
+    drop(waiting);
+    until(&app, |state| matches!(state.agent, Agent::Gone { .. })).await;
+}
+
+#[tokio::test]
 async fn nobody_is_asked_when_nobody_is_there() {
     let engine = Engine::start_unattended(Project::open(project_folder()).unwrap());
     engine.run(start()).await.unwrap();
     let ask = Command::Ask {
         text: "Press the DTC button".into(),
         frames: vec![frame(Bus::Kcan, 0x711, "00")],
+        expects: None,
+        why: String::new(),
     };
     assert_eq!(engine.run(ask).await, Err(CommandError::NoOneThere));
     let status = engine.state().borrow().clone();

@@ -2,10 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use cancraft_engine::{Author, Connection, Engine, EntryNumber, HubInfo, Lasted, What, now_us};
+use cancraft_engine::{
+    Author, Connection, Engine, EntryNumber, HubInfo, Investigation, SavedInvestigation, What,
+    now_us,
+};
 use tokio::time::timeout;
 
 use crate::args::IdArg;
@@ -24,91 +28,93 @@ async fn within<T>(
         .map_err(|_| anyhow!("waited {seconds} s: {what}"))?
 }
 
-pub async fn answer(
+/// Waits for an investigation that satisfies `ready`, or for this one to end.
+async fn investigation(
     engine: &Engine,
-    number: EntryNumber,
+    root: &Path,
     seconds: u64,
-    as_json: bool,
-) -> anyhow::Result<()> {
-    let again = format!(
-        "no answer yet. It is still on their screen: carry on with `cancraft wait answer {number}`"
-    );
-    let investigation = within(seconds, &again, async {
-        let mut state = engine.state();
-        loop {
-            {
-                let now = state.borrow_and_update();
-                let investigation = now
-                    .investigation
-                    .as_ref()
-                    .context("the investigation ended")?;
-                match investigation.entry(number).map(|entry| &entry.what) {
-                    Some(What::Ask { answer: None, .. }) => {}
-                    Some(What::Ask { .. }) => return Ok(investigation.clone()),
-                    _ => bail!("entry {number} is not a request"),
-                }
-            }
-            state.changed().await?;
-        }
-    })
-    .await?;
-    let asked = investigation.entry(number).context("the entry has gone")?;
-    let tries: Vec<_> = investigation.tries_at(number).collect();
-    if as_json {
-        return show::json(&serde_json::json!({ "request": asked, "tries": tries }));
-    }
-    println!("{}", show::entry_line(asked, &investigation));
-    for marker in tries {
-        println!("{}", show::entry_line(marker, &investigation));
-    }
-    Ok(())
-}
-
-pub async fn entry(
-    engine: &Engine,
-    after: Option<EntryNumber>,
-    seconds: u64,
-    as_json: bool,
-) -> anyhow::Result<()> {
+    nothing_yet: &str,
+    ready: impl Fn(&Investigation) -> bool,
+) -> anyhow::Result<Investigation> {
     let mut state = engine.state();
-    let latest = |state: &cancraft_engine::State| {
-        let investigation = state.investigation.as_ref()?;
-        Some(investigation.entries.len() as EntryNumber)
-    };
-    let after = match after {
-        Some(after) => after,
-        None => latest(&state.borrow()).context("no investigation is open")?,
-    };
-    within(seconds, "the person added nothing", async {
+    let open = state.borrow().investigation.clone();
+    let name = open.context("no investigation is open")?.info.name;
+    within(seconds, nothing_yet, async {
         loop {
-            {
-                let now = state.borrow_and_update();
-                let investigation = now
-                    .investigation
-                    .as_ref()
-                    .context("the investigation ended")?;
-                let finished = investigation.entries.iter().find(|entry| {
-                    let held = matches!(
-                        entry.what,
-                        What::Marker {
-                            lasted: Lasted::Ongoing,
-                            ..
-                        }
-                    );
-                    entry.number > after && entry.by == Author::Person && !held
-                });
-                if let Some(entry) = finished {
-                    if as_json {
-                        return show::json(entry);
+            match &state.borrow_and_update().investigation {
+                Some(now) if now.info.name == name => {
+                    if ready(now) {
+                        return Ok(now.clone());
                     }
-                    println!("{}", show::entry_line(entry, investigation));
-                    return Ok(());
                 }
+                _ => return Ok(SavedInvestigation::read(root, &name)?.investigation),
             }
             state.changed().await?;
         }
     })
     .await
+}
+
+/// Until the person answers this, or writes something instead.
+pub async fn answer(
+    engine: &Engine,
+    root: &Path,
+    number: EntryNumber,
+    seconds: u64,
+) -> anyhow::Result<News> {
+    let asked = engine.state().borrow().investigation.clone();
+    let asked = asked.as_ref().and_then(|it| it.entry(number));
+    let since_us = asked.context("the investigation ended")?.at_us;
+    let nothing_yet = "no answer yet. It is still on their screen: carry on with `cancraft next`";
+    let investigation = investigation(engine, root, seconds, nothing_yet, |now| {
+        now.news(since_us)
+            .iter()
+            .any(|(_, entry)| entry.number == number || matches!(entry.what, What::Note { .. }))
+    })
+    .await?;
+    Ok(News {
+        investigation,
+        since_us,
+    })
+}
+
+/// Until the person has done anything. They may still be halfway through something else.
+pub async fn next(
+    engine: &Engine,
+    root: &Path,
+    since: Option<f64>,
+    seconds: u64,
+) -> anyhow::Result<News> {
+    let mut state = engine.state();
+    let opened = state.wait_for(|state| state.investigation.is_some());
+    let nothing_yet = "no investigation is open yet: run this again";
+    let open = within(seconds, nothing_yet, async { Ok(opened.await?.clone()) }).await?;
+    let open = open.investigation.as_ref().context("it has ended")?;
+    let since_us = match since {
+        Some(since) => open.info.started_us + (since * 1e6).round() as u64,
+        None => {
+            let mine = open.entries.iter().filter(|it| it.by == Author::Agent);
+            mine.map(|entry| entry.at_us)
+                .max()
+                .unwrap_or(open.info.started_us)
+        }
+    };
+    let since = show::since(since_us, open);
+    let nothing_yet = format!("nothing yet: carry on with `cancraft next --since {since}`");
+    let investigation = investigation(engine, root, seconds, &nothing_yet, |now| {
+        !now.news(since_us).is_empty() && !now.is_marking()
+    })
+    .await?;
+    Ok(News {
+        investigation,
+        since_us,
+    })
+}
+
+/// An investigation in which something has happened.
+pub struct News {
+    pub investigation: Investigation,
+    pub since_us: u64,
 }
 
 pub async fn change(

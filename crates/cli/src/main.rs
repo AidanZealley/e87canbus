@@ -13,15 +13,17 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
-use args::{Action, FrameArg, IdArg, MessageAction, Options, WaitFor};
+use args::{Action, FrameArg, IdArg, MessageAction, Options};
 use cancraft_core::can::{Access, Bus};
 use cancraft_core::catalogue::Messages;
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
+use cancraft_engine::narrow::{Narrowing, narrow};
 use cancraft_engine::{
     Command, Done, Engine, EntryNumber, Project, SavedInvestigation, What, now_us,
 };
 use clap::Parser;
+use wait::News;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -49,8 +51,18 @@ async fn main() -> anyhow::Result<()> {
             entries,
             investigation,
         } => history(&root, id, entries, investigation, json).await,
+        Action::Narrow { investigation } => {
+            let recording = saved(&root, investigation).await?;
+            let narrowing = narrowed(&recording).await?;
+            if json {
+                return show::json(&narrowing);
+            }
+            let messages = names(&root, &recording).await?;
+            show::narrowing(&narrowing, &messages);
+            Ok(())
+        }
         Action::Serve { hub } => serve(root, hub).await,
-        action => run(&joined(&root).await?, action, json).await,
+        action => run(&joined(&root).await?, &root, action, json).await,
     }
 }
 
@@ -61,7 +73,7 @@ async fn joined(root: &Path) -> anyhow::Result<Engine> {
     engine.context("nothing is running: open the app, or leave `cancraft serve` running")
 }
 
-async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> {
+async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow::Result<()> {
     match action {
         Action::Status => show::status(&engine.state().borrow(), json),
         Action::Trace { ids, bus, unknown } => {
@@ -96,22 +108,38 @@ async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> 
         } => mark(engine, label, ask, seconds).await,
         Action::Ask {
             text,
+            expect,
+            why,
             send,
             timeout,
         } => {
-            let frames = send.iter().map(|frame| frame.0).collect();
-            let entry = add(engine, Command::Ask { text, frames }).await?;
-            wait::answer(engine, entry, timeout, json).await
+            let ask = Command::Ask {
+                text,
+                frames: send.iter().map(|frame| frame.0).collect(),
+                expects: expect.map(Into::into),
+                why,
+            };
+            let entry = add(engine, ask).await?;
+            let news = wait::answer(engine, root, entry, timeout).await?;
+            report(root, news, json).await
         }
-        Action::Wait { what } => match what {
-            WaitFor::Answer { entry, timeout } => wait::answer(engine, entry, timeout, json).await,
-            WaitFor::Change {
-                ids,
-                bytes,
-                timeout,
-            } => wait::change(engine, &ids, &bytes, timeout, json).await,
-            WaitFor::Entry { after, timeout } => wait::entry(engine, after, timeout, json).await,
-        },
+        Action::Next { since, timeout } => {
+            let news = wait::next(engine, root, since, timeout).await?;
+            report(root, news, json).await
+        }
+        Action::Watch {
+            ids,
+            bytes,
+            timeout,
+        } => wait::change(engine, &ids, &bytes, timeout, json).await,
+        Action::Test {
+            expect,
+            entries,
+            why,
+        } => {
+            let (expects, of) = (expect.into(), entries);
+            added(engine, Command::Test { expects, of, why }).await
+        }
         Action::Highlight { ids } => {
             let ids = ids.iter().map(|id| (id.0, id.1)).collect();
             done(engine, Command::Highlight { ids }).await
@@ -141,6 +169,7 @@ async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> 
         | Action::Log { .. }
         | Action::Compare { .. }
         | Action::History { .. }
+        | Action::Narrow { .. }
         | Action::Serve { .. } => unreachable!("handled before joining"),
     }
 }
@@ -298,6 +327,28 @@ async fn names(root: &Path, recording: &SavedInvestigation) -> anyhow::Result<Me
     Ok(practising.map_or_else(Messages::default, |state| state.messages.clone()))
 }
 
+async fn narrowed(recording: &SavedInvestigation) -> anyhow::Result<Narrowing> {
+    if recording.investigation.info.ended_us.is_none() {
+        settle(recording.investigation.marked().into_iter()).await;
+    }
+    Ok(narrow(
+        recording.follow()?.catch_up()?,
+        &recording.investigation,
+    ))
+}
+
+/// What the person did and where that leaves the search.
+async fn report(root: &Path, news: News, json: bool) -> anyhow::Result<()> {
+    let News {
+        investigation,
+        since_us,
+    } = news;
+    let recording = SavedInvestigation::read(root, &investigation.info.name)?;
+    let narrowing = narrowed(&recording).await?;
+    let messages = names(root, &recording).await?;
+    show::news(&investigation, since_us, &narrowing, &messages, json)
+}
+
 async fn run_compare(
     root: &Path,
     entries: Vec<EntryNumber>,
@@ -316,12 +367,13 @@ async fn run_compare(
         .map_err(anyhow::Error::msg)?;
     let times: Vec<Try> = tries.iter().map(|(_, when)| *when).collect();
     if recording.investigation.info.ended_us.is_none() {
-        settle(&times).await;
+        settle(times.iter().copied()).await;
     }
     let first = times.iter().map(|it| it.from_us).min().unwrap_or(0);
     let last = times.iter().map(|it| it.until_us).max().unwrap_or(0);
     let nearby = first.saturating_sub(NEARBY_US)..=last + NEARBY_US;
-    let found = compare(recording.frames(nearby)?, &times);
+    let marked = recording.investigation.marked();
+    let found = compare(recording.frames(nearby)?, &times, &marked);
     let messages = names(root, &recording).await?;
     show::comparison(
         &found,
@@ -351,8 +403,8 @@ fn latest_request(recording: &SavedInvestigation) -> anyhow::Result<EntryNumber>
 }
 
 /// What something left behind only shows in the frames after it.
-async fn settle(tries: &[Try]) {
-    let last = tries.iter().map(|it| it.until_us).max().unwrap_or(0);
+async fn settle(tries: impl Iterator<Item = Try>) {
+    let last = tries.map(|it| it.until_us).max().unwrap_or(0);
     let ready = last + 2_000_000;
     tokio::time::sleep(Duration::from_micros(ready.saturating_sub(now_us()))).await;
 }

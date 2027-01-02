@@ -1,6 +1,7 @@
 //! What investigations say, as text.
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
+use cancraft_engine::narrow::Expects;
 use cancraft_engine::{Author, Entry, InvestigationInfo, Lasted, Playing, State, What};
 
 use crate::known::{Key, known};
@@ -21,7 +22,9 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
     format!(
         "I am {place} and the investigation \"{}\" is recording. Join \
          it and help me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
-         `cancraft status`. I see your requests on my screen and answer there.",
+         `cancraft status`. I see your requests on my screen and answer there. Keep \
+         `cancraft next` waiting whenever you have nothing else to do, so that you notice what I do \
+         without me coming back to this chat.",
         investigation.title
     )
 }
@@ -165,6 +168,16 @@ pub fn entry(entry: &Entry) -> (String, String) {
                 None => label.clone(),
             };
             (label, lasted)
+        }
+        What::Test { expects, of, why } => {
+            let expects = match expects {
+                Expects::Quiet => "nothing is touched",
+                Expects::Change => "it should change",
+                Expects::NoChange => "it should not change",
+            };
+            let of: Vec<String> = of.iter().map(u32::to_string).collect();
+            let title = format!("Test of {}, {expects}", of.join(", "));
+            (title, why.clone())
         }
         What::Ask {
             text,

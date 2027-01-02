@@ -104,7 +104,18 @@ async fn an_agent_and_a_person_find_a_button() {
 
     let asking = tokio::spawn({
         let root = root.clone();
-        async move { cancraft(&root, &["ask", "Hold the DTC button, three times"]).await }
+        async move {
+            cancraft(
+                &root,
+                &[
+                    "ask",
+                    "Hold the DTC button, three times",
+                    "--expect",
+                    "change",
+                ],
+            )
+            .await
+        }
     });
     let state = until(&person, |state| {
         state.investigation.as_ref().unwrap().unanswered().count() == 1
@@ -118,6 +129,13 @@ async fn an_agent_and_a_person_find_a_button() {
         .next()
         .unwrap()
         .number;
+    // Anything written meanwhile reaches the agent at once, and the request stays.
+    let text = "Which one is that?".into();
+    person.run(Command::Note { text }).await.unwrap();
+    let asked = asking.await.unwrap().unwrap();
+    assert!(asked.contains("note: Which one is that?"), "{asked}");
+    assert!(asked.contains("Still waiting"), "{asked}");
+    let since = asked.trim_end().rsplit(' ').next().unwrap().to_owned();
     for _ in 0..3 {
         let label = String::new();
         let ask = Some(ask);
@@ -135,6 +153,15 @@ async fn an_agent_and_a_person_find_a_button() {
         person.run(Command::EndMark { entry }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(1200)).await;
     }
+    let next = ["next", "--since", &since];
+    let seen = cancraft(&root, &next).await.unwrap();
+    assert_eq!(seen.matches("try at").count(), 3, "{seen}");
+    assert!(!seen.contains("Which one"), "told twice: {seen}");
+    let since = seen.trim_end().rsplit(' ').next().unwrap().to_owned();
+    let waiting = tokio::spawn({
+        let root = root.clone();
+        async move { cancraft(&root, &["next", "--since", &since]).await }
+    });
     let text = "Done".into();
     let answer = Command::Answer {
         entry: ask,
@@ -142,9 +169,10 @@ async fn an_agent_and_a_person_find_a_button() {
         text,
     };
     person.run(answer).await.unwrap();
-    let answered = asking.await.unwrap().unwrap();
+    let answered = waiting.await.unwrap().unwrap();
     assert!(answered.contains("yes Done"), "{answered}");
-    assert_eq!(answered.matches("try at").count(), 3, "{answered}");
+    assert!(answered.contains("change, 3 (marker 7): 1"), "{answered}");
+    assert!(answered.contains("kcan:0x316"), "{answered}");
 
     let found = cancraft(&root, &["compare"]).await.unwrap();
     assert_eq!(found.matches("otherwise)").count(), 1, "{found}");
@@ -180,10 +208,9 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
     cancraft(&root, &["start", "Lock"]).await.unwrap();
     let wait = |ms| tokio::time::sleep(Duration::from_millis(ms));
     wait(4000).await;
-    let lock = 0;
-    let turn = |to| cockpit.positions.send_modify(|it| it[lock] = to);
-    let mut tries = Vec::new();
-    for _ in 0..3 {
+    let (lock, hazards) = (0, 1);
+    let press = async |control: usize| {
+        let turn = |to| cockpit.positions.send_modify(|it| it[control] = to);
         let mark = Command::Mark {
             label: String::new(),
             ask: None,
@@ -196,12 +223,21 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
         wait(600).await;
         turn(0.);
         person.run(Command::EndMark { entry }).await.unwrap();
-        tries.push(entry.to_string());
         wait(1400).await;
-    }
-    let mut compare = vec!["compare"];
-    compare.extend(tries.iter().map(String::as_str));
-    let found = cancraft(&root, &compare).await.unwrap();
+        entry.to_string()
+    };
+    let right = [press(lock).await, press(lock).await, press(lock).await];
+    let wrong = press(hazards).await;
+    let mut change = vec!["test", "change"];
+    change.extend(right.iter().map(String::as_str));
+    cancraft(&root, &change).await.unwrap();
+    cancraft(&root, &["test", "no-change", &wrong])
+        .await
+        .unwrap();
+    let again = cancraft(&root, &["test", "quiet", &wrong]).await;
+    assert!(again.unwrap_err().contains("already tested"));
+
+    let found = cancraft(&root, &["narrow"]).await.unwrap();
     for answer in cockpit.answers.iter().filter(|it| it.control == lock) {
         let id = format!("{}:{}", answer.bus.interface(), answer.id);
         assert!(found.contains(&id), "{id} is not in {found}");
@@ -220,14 +256,7 @@ async fn waiting_for_a_change_ignores_what_always_changes() {
 
     let waiting = tokio::spawn({
         let root = root.clone();
-        let wait = [
-            "wait",
-            "change",
-            "kcan:0x316",
-            "kcan:0x102",
-            "--timeout",
-            "5",
-        ];
+        let wait = ["watch", "kcan:0x316", "kcan:0x102", "--timeout", "5"];
         async move { cancraft(&root, &wait).await }
     });
     tokio::time::sleep(Duration::from_millis(1000)).await;

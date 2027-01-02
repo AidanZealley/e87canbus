@@ -33,6 +33,7 @@ pub struct State {
     pub definitions: Vec<Definition>,
     /// Whether someone at the app can see and answer requests.
     pub attended: bool,
+    pub agent: Agent,
     pub investigation: Option<Investigation>,
     /// What the person is repeating. An agent's repeats are in the investigation's approvals.
     pub repeating: Vec<RepeatingFrame>,
@@ -42,6 +43,21 @@ pub struct State {
     pub investigations: Vec<InvestigationInfo>,
     /// Ids to draw attention to on every screen.
     pub highlights: BTreeSet<(Bus, CanId)>,
+}
+
+/// Whether anything is joined through `cancraft`. An agent is joined while it waits for the person,
+/// and gone while it thinks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Agent {
+    #[default]
+    NeverSeen,
+    Here {
+        since_us: u64,
+    },
+    Gone {
+        since_us: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

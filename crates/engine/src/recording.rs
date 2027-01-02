@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::clock::now_us;
 use crate::investigation::{Investigation, InvestigationInfo};
+use crate::narrow::History;
 use crate::project::{ProjectError, load, replace};
 
 const ABOUT: &str = "investigation.toml";
@@ -162,6 +163,17 @@ impl SavedInvestigation {
         })
     }
 
+    pub fn follow(&self) -> Result<Follower, ProjectError> {
+        let path = self.folder.join(FRAMES);
+        let file = File::open(&path).map_err(|error| ProjectError::new(&path, error))?;
+        Ok(Follower {
+            file: BufReader::new(file),
+            path,
+            whole: 0,
+            history: History::default(),
+        })
+    }
+
     /// The frames seen between two times, in order. Skips a half-written last line.
     pub fn frames(
         &self,
@@ -180,6 +192,40 @@ impl SavedInvestigation {
                 move |frame| frame.at_us < from_us
             })
             .take_while(move |frame| frame.at_us <= *between.end()))
+    }
+}
+
+/// Everything recorded so far, for as long as it keeps growing.
+pub struct Follower {
+    file: BufReader<File>,
+    path: PathBuf,
+    /// How much has been read, in whole lines. The last one may still be being written.
+    whole: u64,
+    history: History,
+}
+
+impl Follower {
+    /// Reads what is new since the last time.
+    pub fn catch_up(&mut self) -> Result<&History, ProjectError> {
+        self.read_on()
+            .map_err(|error| ProjectError::new(&self.path, error))?;
+        Ok(&self.history)
+    }
+
+    fn read_on(&mut self) -> io::Result<()> {
+        self.file.seek(SeekFrom::Start(self.whole))?;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            self.file.read_line(&mut line)?;
+            let Some(text) = line.strip_suffix('\n') else {
+                return Ok(());
+            };
+            self.whole += line.len() as u64;
+            if let Some(frame) = candump::parse_line(text) {
+                self.history.add(&frame);
+            }
+        }
     }
 }
 
@@ -256,6 +302,27 @@ mod tests {
         let text = fs::read_to_string(investigations.join("full/frames.log")).unwrap();
         assert_eq!(text, "(0.000005) kcan 316#\n");
         fs::remove_dir_all(investigations).unwrap();
+    }
+
+    #[test]
+    fn a_line_still_being_written_is_read_once_it_is_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FRAMES);
+        let mut log = File::create(&path).unwrap();
+        let mut follower = Follower {
+            file: BufReader::new(File::open(&path).unwrap()),
+            path,
+            whole: 0,
+            history: History::default(),
+        };
+        let mut read = |text: &str| {
+            log.write_all(text.as_bytes()).unwrap();
+            let history = follower.catch_up().unwrap();
+            history.values(Bus::Kcan, CanId::new(0x316), 0xFF, 0..u64::MAX)
+        };
+        assert_eq!(read("(0.000005) kcan 316#01\n(0.0000"), [(5, 1)]);
+        assert_eq!(read(""), [(5, 1)]);
+        assert_eq!(read("06) kcan 316#02\n"), [(5, 1), (6, 2)]);
     }
 
     #[test]
