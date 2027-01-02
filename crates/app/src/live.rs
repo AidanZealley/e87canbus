@@ -43,16 +43,25 @@ const SILENT: f32 = 1.5;
 /// Long enough for every highlight to fade once traffic stops.
 const SETTLING: Duration = Duration::from_secs(2);
 
+/// Longer than a working disk needs, and not so long that quitting seems broken.
+const ENDING: Duration = Duration::from_secs(5);
+
 impl Live {
     pub fn start(engine: Engine, cx: &mut App) -> Entity<Self> {
         let (mut state, mut trace) = (engine.state(), engine.trace());
         // A Mac ends the process without dropping the engine, which would leave an open session
         // looking as if the app had crashed.
         let closing = engine.clone();
-        cx.on_app_quit(move |_| {
-            let engine = closing.clone();
-            // Fails when no session is open, which is just as well.
-            async move { drop(engine.run(Command::EndSession).await) }
+        cx.on_app_quit(move |cx| {
+            // Waited for here, as gpui gives what this returns only 200 ms and then the process
+            // ends. A busy disk can take longer. Fails when no session is open, which is just as
+            // well.
+            let end = closing.run(Command::EndSession);
+            let waited = cx.foreground_executor().block_with_timeout(ENDING, end);
+            if waited.is_err() {
+                eprintln!("quitting before the session could be ended, as the disk is too busy");
+            }
+            async {}
         })
         .detach();
         let live_trace = cx.new(|cx| {
