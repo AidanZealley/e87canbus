@@ -30,7 +30,7 @@ use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::fake_car::{self, Bar, FakeCarPage, Offer, Sort, offer};
 use crate::hub_dialog;
-use crate::investigations::{Investigations, OpenId, lists_saved, words};
+use crate::investigations::{Investigations, OpenId, SaveValue, lists_saved, words};
 use crate::known::module_name;
 use crate::live;
 use crate::look::{self, Look as _, button};
@@ -201,6 +201,16 @@ impl Shell {
                     this.traffic
                         .update(cx, |traffic, cx| traffic.show_id(*key, cx));
                     this.go(Place::Traffic, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &investigations,
+                window,
+                |this, _, SaveValue(key, signal), window, cx| {
+                    this.go(Place::Traffic, window, cx);
+                    this.traffic.update(cx, |traffic, cx| {
+                        traffic.save_value(*key, signal, window, cx);
+                    });
                 },
             ),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
@@ -404,6 +414,11 @@ impl Shell {
         };
         let fake_car = self.start_fake_car(cx);
         hub_dialog::open(&current, connect, fake_car, window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn traffic(&self) -> &Entity<Traffic> {
+        &self.traffic
     }
 
     #[cfg(test)]

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cancraft_core::can::Frame;
+use cancraft_core::catalogue::Signal;
 use cancraft_engine::{
     CarKind, Command, Counting, EntryNumber, Investigation, InvestigationInfo, State,
 };
@@ -66,8 +67,17 @@ pub struct Investigations {
 /// Asks for an id to be shown in Traffic.
 pub struct OpenId(pub Key);
 
+/// Asks for a number that was found in an id to be saved.
+pub struct SaveValue(pub Key, pub Signal);
+
 impl EventEmitter<OpenId> for Investigations {}
+impl EventEmitter<SaveValue> for Investigations {}
 impl EventEmitter<ChooseAccess> for Investigations {}
+
+/// Whether what is found in it may be saved. A fake car says nothing about the real one.
+fn says_something_here(state: &State, investigation: &Investigation) -> bool {
+    !state.car().is_real() || investigation.info.car.is_real()
+}
 
 /// Whether the page lists saved ones, which is where each is played and stopped.
 pub fn lists_saved(state: &State) -> bool {

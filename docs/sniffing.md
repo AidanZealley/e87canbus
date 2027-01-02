@@ -184,7 +184,8 @@ ptcan:0x0C8 unknown (97% alike, 0.3 s behind)
 - Being further behind than the rest suggests a value that is filtered, or worked out from another.
 - "the other way round" means that it falls as the target rises.
 - The second line goes straight into a `[[message.signal]]` below. Its scale and unit are still unknown:
-  find them by asking for two positions the person can measure.
+  find them by asking for two positions the person can measure. The person can also do this themselves,
+  as below.
 - How long the number is may be a byte out, as the lowest bits of a value say little. Look at the bytes
   beside it with `history`.
 
@@ -201,7 +202,12 @@ When nothing is found:
 
 ### Adding a known message
 
-The person can name an id on the Traffic page. For an agent, `cancraft message save` reads the same
+The person can name an id on the Traffic page. After a sweep, choose an id in the picture and press
+**Save this value…**, which fills in where the number is. To find its units, hold the car at something
+you can measure, such as the wheel straight ahead, type what it really is and press **Use as first**.
+Then move it well away, type what it is there and press **Work it out**.
+
+For an agent, `cancraft message save` reads the same
 TOML as `car/messages.toml`:
 
 ```sh

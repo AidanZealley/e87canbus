@@ -21,7 +21,7 @@ use gpui_kit::{
     ParentElement as _, Render, SharedString, Styled as _, Window, actions, div,
 };
 
-use super::signal_text::{Part, SignalText};
+use super::signal_text::{Part, Reading, SignalText, covered, units};
 use crate::fields::{how_sure, lines, one_line};
 use crate::known::{Key, reading};
 use crate::live::{Live, sentence};
@@ -73,6 +73,11 @@ struct SignalFields {
     offset: Entity<InputState>,
     unit: Entity<InputState>,
     values: Entity<TextareaState>,
+    /// What it really is now, as the person sees it in the car.
+    real: Entity<InputState>,
+    /// The data and what it really was, for the first of the two readings that give the units. Not
+    /// read yet, because the bits may still be changed.
+    first: Option<(Payload, f64)>,
 }
 
 /// A control unit that could be sending this.
@@ -154,8 +159,129 @@ impl Editor {
             offset: one_line(&text.offset, "", window, cx),
             unit: one_line(&text.unit, "None", window, cx),
             values: lines(&text.values, "1 = On", window, cx),
+            real: one_line("", "Such as 180", window, cx),
+            first: None,
         });
         cx.notify();
+    }
+
+    /// Adds a number that an investigation found, unless it is there already.
+    pub fn suggest(&mut self, signal: &Signal, window: &mut Window, cx: &mut Context<Self>) {
+        let same = |it: &Signal| covered(it) == covered(signal);
+        if self.original.is_none() {
+            self.confidence = Confidence::Likely;
+        }
+        if !self.preview(cx).iter().any(same) {
+            self.add(SignalText::from(signal), window, cx);
+        }
+        let open = self.live.read(cx).state().investigation.as_ref();
+        if let Some(name) = open.map(|it| it.info.name.clone())
+            && !self.evidence.read(cx).value().contains(&name)
+        {
+            self.add_investigation(&name, window, cx);
+        }
+    }
+
+    /// Takes what it says now together with what the person says it is. The second time, that gives
+    /// the units.
+    fn read(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(data) = self.latest(cx) else { return };
+        let Some(fields) = self.signals.iter_mut().find(|it| it.number == number) else {
+            return;
+        };
+        let typed = fields.real.read(cx).value().trim().parse::<f64>();
+        let (Some(now), Ok(real)) = (fields.raw(&data, cx), typed) else {
+            return;
+        };
+        let now = Reading { raw: now, real };
+        match fields.first_reading(cx) {
+            None => fields.first = Some((data, real)),
+            Some(first) => match units(first, now) {
+                Some((scale, offset)) => {
+                    let fill = |input: &Entity<InputState>,
+                                value: f64,
+                                window: &mut Window,
+                                cx: &mut Context<Self>| {
+                        input.update(cx, |input, cx| {
+                            input.set_value(value.to_string(), window, cx)
+                        });
+                    };
+                    fill(&fields.scale, scale, window, cx);
+                    fill(&fields.offset, offset, window, cx);
+                    fields.first = None;
+                }
+                None => {
+                    let text =
+                        "That is too much like the first reading. Move it further and try again.";
+                    window.push_notification(Notification::info(text), cx);
+                    return;
+                }
+            },
+        }
+        fields
+            .real
+            .update(cx, |real, cx| real.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// Two questions that give the units, for someone who can see what it really is.
+    fn render_units(
+        &self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let fields = &self.signals[index];
+        let raw = fields.raw(&self.latest(cx)?, cx)?;
+        let number = fields.number;
+        let id = |part: &str| SharedString::from(format!("signal-{number}-{part}"));
+        let first = fields.first_reading(cx);
+        let asks = match first {
+            None => "To work out the units, say what it really is now.".to_owned(),
+            Some(Reading { raw, real }) => {
+                format!(
+                    "{raw} is {real}. Now move it well away from there, and say what it is then."
+                )
+            }
+        };
+        let typed = fields.real.read(cx).value().trim().parse::<f64>().is_ok();
+        let units = v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(asks),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(format!("{raw} is")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(look::input(&fields.real).id(id("real"))),
+                    )
+                    .child(
+                        Button::new(id("read"))
+                            .small()
+                            .outline()
+                            .label(match first {
+                                None => "Use as first",
+                                Some(_) => "Work it out",
+                            })
+                            .disabled(!typed)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.read(number, window, cx);
+                            })),
+                    ),
+            );
+        Some(units)
     }
 
     /// Adds a byte-long signal at the first byte no other signal starts in.
@@ -237,6 +363,7 @@ impl Editor {
         };
         let id = |part: &str| SharedString::from(format!("signal-{}-{part}", fields.number));
         let number = fields.number;
+        let units = self.render_units(index, cx);
         let edit = move |this: &mut Self, edit: &dyn Fn(&mut SignalFields)| {
             let found = this.signals.iter_mut().find(|it| it.number == number);
             found.into_iter().for_each(edit);
@@ -277,7 +404,7 @@ impl Editor {
                     .child(
                         boxed("Name", wrong(Part::Name))
                             .col_span(4)
-                            .child(look::input(&fields.name)),
+                            .child(look::input(&fields.name).id(id("name"))),
                     )
                     .child(
                         field()
@@ -343,6 +470,7 @@ impl Editor {
                             })),
                     ),
             )
+            .children(units)
     }
 
     fn latest(&self, cx: &App) -> Option<Payload> {
@@ -465,6 +593,24 @@ impl Render for Editor {
 }
 
 impl SignalFields {
+    fn first_reading(&self, cx: &App) -> Option<Reading> {
+        let (data, real) = self.first?;
+        let raw = self.raw(&data, cx)?;
+        Some(Reading { raw, real })
+    }
+
+    /// What these bits say, before any units.
+    fn raw(&self, data: &Payload, cx: &App) -> Option<f64> {
+        let (scale, offset) = (1.0, 0.0);
+        let signal = self.text(cx).layout().ok()?;
+        let signal = Signal {
+            scale,
+            offset,
+            ..signal
+        };
+        Some(signal.decode(data)?.value)
+    }
+
     fn text(&self, cx: &App) -> SignalText {
         let value = |input: &Entity<InputState>| input.read(cx).value().to_string();
         SignalText {
