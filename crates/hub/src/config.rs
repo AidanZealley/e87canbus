@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::Context;
-use e87_core::hub::HubRole;
+use cancraft_core::hub::HubRole;
 use serde::Deserialize;
 
 use crate::server::Identity;

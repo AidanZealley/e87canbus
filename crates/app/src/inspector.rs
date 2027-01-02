@@ -1,6 +1,6 @@
 //! The pieces of the panel beside a page, which looks closely at one thing.
 
-use e87_core::can::Payload;
+use cancraft_core::can::Payload;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{App, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 

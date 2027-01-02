@@ -13,10 +13,10 @@ use std::future::poll_fn;
 use std::sync::Arc;
 use std::task::Poll;
 
-use e87_core::can::{Access, Bus, TimedFrame};
-use e87_core::hub::ToHub;
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Announcement, Definition, Node, Value};
+use cancraft_core::can::{Access, Bus, TimedFrame};
+use cancraft_core::hub::ToHub;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Announcement, Definition, Node, Value};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 

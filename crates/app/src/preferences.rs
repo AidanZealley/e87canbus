@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::{fs, io};
 
-use e87_core::hub::DEFAULT_PORT;
+use cancraft_core::hub::DEFAULT_PORT;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ pub struct Preferences {
     /// The hub to connect to, as `host:port`.
     pub hub: String,
     pub appearance: Appearance,
-    /// The e87canbus folder, when it was chosen by hand.
+    /// The project folder, when it was chosen by hand.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
 }
@@ -77,5 +77,5 @@ impl Preferences {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("e87canbus").join("app.toml"))
+    Some(dirs::config_dir()?.join("cancraft").join("app.toml"))
 }

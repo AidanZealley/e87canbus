@@ -1,4 +1,4 @@
-//! `e87`: what an agent in a terminal uses to join the session open in the app.
+//! `cancraft`: what an agent in a terminal uses to join the session open in the app.
 //!
 //! Each command joins the running engine, does one thing and leaves. Everything is checked by the
 //! engine, so nothing here decides what an agent may do.
@@ -14,17 +14,17 @@ use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
 use args::{Action, FrameArg, IdArg, MessageAction, Options, WaitFor};
+use cancraft_core::can::{Access, Bus};
+use cancraft_core::catalogue::Messages;
+use cancraft_core::hub::RepeatingFrame;
+use cancraft_engine::compare::{Try, compare};
+use cancraft_engine::{Command, Done, Engine, EntryNumber, Project, SavedSession, What, now_us};
 use clap::Parser;
-use e87_core::can::{Access, Bus};
-use e87_core::catalogue::Messages;
-use e87_core::hub::RepeatingFrame;
-use e87_engine::compare::{Try, compare};
-use e87_engine::{Command, Done, Engine, EntryNumber, Project, SavedSession, What, now_us};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
-    let root = Project::find(&current_dir()?).context("run this inside the e87canbus folder")?;
+    let root = Project::find(&current_dir()?).context("run this inside the project folder")?;
     let json = options.json;
     match options.action {
         // These read files, so they work with nothing running.
@@ -50,7 +50,7 @@ async fn main() -> anyhow::Result<()> {
 /// Joins the open app. An engine that lived only as long as one command could not hold a session.
 async fn joined(root: &Path) -> anyhow::Result<Engine> {
     let engine = Engine::join(root).await?;
-    engine.context("nothing is running: open the app, or leave `e87 serve` running")
+    engine.context("nothing is running: open the app, or leave `cancraft serve` running")
 }
 
 async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> {
@@ -232,7 +232,7 @@ async fn message(engine: &Engine, action: MessageAction) -> anyhow::Result<()> {
 async fn serve(root: PathBuf, hub: String) -> anyhow::Result<()> {
     let engine = Engine::start_unattended(Project::open(root)?);
     engine.run(Command::Connect { address: hub }).await?;
-    println!("ready: other e87 commands now work. Stop with Ctrl-C");
+    println!("ready: other cancraft commands now work. Stop with Ctrl-C");
     let mut state = engine.state();
     let mut shown = String::new();
     loop {

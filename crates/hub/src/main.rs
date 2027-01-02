@@ -2,12 +2,12 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::Context;
+use cancraft_core::hub::{DEFAULT_PORT, HubRole};
+use cancraft_hub::buses::{Buses, Received};
+use cancraft_hub::config;
+use cancraft_hub::server::{Identity, serve};
+use cancraft_hub::simulated::Simulated;
 use clap::Parser;
-use e87_core::hub::{DEFAULT_PORT, HubRole};
-use e87_hub::buses::{Buses, Received};
-use e87_hub::config;
-use e87_hub::server::{Identity, serve};
-use e87_hub::simulated::Simulated;
 use tokio::net::TcpListener;
 
 /// Shares the car's CAN buses with a connected laptop.
@@ -17,7 +17,7 @@ struct Options {
     #[arg(long, conflicts_with = "config")]
     simulate: bool,
     /// The file that gives this hub its name and role.
-    #[arg(long, default_value = "/etc/e87-hub.toml")]
+    #[arg(long, default_value = "/etc/cancraft-hub.toml")]
     config: PathBuf,
     /// Address to listen on. Simulated hubs are for this computer only unless told otherwise.
     #[arg(long)]
@@ -45,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "linux")]
 async fn real(listen: SocketAddr, identity: Identity) -> anyhow::Result<()> {
-    let (buses, received) = e87_hub::socketcan::SocketCan::start();
+    let (buses, received) = cancraft_hub::socketcan::SocketCan::start();
     run(listen, identity, buses, received).await
 }
 

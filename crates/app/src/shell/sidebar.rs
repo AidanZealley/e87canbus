@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use e87_core::can::Bus;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Command, Connection, Module};
+use cancraft_core::can::Bus;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{Command, Connection, Module};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

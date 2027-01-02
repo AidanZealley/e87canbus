@@ -1,8 +1,8 @@
 //! Writing down what an id means, next to the live data that shows whether it is right.
 
-use e87_core::can::Payload;
-use e87_core::catalogue::{ByteOrder, Confidence, Message, Signal};
-use e87_engine::{Command, State};
+use cancraft_core::can::Payload;
+use cancraft_core::catalogue::{ByteOrder, Confidence, Message, Signal};
+use cancraft_engine::{Command, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};

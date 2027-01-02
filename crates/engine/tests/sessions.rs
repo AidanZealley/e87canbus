@@ -4,14 +4,14 @@ mod common;
 
 use std::time::Duration;
 
-use common::{bus, connected, engine, frame, hub, until};
-use e87_core::can::{Access, Bus, Frame};
-use e87_core::hub::RepeatingFrame;
-use e87_core::module::Value;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{
+use cancraft_core::can::{Access, Bus, Frame};
+use cancraft_core::hub::RepeatingFrame;
+use cancraft_core::module::Value;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{
     Author, Command, CommandError, Done, Engine, EntryNumber, Lasted, ModuleRequest, Session, What,
 };
+use common::{bus, connected, engine, frame, hub, until};
 
 fn start(title: &str) -> Command {
     Command::StartSession {

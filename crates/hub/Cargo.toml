@@ -1,5 +1,5 @@
 [package]
-name = "e87-hub"
+name = "cancraft-hub"
 description = "Runs on the Pi and bridges the car's three buses to one USB cable."
 version.workspace = true
 edition.workspace = true
@@ -12,7 +12,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-e87-core.workspace = true
+cancraft-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

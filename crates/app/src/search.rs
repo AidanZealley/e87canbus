@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
 
-use e87_core::can::Bus;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Session, State};
+use cancraft_core::can::Bus;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{Session, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -191,7 +191,7 @@ fn find(
         let known = known(state, key);
         let name = known.map(|known| known.name(state));
         let sender = known.and_then(|known| known.sender(state));
-        // As people write it, and as the `e87` command does.
+        // As people write it, and as the `cancraft` command does.
         let id = format!("{id} on {}", bus.label());
         let written = format!("{}:{}", bus, key.1);
         let (name, sender) = (name.as_deref(), sender.as_deref().unwrap_or_default());
@@ -404,9 +404,9 @@ impl Render for Search {
 mod tests {
     use std::path::Path;
 
-    use e87_core::can::CanId;
-    use e87_core::catalogue::{Messages, Units};
-    use e87_engine::SessionInfo;
+    use cancraft_core::can::CanId;
+    use cancraft_core::catalogue::{Messages, Units};
+    use cancraft_engine::SessionInfo;
 
     use super::*;
 

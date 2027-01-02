@@ -7,18 +7,18 @@ highlights and known messages.
 ## Starting
 
 1. Plug the hub into the laptop and open the app. Wait for it to name the hub.
-2. Start your agent in the `e87canbus` folder and tell it what you want to find. Asking it to read
-   this page and `e87 help` is enough introduction.
+2. Start your agent in the project folder and tell it what you want to find. Asking it to read
+   this page and `cancraft help` is enough introduction.
 3. Keep the car's state steady. Ignition on with the engine off is best, because fewer values move.
 
 Listening is electrically silent, so the hub cannot affect the car until you allow sending.
 
-To try this without a car, run `cargo run -p e87-hub -- --simulate` first. Without the app, leave
-`e87 serve` running instead. Nobody can answer requests then, so the agent asks in the conversation
-and uses `e87 mark "held DTC" --seconds 3` while you do it.
+To try this without a car, run `cargo run -p cancraft-hub -- --simulate` first. Without the app,
+leave `cancraft serve` running instead. Nobody can answer requests then, so the agent asks in the
+conversation and uses `cancraft mark "held DTC" --seconds 3` while you do it.
 
-If `e87` is not installed, `cargo run -q -p e87-cli --` does the same. `cargo install --path
-crates/cli` installs it.
+If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same. `cargo install
+--path crates/cli` installs it.
 
 ## For the person
 
@@ -30,17 +30,19 @@ crates/cli` installs it.
 
 ## For the agent
 
-Start with `e87 status`. Then, for each question:
+Start with `cancraft status`. Then, for each question:
 
 1. **Get quiet time.** Ask for 15 seconds with nothing touched. This is how noise is recognised.
-2. **Ask for three tries** of one exact action with `e87 ask`. Say how long to hold it. The command
-   returns when the person answers, and lists their tries.
-3. **Run `e87 compare`.** It lists the ids that changed in every try and would not have by chance.
-4. **Check the best candidate** with `e87 history ID --entries REQUEST`. The data should change just
-   after each press and again at each release.
+2. **Ask for three tries** of one exact action with `cancraft ask`. Say how long to hold it. The
+   command returns when the person answers, and lists their tries.
+3. **Run `cancraft compare`.** It lists the ids that changed in every try and would not have by
+   chance.
+4. **Check the best candidate** with `cancraft history ID --entries REQUEST`. The data should change
+   just after each press and again at each release.
 5. **Try to prove it wrong.** Ask for a similar action that should not change it, such as a
    neighbouring button.
-6. **Record it** with `e87 finding`, and `e87 highlight` it so the person can watch it live.
+6. **Record it** with `cancraft finding`, and `cancraft highlight` it so the person can watch it
+   live.
 
 Ask for one thing at a time, in words that need no CAN knowledge. The person may be in a dark car
 with one hand free.
@@ -63,17 +65,17 @@ ptcan:0x19E unknown (2 times otherwise)
 
 When nothing is found:
 
-- Look at `e87 compare --all` in case the signal shares an id that is always changing.
+- Look at `cancraft compare --all` in case the signal shares an id that is always changing.
 - Ask for longer holds. An id sent once a second can miss a short press.
-- Check `e87 status` for lost frames.
+- Check `cancraft status` for lost frames.
 - Consider that the action may not appear on CAN. Some switches are wired straight to what they work.
 
 ### Adding a known message
 
-`e87 message save` reads the same TOML as `car/messages.toml`:
+`cancraft message save` reads the same TOML as `car/messages.toml`:
 
 ```sh
-e87 message save <<'END'
+cancraft message save <<'END'
 [[message]]
 bus = "kcan"
 id = "0x316"
@@ -100,11 +102,11 @@ END
 Only a person can allow sending on a bus, and an agent can send only exact frames they approved.
 
 ```sh
-e87 ask "May I send this? It asks the pad for its version and changes nothing" --send kcan:711#0322F197
-e87 send kcan:711#0322F197
+cancraft ask "May I send this? It asks the pad for its version and changes nothing" --send kcan:711#0322F197
+cancraft send kcan:711#0322F197
 ```
 
-Explain what each frame should do and what could go wrong before asking. `e87 quiet` stops all
+Explain what each frame should do and what could go wrong before asking. `cancraft quiet` stops all
 sending at once. Never work around a refusal.
 
 ## Afterwards
@@ -113,5 +115,5 @@ Each session is a folder in `sessions/`, which Git ignores because **recordings 
 car's VIN**. Never commit one or paste raw frames from one into a public place. `frames.log` opens in
 SavvyCAN and anything else that reads candump logs.
 
-`e87 sessions` lists them, and `log`, `compare` and `history` take `--session NAME`, so an old
+`cancraft sessions` lists them, and `log`, `compare` and `history` take `--session NAME`, so an old
 recording can answer a new question without the car.

@@ -8,8 +8,8 @@ mod signal_text;
 
 use std::collections::BTreeMap;
 
-use e87_core::can::Bus;
-use e87_core::catalogue::Confidence;
+use cancraft_core::can::Bus;
+use cancraft_core::catalogue::Confidence;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{ButtonVariants as _, Toggle, ToggleVariants as _};

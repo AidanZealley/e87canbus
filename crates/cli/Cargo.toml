@@ -1,6 +1,6 @@
 [package]
-name = "e87-cli"
-description = "The e87 command, for people and agents."
+name = "cancraft-cli"
+description = "The cancraft command, for people and agents."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,15 +12,15 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-e87-core.workspace = true
-e87-engine.workspace = true
+cancraft-core.workspace = true
+cancraft-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-e87-hub.workspace = true
+cancraft-hub.workspace = true
 
 [[bin]]
-name = "e87"
+name = "cancraft"
 path = "src/main.rs"

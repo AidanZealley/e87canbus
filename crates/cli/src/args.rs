@@ -1,17 +1,17 @@
 use std::fmt;
 use std::str::FromStr;
 
+use cancraft_core::can::{Bus, CanId, Frame};
+use cancraft_core::hub::DEFAULT_PORT;
+use cancraft_engine::EntryNumber;
 use clap::{Parser, Subcommand};
-use e87_core::can::{Bus, CanId, Frame};
-use e87_core::hub::DEFAULT_PORT;
-use e87_engine::EntryNumber;
 
 /// Explore the car's CAN traffic together with the person at the app.
 ///
 /// You and the person share one session: the same live traffic, markers, notes, highlights and
 /// known messages. They act in the car and answer on screen. You ask, compare and record.
 #[derive(Parser)]
-#[command(name = "e87", after_help = GUIDE)]
+#[command(name = "cancraft", after_help = GUIDE)]
 pub struct Options {
     /// Print JSON instead of short text.
     #[arg(long, global = true)]
@@ -22,22 +22,23 @@ pub struct Options {
 
 const GUIDE: &str = "\
 How to find what a button does:
-  e87 status                                 is the hub connected, is a session open?
-  e87 start \"DTC button\" --goal \"Find its message\"
-  e87 ask \"Leave everything alone for 15 seconds, then press Done\"
-  e87 ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\"
-  e87 compare                                what changed in every try, and never otherwise?
-  e87 history kcan:0x316 --entries 5         check one candidate closely
-  e87 highlight kcan:0x316                   show the person which one you mean
-  e87 finding \"Bit 0 of byte 0 is the DTC button\" --id kcan:0x316
-  e87 message save < message.toml            add it to the known messages
-  e87 end
+  cancraft status                                 is the hub connected, is a session open?
+  cancraft start \"DTC button\" --goal \"Find its message\"
+  cancraft ask \"Leave everything alone for 15 seconds, then press Done\"
+  cancraft ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\"
+  cancraft compare                                what changed in every try, and never otherwise?
+  cancraft history kcan:0x316 --entries 5         check one candidate closely
+  cancraft highlight kcan:0x316                   show the person which one you mean
+  cancraft finding \"Bit 0 of byte 0 is the DTC button\" --id kcan:0x316
+  cancraft message save < message.toml            add it to the known messages
+  cancraft end
 
 Ids are written bus:id, such as kcan:0x316. Frames are bus:id#data, such as kcan:711#0322F197.
 Buses are kcan (body), ptcan (engine, DSC) and fcan (steering angle, yaw).
 
-Sending: ask first with `e87 ask \"Why\" --send FRAME`. A yes approves exactly those frames until the
-session ends. Only the person can allow sending on a bus, in the app. `e87 quiet` stops it at once.
+Sending: ask first with `cancraft ask \"Why\" --send FRAME`. A yes approves exactly those frames until
+the session ends. Only the person can allow sending on a bus, in the app. `cancraft quiet` stops it
+at once.
 
 Commands that wait give up after --timeout seconds and exit with an error. Waiting again is safe.
 docs/sniffing.md explains how to run a good session.";
@@ -71,7 +72,7 @@ pub enum Action {
     Sessions,
     /// Show a session's markers, notes, findings and requests.
     Log {
-        /// A name from `e87 sessions`. The latest by default.
+        /// A name from `cancraft sessions`. The latest by default.
         #[arg(long)]
         session: Option<String>,
         /// Only entries after this number.
@@ -248,7 +249,7 @@ impl FromStr for FrameArg {
         let IdArg(bus, id) = id.parse()?;
         let data = data
             .parse()
-            .map_err(|error: e87_core::can::CanError| error.to_string())?;
+            .map_err(|error: cancraft_core::can::CanError| error.to_string())?;
         Ok(Self(Frame { bus, id, data }))
     }
 }

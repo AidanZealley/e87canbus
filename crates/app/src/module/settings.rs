@@ -1,8 +1,8 @@
 //! Each setting with its control. A change is sent once, when the person has finished making it.
 
-use e87_core::module::curve::Curve;
-use e87_core::module::{Definition, Kind, Setting, Value};
-use e87_engine::ModuleRequest;
+use cancraft_core::module::curve::Curve;
+use cancraft_core::module::{Definition, Kind, Setting, Value};
+use cancraft_engine::ModuleRequest;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};

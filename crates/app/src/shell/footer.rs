@@ -1,6 +1,6 @@
 //! Whether traffic is being recorded, anything wrong, and what to do next, on every page.
 
-use e87_engine::{Session, What};
+use cancraft_engine::{Session, What};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;

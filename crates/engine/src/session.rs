@@ -1,7 +1,7 @@
 //! One sitting with the car: what was tried, when, and what was learned.
 
-use e87_core::can::{Bus, CanId, Frame};
-use e87_core::hub::RepeatingFrame;
+use cancraft_core::can::{Bus, CanId, Frame};
+use cancraft_core::hub::RepeatingFrame;
 use serde::{Deserialize, Serialize};
 
 use crate::compare::Try;
@@ -69,7 +69,7 @@ pub struct Entry {
 pub enum Author {
     /// Someone using the app.
     Person,
-    /// Anything using the `e87` command.
+    /// Anything using the `cancraft` command.
     Agent,
     /// The engine itself, noting something such as a lost hub connection.
     Engine,

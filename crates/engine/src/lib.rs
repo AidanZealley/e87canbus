@@ -29,10 +29,10 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
-use e87_core::catalogue::Message;
-use e87_core::hub::RepeatingFrame;
-use e87_core::module::uds::ModuleAddress;
+use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
+use cancraft_core::catalogue::Message;
+use cancraft_core::hub::RepeatingFrame;
+use cancraft_core::module::uds::ModuleAddress;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -177,8 +177,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// For the app. The returned handle speaks for a person, and `e87` can join until it stops.
-    /// Must be called inside a Tokio runtime.
+    /// For the app. The returned handle speaks for a person, and `cancraft` can join until it
+    /// stops. Must be called inside a Tokio runtime.
     pub fn start(project: Project) -> Self {
         actor::start(project, true)
     }

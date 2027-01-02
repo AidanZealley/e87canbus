@@ -95,8 +95,8 @@ off.
 - **Who can connect.** The hub has no password, so it answers only over the USB cable. On Wi-Fi, anyone
   on the network could send to the car. To allow it anyway, such as for a bench, add `"wlan0"` in
   `crates/hub/pi/hub.nft` and install again.
-- **Something is wrong.** On the Pi, `sudo journalctl -u e87-hub` shows what the hub said since it
-  started.
+- **Something is wrong.** On the Pi, `sudo journalctl -u cancraft-hub` shows what the hub said since
+  it started.
 
 | Message | Meaning |
 |---|---|

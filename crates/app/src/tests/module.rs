@@ -1,8 +1,8 @@
 //! Changing a simulated module's settings, and everything that must not be sent.
 
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Node, Value};
-use e87_engine::{Module, ModuleRequest, State};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Node, Value};
+use cancraft_engine::{Module, ModuleRequest, State};
 use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point};
 
 use super::*;

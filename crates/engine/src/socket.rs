@@ -1,4 +1,4 @@
-//! How `e87` reaches the engine in another process, such as the open app.
+//! How `cancraft` reaches the engine in another process, such as the open app.
 //!
 //! One JSON value per line over a Unix socket. The engine pushes its state and trace as they
 //! change, so a joined [`Engine`] works like one in the same process. Everyone who arrives this
@@ -78,7 +78,7 @@ impl Drop for Claim {
 fn bind() -> io::Result<(PathBuf, StdListener)> {
     let process = std::process::id();
     for number in 0.. {
-        let path = std::env::temp_dir().join(format!("e87-{process}-{number}.sock"));
+        let path = std::env::temp_dir().join(format!("cancraft-{process}-{number}.sock"));
         match StdListener::bind(&path) {
             Ok(listener) => return Ok((path, listener)),
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
@@ -114,7 +114,7 @@ impl Visitor {
     }
 }
 
-/// From the engine to `e87`. Each command is answered in turn.
+/// From the engine to `cancraft`. Each command is answered in turn.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Said {
@@ -131,12 +131,12 @@ async fn listen(listener: UnixListener, visitor: Visitor) {
                 Ok((stream, _)) => {
                     let visitor = visitor.clone();
                     tokio::spawn(async move {
-                        // A broken connection affects only the `e87` at the other end.
+                        // A broken connection affects only the `cancraft` at the other end.
                         let _ = attend(stream, visitor).await;
                     });
                 }
                 Err(error) => {
-                    eprintln!("e87 can no longer join: {error}");
+                    eprintln!("cancraft can no longer join: {error}");
                     return;
                 }
             },

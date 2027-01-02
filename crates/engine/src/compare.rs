@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use e87_core::can::{Bus, CanId, Payload, TimedFrame};
+use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 use serde::Serialize;
 
 /// People mark what they do a little early or late, so each try is widened by this much.
@@ -300,7 +300,7 @@ fn bits(data: Payload) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use e87_core::can::Frame;
+    use cancraft_core::can::Frame;
 
     const SECOND: u64 = 1_000_000;
 

@@ -9,8 +9,8 @@ use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
-use e87_core::hub::Link;
+use cancraft_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
+use cancraft_core::hub::Link;
 use socketcan::nl::{CanBitTiming, CanCtrlModes, CanState};
 use socketcan::{
     CanCtrlMode, CanDataFrame, CanFrame, CanInterface, CanSocket, EmbeddedFrame,

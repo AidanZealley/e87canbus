@@ -5,7 +5,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use e87_engine::{Author, Connection, Engine, EntryNumber, HubInfo, Lasted, What, now_us};
+use cancraft_engine::{Author, Connection, Engine, EntryNumber, HubInfo, Lasted, What, now_us};
 use tokio::time::timeout;
 
 use crate::args::IdArg;
@@ -31,7 +31,7 @@ pub async fn answer(
     as_json: bool,
 ) -> anyhow::Result<()> {
     let again = format!(
-        "no answer yet. It is still on their screen: carry on with `e87 wait answer {number}`"
+        "no answer yet. It is still on their screen: carry on with `cancraft wait answer {number}`"
     );
     let session = within(seconds, &again, async {
         let mut state = engine.state();
@@ -68,7 +68,7 @@ pub async fn entry(
     as_json: bool,
 ) -> anyhow::Result<()> {
     let mut state = engine.state();
-    let latest = |state: &e87_engine::State| {
+    let latest = |state: &cancraft_engine::State| {
         let session = state.session.as_ref()?;
         Some(session.entries.len() as EntryNumber)
     };

@@ -6,17 +6,17 @@ lists rules that protect the car. A change that breaks one of those rules is wro
 ## Commands
 
 ```sh
-cargo test                                  # everything except the app; seconds
+cargo test                                     # everything except the app; seconds
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all
-cargo test -p e87-app                       # the first app build takes several minutes
-scripts/screenshot-app.sh out.png           # see the app without a screen
-cargo run -p e87-hub -- --simulate          # traffic without a car
-scripts/test-can.sh                         # the hub's CAN code, on Linux's virtual buses; needs sudo
-cargo run -p e87-cli -- help                # join the session open in the app
-pio test -d firmware -e native              # firmware logic, without a board
-pio run -d firmware                         # every module's firmware
-UPDATE_HEADERS=1 cargo test -p e87-core --test firmware_headers   # after editing modules/*.toml
+cargo test -p cancraft-app                     # the first app build takes several minutes
+scripts/screenshot-app.sh out.png              # see the app without a screen
+cargo run -p cancraft-hub -- --simulate        # traffic without a car
+scripts/test-can.sh                            # the hub's CAN code, on Linux's virtual buses; needs sudo
+cargo run -p cancraft-cli -- help              # join the session open in the app
+pio test -d firmware -e native                 # firmware logic, without a board
+pio run -d firmware                            # every module's firmware
+UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers   # after editing modules/*.toml
 ```
 
 ## Conventions

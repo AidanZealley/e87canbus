@@ -7,11 +7,11 @@ mod detail;
 mod diagram;
 mod layout;
 
-use e87_core::can::{Access, Bus};
-use e87_core::hub::{BusStatus, Link};
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Definition, Node};
-use e87_engine::{Command, Module, ModuleStatus, State};
+use cancraft_core::can::{Access, Bus};
+use cancraft_core::hub::{BusStatus, Link};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Definition, Node};
+use cancraft_engine::{Command, Module, ModuleStatus, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -168,7 +168,7 @@ fn card(part: &Part, live: &Live, cx: &App) -> Card {
     let state = live.state();
     match part {
         Part::Hub => match &state.connection {
-            e87_engine::Connection::Connected { hub, .. } => Card {
+            cancraft_engine::Connection::Connected { hub, .. } => Card {
                 name: "Hub".into(),
                 note: live::role(hub.role).into(),
                 heard: true,

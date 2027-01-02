@@ -6,8 +6,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use e87_core::can::Bus;
-use e87_engine::{State, Trace, TraceRow};
+use cancraft_core::can::Bus;
+use cancraft_engine::{State, Trace, TraceRow};
 
 use super::history::Samples;
 use crate::known::{Key, known};
@@ -271,8 +271,8 @@ impl Rows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use e87_core::can::{CanId, Frame, TimedFrame};
-    use e87_core::catalogue::{Messages, Units};
+    use cancraft_core::can::{CanId, Frame, TimedFrame};
+    use cancraft_core::catalogue::{Messages, Units};
 
     const SPEED: Key = (Bus::Kcan, CanId::new(0x1A0));
     const MYSTERY: Key = (Bus::Ptcan, CanId::new(0x0A8));

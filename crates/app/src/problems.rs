@@ -1,7 +1,7 @@
 //! Everything wrong right now, in words that say what to do about it.
 
-use e87_core::hub::Link;
-use e87_engine::{Connection, ModuleStatus, State};
+use cancraft_core::hub::Link;
+use cancraft_engine::{Connection, ModuleStatus, State};
 
 use crate::known::module_name;
 use crate::live::{buses, sentence};
@@ -136,10 +136,10 @@ pub fn grouped(count: u64) -> String {
 mod tests {
     use std::collections::{BTreeMap, VecDeque};
 
-    use e87_core::can::{Access, Bus};
-    use e87_core::hub::{BusStatus, HubRole};
-    use e87_core::module::uds::ModuleAddress;
-    use e87_engine::{HubInfo, Module};
+    use cancraft_core::can::{Access, Bus};
+    use cancraft_core::hub::{BusStatus, HubRole};
+    use cancraft_core::module::uds::ModuleAddress;
+    use cancraft_engine::{HubInfo, Module};
 
     use super::*;
 

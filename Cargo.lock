@@ -958,6 +958,80 @@ dependencies = [
 ]
 
 [[package]]
+name = "cancraft-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cancraft-core",
+ "cancraft-engine",
+ "cancraft-hub",
+ "clap",
+ "dirs 6.0.0",
+ "gpui-kit",
+ "serde",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "cancraft-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cancraft-core",
+ "cancraft-engine",
+ "cancraft-hub",
+ "clap",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "cancraft-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.31",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "cancraft-engine"
+version = "0.1.0"
+dependencies = [
+ "cancraft-core",
+ "cancraft-hub",
+ "espflash",
+ "jiff 0.2.46",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.31",
+ "tokio",
+ "tokio-serial",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "cancraft-hub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cancraft-core",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "socket2",
+ "socketcan",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1720,80 +1794,6 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
-name = "e87-app"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "dirs 6.0.0",
- "e87-core",
- "e87-engine",
- "e87-hub",
- "gpui-kit",
- "serde",
- "tempfile",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "e87-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "e87-core",
- "e87-engine",
- "e87-hub",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "e87-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.31",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "e87-engine"
-version = "0.1.0"
-dependencies = [
- "e87-core",
- "e87-hub",
- "espflash",
- "jiff 0.2.46",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.31",
- "tokio",
- "tokio-serial",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "e87-hub"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "e87-core",
- "libc",
- "serde",
- "serde_json",
- "socket2",
- "socketcan",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
-]
 
 [[package]]
 name = "either"

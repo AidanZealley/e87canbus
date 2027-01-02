@@ -3,7 +3,7 @@
 //! K-CAN is a bar on the left with its own parts beside it, and the other two are on the right with
 //! theirs. Whatever joins the two sides is in the middle, as it is in the car.
 
-use e87_core::can::Bus;
+use cancraft_core::can::Bus;
 use gpui_kit::{Bounds, Pixels, Point, Size, point, px, size};
 
 use super::Part;
@@ -222,7 +222,7 @@ fn cut([a, b, c, d]: Curve, at: f32) -> (Curve, Curve) {
 
 #[cfg(test)]
 mod tests {
-    use e87_core::module::Node;
+    use cancraft_core::module::Node;
 
     use super::*;
 

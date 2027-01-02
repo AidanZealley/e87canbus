@@ -1,7 +1,7 @@
 //! What sessions say, as text.
 
-use e87_core::can::{Bus, CanId, Frame};
-use e87_engine::{Author, Entry, Lasted, SessionInfo, State, What};
+use cancraft_core::can::{Bus, CanId, Frame};
+use cancraft_engine::{Author, Entry, Lasted, SessionInfo, State, What};
 
 use crate::known::{Key, known};
 use crate::live;
@@ -11,7 +11,7 @@ pub const ONE: &str = "investigation";
 pub const MANY: &str = "Investigations";
 
 /// Everything an agent needs to hear to join in. Paste it into a terminal agent started in the
-/// e87canbus folder.
+/// project folder.
 pub fn invitation(session: &SessionInfo) -> String {
     let goal = match session.goal.as_str() {
         "" => "Ask me what I want to find out.".to_owned(),
@@ -19,8 +19,8 @@ pub fn invitation(session: &SessionInfo) -> String {
     };
     format!(
         "I am in the car with the app open, and the {ONE} \"{}\" is recording. Join it and help \
-         me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `e87 help` and \
-         `e87 status`. I see your requests on my screen and answer there.",
+         me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
+         `cancraft status`. I see your requests on my screen and answer there.",
         session.title
     )
 }
@@ -80,7 +80,7 @@ pub fn author(by: Author) -> &'static str {
     match by {
         Author::Person => "You",
         Author::Agent => "Agent",
-        Author::Engine => "E87",
+        Author::Engine => "CANcraft",
     }
 }
 

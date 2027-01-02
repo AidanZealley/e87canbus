@@ -1,7 +1,7 @@
 //! Working through a session from both sides: the person in the window, the agent by its handle.
 
-use e87_core::can::{Frame, Payload};
-use e87_engine::{Done, EntryNumber, Lasted, Session, What};
+use cancraft_core::can::{Frame, Payload};
+use cancraft_engine::{Done, EntryNumber, Lasted, Session, What};
 use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString};
 
 use super::*;

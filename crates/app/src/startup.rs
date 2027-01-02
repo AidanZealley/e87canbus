@@ -1,9 +1,9 @@
-//! Opens the e87canbus folder, and says what to do when it cannot be opened.
+//! Opens the project folder, and says what to do when it cannot be opened.
 
 use std::env::{current_dir, current_exe};
 use std::path::{Path, PathBuf};
 
-use e87_engine::{Command, Engine, Project};
+use cancraft_engine::{Command, Engine, Project};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -164,7 +164,7 @@ impl Render for Startup {
                             .with_variant(EmptyMediaVariant::Icon)
                             .child(Icon::new(IconName::FolderOpen)),
                     )
-                    .title(EmptyTitle::new().child("Cannot open the e87canbus folder"))
+                    .title(EmptyTitle::new().child("Cannot open the project folder"))
                     .description(EmptyDescription::new().child(problem)),
             )
             .content(

@@ -2,18 +2,18 @@
 //! limit or default is typed twice. After changing any of them, run:
 //!
 //! ```sh
-//! UPDATE_HEADERS=1 cargo test -p e87-core --test firmware_headers
+//! UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers
 //! ```
 
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use e87_core::can::Bus;
-use e87_core::catalogue::Messages;
-use e87_core::module::uds::{self, Refusal, Routine};
-use e87_core::module::{Definition, Encoding, Kind, Node, Value, curve, isotp, usb};
-use e87_core::{action, module};
+use cancraft_core::can::Bus;
+use cancraft_core::catalogue::Messages;
+use cancraft_core::module::uds::{self, Refusal, Routine};
+use cancraft_core::module::{Definition, Encoding, Kind, Node, Value, curve, isotp, usb};
+use cancraft_core::{action, module};
 
 const NOTICE: &str = "// Generated. See crates/core/tests/firmware_headers.rs.\n#pragma once\n\n";
 
@@ -43,7 +43,7 @@ fn the_firmware_headers_are_up_to_date() {
         let found = fs::read_to_string(&path).unwrap_or_default();
         assert!(
             found == wanted,
-            "{} is out of date. Run: UPDATE_HEADERS=1 cargo test -p e87-core --test firmware_headers",
+            "{} is out of date. Run: UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers",
             path.display()
         );
     }
@@ -61,7 +61,7 @@ fn protocol() -> String {
     let signal = &speed.signals[0];
     assert_eq!((signal.start, signal.length, signal.scale), (0, 12, 0.1));
 
-    let base = |id: e87_core::can::CanId| hex(id.raw() - 1);
+    let base = |id: cancraft_core::can::CanId| hex(id.raw() - 1);
     let first = Node::new(1);
     let constants = [
         ("uint8_t version", module::PROTOCOL.to_string()),

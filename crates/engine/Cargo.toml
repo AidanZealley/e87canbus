@@ -1,5 +1,5 @@
 [package]
-name = "e87-engine"
+name = "cancraft-engine"
 description = "The live state shared by the app and the command-line tool."
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-e87-core.workspace = true
+cancraft-core.workspace = true
 espflash.workspace = true
 jiff.workspace = true
 serde.workspace = true
@@ -21,6 +21,6 @@ tokio-serial.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-e87-hub.workspace = true
+cancraft-hub.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }

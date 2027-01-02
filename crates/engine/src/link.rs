@@ -3,7 +3,7 @@
 use std::io;
 use std::time::Duration;
 
-use e87_core::hub::{CLIENT_TIMEOUT_MS, FromHub, PING_INTERVAL_MS, PROTOCOL, ToHub};
+use cancraft_core::hub::{CLIENT_TIMEOUT_MS, FromHub, PING_INTERVAL_MS, PROTOCOL, ToHub};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -148,8 +148,8 @@ fn encode(message: &ToHub) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use e87_core::can::{Bus, CanId, Frame, Payload, TimedFrame};
-    use e87_core::hub::HubRole;
+    use cancraft_core::can::{Bus, CanId, Frame, Payload, TimedFrame};
+    use cancraft_core::hub::HubRole;
 
     #[test]
     fn frames_from_a_hub_with_a_wrong_clock_get_this_computers_time() {

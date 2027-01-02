@@ -1,5 +1,5 @@
 [package]
-name = "e87-core"
+name = "cancraft-core"
 description = "CAN frames, the car's known messages, module definitions and the two wire protocols."
 version.workspace = true
 edition.workspace = true

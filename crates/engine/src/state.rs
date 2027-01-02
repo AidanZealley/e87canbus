@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use e87_core::action::Action;
-use e87_core::can::{Access, Bus, CanId, TimedFrame};
-use e87_core::catalogue::{Messages, Units};
-use e87_core::hub::{BusStatus, HubRole, RepeatingFrame};
-use e87_core::module::{Announcement, Definition};
+use cancraft_core::action::Action;
+use cancraft_core::can::{Access, Bus, CanId, TimedFrame};
+use cancraft_core::catalogue::{Messages, Units};
+use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
+use cancraft_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::modules::Modules;

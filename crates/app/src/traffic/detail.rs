@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-use e87_core::can::Payload;
-use e87_core::catalogue::{ByteOrder, Signal};
+use cancraft_core::can::Payload;
+use cancraft_core::catalogue::{ByteOrder, Signal};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
@@ -25,7 +25,7 @@ use crate::known::{Key, Known, known, number, reading};
 use crate::look::{self, Look as _, button};
 use crate::problems::{frames, grouped};
 use crate::shell::dot;
-use e87_engine::Command;
+use cancraft_engine::Command;
 
 /// Enough to be smooth at any width this panel can have.
 const COLUMNS: usize = 240;

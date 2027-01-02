@@ -5,9 +5,9 @@ pub mod module;
 
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
-use e87_core::hub::Link;
-use e87_core::module::{Definition, is_module_id};
+use cancraft_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
+use cancraft_core::hub::Link;
+use cancraft_core::module::{Definition, is_module_id};
 use tokio::sync::mpsc;
 
 use crate::buses::{Buses, Health, Received};

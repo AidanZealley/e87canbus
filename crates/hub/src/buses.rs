@@ -1,5 +1,5 @@
-use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::Link;
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::hub::Link;
 use tokio::sync::mpsc;
 
 /// CAN hardware, or something standing in for it. Every bus starts at [`Access::Listen`].

@@ -7,9 +7,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use e87_core::can::{Access, Bus};
-use e87_core::hub::{BusStatus, HubRole};
-use e87_engine::{Command, CommandError, Connection, Done, Engine, State, Trace};
+use cancraft_core::can::{Access, Bus};
+use cancraft_core::hub::{BusStatus, HubRole};
+use cancraft_engine::{Command, CommandError, Connection, Done, Engine, State, Trace};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AppContext as _, Context, Entity, Task, Window};

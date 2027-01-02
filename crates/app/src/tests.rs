@@ -9,12 +9,12 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use e87_core::can::{Access, Bus, CanId};
-use e87_core::catalogue::{Confidence, Messages};
-use e87_core::hub::HubRole;
-use e87_engine::{Command, Connection, Engine, Project};
-use e87_hub::server::{Identity, serve};
-use e87_hub::simulated::Simulated;
+use cancraft_core::can::{Access, Bus, CanId};
+use cancraft_core::catalogue::{Confidence, Messages};
+use cancraft_core::hub::HubRole;
+use cancraft_engine::{Command, Connection, Engine, Project};
+use cancraft_hub::server::{Identity, serve};
+use cancraft_hub::simulated::Simulated;
 use gpui_kit::component::{IndexPath, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext};

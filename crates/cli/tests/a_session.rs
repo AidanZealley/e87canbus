@@ -1,4 +1,4 @@
-//! A whole session: an agent using only `e87`, a person at the app, and a car with a button.
+//! A whole session: an agent using only `cancraft`, a person at the app, and a car with a button.
 
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
@@ -8,16 +8,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::hub::Link;
+use cancraft_engine::{Command, Done, Engine, Project, now_us};
+use cancraft_hub::buses::{Buses, Health, Received};
 use common::{connected_in, hub_with, project_folder, until};
-use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::Link;
-use e87_engine::{Command, Done, Engine, Project, now_us};
-use e87_hub::buses::{Buses, Health, Received};
 use tokio::sync::mpsc;
 
-/// Runs `e87` in the project folder. Returns what it printed, or its error.
-async fn e87(root: &Path, arguments: &[&str]) -> Result<String, String> {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_e87"));
+/// Runs `cancraft` in the project folder. Returns what it printed, or its error.
+async fn cancraft(root: &Path, arguments: &[&str]) -> Result<String, String> {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cancraft"));
     command.current_dir(root).args(arguments);
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
@@ -89,20 +89,20 @@ impl Buses for Car {
 #[tokio::test]
 async fn an_agent_and_a_person_find_a_button() {
     let root = project_folder();
-    let nothing = e87(&root, &["status"]).await.unwrap_err();
+    let nothing = cancraft(&root, &["status"]).await.unwrap_err();
     assert!(nothing.contains("open the app"), "{nothing}");
 
     let pressed = Arc::new(AtomicBool::new(false));
     let (car, received) = Car::start(pressed.clone());
     let person = connected_in(&root, &hub_with(car, received).await).await;
-    e87(&root, &["start", "Find DTC", "--goal", "Its message"])
+    cancraft(&root, &["start", "Find DTC", "--goal", "Its message"])
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_secs(4)).await;
 
     let asking = tokio::spawn({
         let root = root.clone();
-        async move { e87(&root, &["ask", "Hold the DTC button, three times"]).await }
+        async move { cancraft(&root, &["ask", "Hold the DTC button, three times"]).await }
     });
     let state = until(&person, |state| {
         state.session.as_ref().unwrap().unanswered().count() == 1
@@ -144,7 +144,7 @@ async fn an_agent_and_a_person_find_a_button() {
     assert!(answered.contains("yes Done"), "{answered}");
     assert_eq!(answered.matches("try at").count(), 3, "{answered}");
 
-    let found = e87(&root, &["compare"]).await.unwrap();
+    let found = cancraft(&root, &["compare"]).await.unwrap();
     assert_eq!(found.matches("otherwise)").count(), 1, "{found}");
     assert!(found.contains("kcan:0x316"), "{found}");
     assert!(
@@ -153,19 +153,19 @@ async fn an_agent_and_a_person_find_a_button() {
     );
     let ask = ask.to_string();
     let history = ["history", "kcan:0x316", "--entries", &ask];
-    let history = e87(&root, &history).await.unwrap();
+    let history = cancraft(&root, &history).await.unwrap();
     assert!(history.contains("6 changes in"), "{history}");
 
     // What it learns reaches the person's screen and the file.
-    e87(&root, &["highlight", "kcan:0x316"]).await.unwrap();
+    cancraft(&root, &["highlight", "kcan:0x316"]).await.unwrap();
     until(&person, |state| state.highlights.len() == 1).await;
-    e87(&root, &["finding", "Bit 0", "--id", "kcan:0x316"])
+    cancraft(&root, &["finding", "Bit 0", "--id", "kcan:0x316"])
         .await
         .unwrap();
-    let log = e87(&root, &["log"]).await.unwrap();
+    let log = cancraft(&root, &["log"]).await.unwrap();
     assert!(log.contains("agent finding: Bit 0 kcan:0x316"), "{log}");
 
-    let refused = e87(&root, &["send", "kcan:711#00"]).await.unwrap_err();
+    let refused = cancraft(&root, &["send", "kcan:711#00"]).await.unwrap_err();
     assert!(refused.contains("has not been approved"), "{refused}");
 }
 
@@ -187,7 +187,7 @@ async fn waiting_for_a_change_ignores_what_always_changes() {
             "--timeout",
             "5",
         ];
-        async move { e87(&root, &wait).await }
+        async move { cancraft(&root, &wait).await }
     });
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(!waiting.is_finished(), "a counter is not a change");
@@ -202,7 +202,7 @@ async fn it_works_without_the_app() {
     let root = project_folder();
     let (car, received) = Car::start(Arc::default());
     let address = hub_with(car, received).await;
-    let mut serve = std::process::Command::new(env!("CARGO_BIN_EXE_e87"))
+    let mut serve = std::process::Command::new(env!("CARGO_BIN_EXE_cancraft"))
         .current_dir(&root)
         .args(["serve", "--hub", &address])
         .spawn()
@@ -211,17 +211,17 @@ async fn it_works_without_the_app() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(Project::open(&root).is_err(), "two engines share the files");
-    e87(&root, &["start", "Alone"]).await.unwrap();
-    let unheard = e87(&root, &["ask", "Press it"]).await.unwrap_err();
+    cancraft(&root, &["start", "Alone"]).await.unwrap();
+    let unheard = cancraft(&root, &["ask", "Press it"]).await.unwrap_err();
     assert!(unheard.contains("nobody can see"), "{unheard}");
-    e87(&root, &["mark", "pressed", "--seconds", "0.1"])
+    cancraft(&root, &["mark", "pressed", "--seconds", "0.1"])
         .await
         .unwrap();
-    e87(&root, &["end"]).await.unwrap();
+    cancraft(&root, &["end"]).await.unwrap();
     serve.kill().unwrap();
     serve.wait().unwrap();
 
-    let sessions = e87(&root, &["sessions"]).await.unwrap();
+    let sessions = cancraft(&root, &["sessions"]).await.unwrap();
     assert!(sessions.contains("alone"), "{sessions}");
     drop(Project::open(&root).expect("the files should be free again"));
 }

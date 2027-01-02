@@ -5,8 +5,8 @@ use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write as _};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use e87_core::can::TimedFrame;
-use e87_core::candump;
+use cancraft_core::can::TimedFrame;
+use cancraft_core::candump;
 use serde::Deserialize;
 
 use crate::clock::now_us;
@@ -204,11 +204,11 @@ fn seek_to(file: &mut (impl BufRead + Seek), from_us: u64) -> io::Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use e87_core::can::{Bus, CanId, Frame, Payload};
+    use cancraft_core::can::{Bus, CanId, Frame, Payload};
 
     #[test]
     fn frames_that_cannot_be_written_are_counted_as_lost() {
-        let sessions = std::env::temp_dir().join(format!("e87-full-{}", std::process::id()));
+        let sessions = std::env::temp_dir().join(format!("cancraft-full-{}", std::process::id()));
         fs::create_dir_all(&sessions).unwrap();
         let info = SessionInfo {
             name: "full".into(),

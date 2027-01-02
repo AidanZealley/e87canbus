@@ -1,10 +1,10 @@
 //! One part of the car closely: what it is, how it is doing, and what it says.
 
-use e87_core::can::Bus;
-use e87_core::catalogue::Unit;
-use e87_core::module::Node;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Connection, Module, ModuleStatus};
+use cancraft_core::can::Bus;
+use cancraft_core::catalogue::Unit;
+use cancraft_core::module::Node;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{Connection, Module, ModuleStatus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::{
