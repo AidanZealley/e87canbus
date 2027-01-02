@@ -101,6 +101,12 @@ void usb_lines_are_fixed() {
   TEST_ASSERT_EQUAL_HEX16(0x29b1, crc16(digits));
 }
 
+void versions_read_as_the_laptop_expects() {
+  TEST_ASSERT_EQUAL_STRING("0.1.0", text({0, 1, 0}).data());
+  TEST_ASSERT_EQUAL_STRING("9.10.109", text({9, 10, 109}).data());
+  TEST_ASSERT_EQUAL_STRING("255.255.255", text({255, 255, 255}).data());
+}
+
 // The same bytes as `announcements_round_trip` in module.rs.
 void announcements_are_fixed() {
   PretendBoard board;
@@ -404,6 +410,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(answers_are_fixed);
   RUN_TEST(usb_lines_are_fixed);
+  RUN_TEST(versions_read_as_the_laptop_expects);
   RUN_TEST(announcements_are_fixed);
   RUN_TEST(the_counter_is_zero_only_after_a_start);
   RUN_TEST(long_answers_wait_for_the_laptop);

@@ -16,6 +16,8 @@ Pad pad(pad_module, trellis, EspBoard::supply_millivolts);
 
 }  // namespace
 
+constinit const esp_app_desc_t esp_app_desc = describe(button_pad::definition, kVersion);
+
 void setup() {
   board.start(pad_module, pad);
   trellis.start();
