@@ -120,7 +120,7 @@ impl Investigations {
         };
         let dial = match chosen {
             Chosen::Id(key) => {
-                let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
+                let id = narrowing.id(key);
                 id.and_then(|id| Some((key, id.dial.as_ref()?.signal.clone())))
             }
             Chosen::Latest | Chosen::Step(..) => None,
@@ -319,7 +319,7 @@ impl Investigations {
     ) -> impl IntoElement + use<> {
         let palette = cx.palette();
         let key = row.key;
-        let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
+        let id = narrowing.id(key);
         let out = id.and_then(|id| id.out);
         let out = out.filter(|out| evidence.step == Some(out.step));
         let alike = id.and_then(|id| id.dial.as_ref()).map(words::alike);

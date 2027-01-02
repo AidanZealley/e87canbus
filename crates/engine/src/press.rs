@@ -4,8 +4,9 @@ use cancraft_core::action::{MAX_STEPS, Sequence, Step, Trigger};
 use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 
 use crate::compare::Try;
+use crate::history::SILENCE_US;
 use crate::investigation::Investigation;
-use crate::narrow::{Expects, SILENCE_US};
+use crate::narrow::Expects;
 
 /// People mark what they do a little early or late.
 const SLACK_US: u64 = 500_000;

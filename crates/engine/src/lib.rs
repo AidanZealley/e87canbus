@@ -10,6 +10,7 @@ pub mod compare;
 mod countdown;
 mod fake_car;
 mod follow;
+mod history;
 mod investigation;
 mod link;
 mod modules;
@@ -24,6 +25,7 @@ mod state;
 pub use clock::now_us;
 pub use countdown::{Countdown, Counting, Cue, Doing};
 pub use follow::Dial;
+pub use history::History;
 pub use investigation::{
     Answer, Approved, Author, CarKind, Entry, EntryNumber, Investigation, InvestigationInfo,
     Lasted, What,

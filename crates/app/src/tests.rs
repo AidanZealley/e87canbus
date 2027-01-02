@@ -569,9 +569,12 @@ fn quitting_waits_for_the_investigation_to_be_ended(cx: &mut TestAppContext) {
     let made = std::process::Command::new("mkfifo").arg(&busy).status();
     assert!(made.unwrap().success());
     let text = "Looked at the fuse box".into();
-    let note = app.engine.run(Command::Note { text });
-    let saved = async { tokio::time::timeout(Duration::from_millis(50), note).await };
-    assert!(app.runtime.block_on(saved).is_err(), "the disk is not busy");
+    let engine = app.engine.clone();
+    let note = async move { engine.run(Command::Note { text }).await };
+    let note = app.runtime.spawn(note);
+    // Not tokio's clock, which may need the thread that is now waiting for the disk.
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!note.is_finished(), "the disk is not busy");
     let disk = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
         fs::read(busy).unwrap()

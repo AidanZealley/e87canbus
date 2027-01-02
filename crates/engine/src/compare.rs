@@ -7,7 +7,8 @@
 use cancraft_core::can::{Bus, CanId, TimedFrame};
 use serde::{Deserialize, Serialize};
 
-use crate::narrow::{Expects, History, Window, judge};
+use crate::history::History;
+use crate::narrow::{Expects, Window, judge};
 
 /// From when to when something was happening, by frame time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +81,7 @@ pub fn compare(
     let (mut changes, mut usual) = (Vec::new(), Vec::new());
     for id in judged.ids {
         if id.usual_every_time {
-            usual.push((id.bus, id.id));
+            usual.push(id.key());
         } else if id.out.is_none() {
             changes.extend(id.change);
         }

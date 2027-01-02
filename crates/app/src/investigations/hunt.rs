@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cancraft_engine::compare::Try;
-use cancraft_engine::narrow::{Expects, History, Narrowed, Narrowing, Step, narrow};
-use cancraft_engine::{EntryNumber, Follower, Investigation, SavedInvestigation, State};
+use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Step, narrow};
+use cancraft_engine::{EntryNumber, Follower, History, Investigation, SavedInvestigation, State};
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 use tokio::sync::watch;
 
@@ -239,7 +239,7 @@ fn evidence(
 ) -> Evidence {
     if let Chosen::Id(key) = chosen {
         let between = investigation.info.started_us..history.last_us();
-        let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
+        let id = narrowing.id(key);
         return Evidence {
             step: None,
             heard_us: between.end,
@@ -362,7 +362,7 @@ fn row(history: &History, id: &Narrowed, between: &Range<u64>) -> Row {
         }
     }
     Row {
-        key: (id.bus, id.id),
+        key: id.key(),
         points,
         other_way: dial.is_some_and(|dial| dial.like < 0.),
     }
