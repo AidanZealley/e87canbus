@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use cancraft_core::catalogue::{Actions, Messages, Units};
 use cancraft_core::module::Definition;
+use cancraft_core::profile::Profiles;
 use thiserror::Error;
 
 use crate::modules::Firmware;
@@ -18,6 +19,7 @@ pub struct Project {
     pub(crate) messages: Messages,
     pub(crate) units: Units,
     pub(crate) actions: Actions,
+    pub(crate) profiles: Profiles,
     pub(crate) definitions: Vec<Definition>,
 }
 
@@ -44,6 +46,7 @@ impl Project {
         let messages = load(&root.join("car/messages.toml"), Messages::parse)?;
         let units = load(&root.join("car/units.toml"), Units::parse)?;
         let actions = load(&root.join("car/actions.toml"), Actions::parse)?;
+        let profiles = load_profiles(&root.join("car/profiles.toml"))?;
         let definitions = load_definitions(&root.join("modules"))?;
         Ok(Self {
             root,
@@ -51,6 +54,7 @@ impl Project {
             messages,
             units,
             actions,
+            profiles,
             definitions,
         })
     }
@@ -91,6 +95,12 @@ impl Project {
         self.actions = actions;
         Ok(())
     }
+
+    pub(crate) fn save_profiles(&mut self, profiles: Profiles) -> Result<(), ProjectError> {
+        save(&self.root.join("car/profiles.toml"), profiles.to_toml())?;
+        self.profiles = profiles;
+        Ok(())
+    }
 }
 
 fn save(path: &Path, text: Result<String, impl ToString>) -> Result<(), ProjectError> {
@@ -122,6 +132,14 @@ pub(crate) fn load<T, E: ToString>(
 ) -> Result<T, ProjectError> {
     let text = fs::read_to_string(path).map_err(|error| ProjectError::new(path, error))?;
     parse(&text).map_err(|error| ProjectError::new(path, error))
+}
+
+/// There is no file until a person makes their first one.
+fn load_profiles(path: &Path) -> Result<Profiles, ProjectError> {
+    match path.exists() {
+        true => load(path, Profiles::parse),
+        false => Ok(Profiles::default()),
+    }
 }
 
 fn load_definitions(folder: &Path) -> Result<Vec<Definition>, ProjectError> {

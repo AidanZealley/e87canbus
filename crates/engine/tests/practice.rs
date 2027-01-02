@@ -7,6 +7,7 @@ use std::fs;
 use cancraft_core::can::{Bus, CanId};
 use cancraft_core::catalogue::{Actions, Confidence, Message, Messages};
 use cancraft_core::hub::HubRole;
+use cancraft_core::profile::{Profile, Profiles};
 use cancraft_engine::{Command, CommandError, State};
 use cancraft_hub::simulated::practice;
 use common::*;
@@ -100,7 +101,15 @@ async fn what_a_button_did_in_a_practice_car_never_reaches_the_real_one() {
     let action = real.actions[0].clone();
     engine.run(Command::SaveAction { action }).await.unwrap();
     assert_eq!(engine.state().borrow().actions.actions.len(), 1);
+    let profile = Profile {
+        name: "Practice".into(),
+        buttons: vec![],
+    };
+    engine.run(Command::AddProfile { profile }).await.unwrap();
+    assert_eq!(engine.state().borrow().profiles.profiles.len(), 1);
     engine.run(Command::Disconnect).await.unwrap();
+    assert_eq!(engine.state().borrow().profiles, Profiles::default());
+    assert!(!root.join("car/profiles.toml").exists());
     assert_eq!(engine.state().borrow().actions, real);
     assert_eq!(fs::read_to_string(&file).unwrap(), before);
 }

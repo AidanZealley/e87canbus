@@ -12,9 +12,11 @@ mod live;
 mod look;
 mod marking;
 mod module;
+mod pad;
 mod practice;
 mod preferences;
 mod problems;
+mod profiles;
 mod search;
 mod shell;
 mod startup;
@@ -56,6 +58,7 @@ fn init(cx: &mut App) {
     traffic::bind_keys(cx);
     search::bind_keys(cx);
     module::bind_keys(cx);
+    pad::bind_keys(cx);
     // Last, because menus show the shortcuts that exist when they are made.
     cx.set_menus([
         Menu::new("CANcraft").items([MenuItem::action("Quit CANcraft", Quit)]),

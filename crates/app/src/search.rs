@@ -57,6 +57,8 @@ pub enum Target {
     Message(Key),
     /// On the Car page.
     Part(Part),
+    /// By name.
+    Profile(String),
     Place(Place),
 }
 
@@ -234,6 +236,13 @@ fn find(
             target: Target::Place(Place::Investigations),
         });
 
+    let profiles = state.profiles.profiles.iter();
+    let profiles = profiles.filter(|it| has(&[&it.name])).map(|it| Hit {
+        text: it.name.clone(),
+        about: "For a button pad".into(),
+        target: Target::Profile(it.name.clone()),
+    });
+
     let groups = [
         group("Messages", place_icon(&Place::Traffic), messages),
         group("Units", place_icon(&Place::Car), units),
@@ -243,6 +252,7 @@ fn find(
             place_icon(&Place::Investigations),
             investigations,
         ),
+        group("Profiles", place_icon(&Place::Profiles), profiles),
         // Last, as they mention everything. Enter goes to the thing with that name.
         group("Docs", place_icon(&Place::Docs(None)), docs),
     ];

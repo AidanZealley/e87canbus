@@ -55,6 +55,7 @@ impl Shell {
             .child(self.render_link("Traffic", Place::Traffic, cx))
             .child(self.render_link("Investigations", Place::Investigations, cx))
             .children(bench.then(|| self.render_link("Bench", Place::Bench, cx)))
+            .child(self.render_link("Profiles", Place::Profiles, cx))
             .child(self.render_docs(cx))
             .child(self.render_docs_list(cx))
             .child(

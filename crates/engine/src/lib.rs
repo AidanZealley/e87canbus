@@ -39,6 +39,7 @@ use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
 use cancraft_core::catalogue::{CarAction, Message};
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::profile::{Placed, Profile};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -84,8 +85,30 @@ pub enum Command {
     SaveAction {
         action: CarAction,
     },
+    /// Refused while a profile uses it.
     RemoveAction {
         key: String,
+    },
+    /// Keep a layout for a button pad, and save the file. Only for people, like the four below.
+    /// None of these touch a pad.
+    AddProfile {
+        profile: Profile,
+    },
+    RenameProfile {
+        from: String,
+        to: String,
+    },
+    SetProfileButton {
+        profile: String,
+        button: Placed,
+    },
+    /// Make one button do nothing.
+    ClearProfileButton {
+        profile: String,
+        number: u16,
+    },
+    RemoveProfile {
+        name: String,
     },
     /// Look for ESP32 boards plugged in by USB, or let go of them so another program can use
     /// their ports. Off at first, because opening a port can restart the board.
