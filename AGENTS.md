@@ -12,6 +12,7 @@ cargo fmt --all
 cargo test -p cancraft-app                     # the first app build takes several minutes
 scripts/screenshot-app.sh out.png              # see the app without a screen
 cargo run -p cancraft-hub -- --simulate        # traffic without a car
+cargo run -p cancraft-hub -- --simulate --bench  # our modules without a car's traffic
 scripts/test-can.sh                            # the hub's CAN code, on Linux's virtual buses; needs sudo
 cargo run -p cancraft-cli -- help              # join the session open in the app
 pio test -d firmware -e native                 # firmware logic, without a board

@@ -16,6 +16,9 @@ struct Options {
     /// Invent traffic instead of using CAN hardware.
     #[arg(long, conflicts_with = "config")]
     simulate: bool,
+    /// Simulate a bench hub, with our modules and no car, for pretending to be the car.
+    #[arg(long, requires = "simulate")]
+    bench: bool,
     /// The file that gives this hub its name and role.
     #[arg(long, default_value = "/etc/cancraft-hub.toml")]
     config: PathBuf,
@@ -28,13 +31,18 @@ struct Options {
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
     if options.simulate {
-        let identity = Identity {
-            name: "Simulated hub".into(),
-            role: HubRole::Simulated,
+        let (name, role) = match options.bench {
+            true => ("Simulated bench", HubRole::Bench),
+            false => ("Simulated hub", HubRole::Simulated),
         };
+        let name = name.into();
+        let identity = Identity { name, role };
         let listen = options.listen;
         let listen = listen.unwrap_or((Ipv4Addr::LOCALHOST, DEFAULT_PORT).into());
-        let (buses, received) = Simulated::start();
+        let (buses, received) = match options.bench {
+            true => Simulated::bench(),
+            false => Simulated::start(),
+        };
         return run(listen, identity, buses, received).await;
     }
     let identity = config::read(&options.config)?;

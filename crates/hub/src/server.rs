@@ -217,10 +217,17 @@ impl<B: Buses> Hub<B> {
         for bus in Bus::ALL {
             if self.holds(id, bus) {
                 let on_bus = frames.iter().filter(|it| it.frame.bus == bus);
+                let mut before = std::mem::take(&mut self.grant(bus).repeats);
                 self.grant(bus).repeats = on_bus
-                    .map(|it| Repeat {
-                        frame: *it,
-                        due: now,
+                    .map(|it| {
+                        // New data keeps the old rhythm. Sent at once, it could follow the last
+                        // frame too closely for whoever checks how fast a value changes.
+                        let same = before
+                            .iter()
+                            .position(|old| old.frame.frame.id == it.frame.id);
+                        let every = Duration::from_millis(it.every_ms.into());
+                        let due = same.map_or(now, |at| before.remove(at).due.min(now + every));
+                        Repeat { frame: *it, due }
                     })
                     .collect();
             }
@@ -427,6 +434,8 @@ async fn read(
 
 #[cfg(test)]
 mod tests {
+    use cancraft_core::can::CanId;
+
     use super::*;
     use crate::buses::Health;
 
@@ -453,6 +462,50 @@ mod tests {
                 dropped: 0,
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_repeat_keeps_its_rhythm_when_its_data_changes() {
+        let identity = Identity {
+            name: "Hub".into(),
+            role: HubRole::Bench,
+        };
+        let access = BTreeMap::new();
+        let mut hub = Hub::new(
+            identity,
+            Faulty {
+                link: Link::Up,
+                access,
+            },
+        );
+        hub.handle(Event::Joined(1, "Laptop".into(), mpsc::channel(16).0));
+        hub.set_access(1, Bus::Kcan, Access::Car).unwrap();
+        let repeat = |id, data: &str, every_ms| RepeatingFrame {
+            frame: Frame {
+                bus: Bus::Kcan,
+                id: CanId::new(id),
+                data: data.parse().unwrap(),
+            },
+            every_ms,
+        };
+        let ms = Duration::from_millis;
+        let started = Instant::now();
+        let due = |hub: &Hub<Faulty>| {
+            let repeats = &hub.grants[&Bus::Kcan].repeats;
+            let due = repeats.iter().map(|it| it.due - started);
+            due.collect::<Vec<_>>()
+        };
+        hub.set_repeating(1, &[repeat(0x1A0, "01", 20), repeat(0x19E, "01", 200)])
+            .unwrap();
+        hub.send_repeats();
+        tokio::time::advance(ms(5)).await;
+        hub.set_repeating(1, &[repeat(0x1A0, "02", 20), repeat(0x19E, "01", 200)])
+            .unwrap();
+        assert_eq!(due(&hub), [ms(20), ms(200)]);
+        // A quicker rhythm starts now. So does something new.
+        hub.set_repeating(1, &[repeat(0x19E, "01", 10), repeat(0x0AA, "01", 100)])
+            .unwrap();
+        assert_eq!(due(&hub), [ms(15), ms(5)]);
     }
 
     #[test]

@@ -23,12 +23,22 @@ pub async fn hub() -> String {
     hub_with(buses, received).await
 }
 
+/// Our modules with no car.
+pub async fn bench() -> String {
+    let (buses, received) = Simulated::bench();
+    serve_as(HubRole::Bench, buses, received).await
+}
+
 pub async fn hub_with(buses: impl Buses, received: Received) -> String {
+    serve_as(HubRole::Simulated, buses, received).await
+}
+
+async fn serve_as(role: HubRole, buses: impl Buses, received: Received) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     let identity = Identity {
         name: "Test hub".into(),
-        role: HubRole::Simulated,
+        role,
     };
     tokio::spawn(serve(listener, identity, buses, received));
     address

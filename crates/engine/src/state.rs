@@ -170,12 +170,23 @@ impl State {
         self.bus(bus).map_or(Access::Listen, |status| status.access)
     }
 
-    /// Whether this engine is the one that may send to our modules on K-CAN, as the hub last said.
-    /// [`Self::access`] is the same whoever holds the bus.
+    /// What this engine may do on a bus, as the hub last said. [`Self::access`] is the same whoever
+    /// holds the bus.
+    fn own_access(&self, bus: Bus) -> Access {
+        let own = self
+            .bus(bus)
+            .filter(|it| it.held_by.as_ref() == Some(&self.client));
+        own.map_or(Access::Listen, |it| it.access)
+    }
+
+    /// Whether the hub would pass this on if this engine sent it.
+    pub fn may_send(&self, bus: Bus, id: CanId) -> bool {
+        self.own_access(bus).permits(id)
+    }
+
+    /// Whether this engine may send to our modules on K-CAN.
     pub fn reaches_modules(&self) -> bool {
-        self.bus(Bus::Kcan).is_some_and(|bus| {
-            bus.access >= Access::Modules && bus.held_by.as_ref() == Some(&self.client)
-        })
+        self.own_access(Bus::Kcan) >= Access::Modules
     }
 
     /// What the hub last said about a bus. `None` while there is no hub.

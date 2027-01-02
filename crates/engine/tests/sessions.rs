@@ -271,3 +271,54 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
     person.run(Command::EndSession).await.unwrap();
     assert!(!sending().await, "it outlived the session");
 }
+
+#[tokio::test]
+async fn nothing_repeats_while_another_laptop_has_the_bus() {
+    let address = hub().await;
+    let (person, other) = (connected(&address).await, connected(&address).await);
+    let agent = person.for_agent();
+    let ping = frame(Bus::Kcan, 0x711, "01");
+    let repeat = || Command::SetRepeating {
+        frames: vec![RepeatingFrame {
+            frame: ping,
+            every_ms: 20,
+        }],
+    };
+    let access = |access| Command::SetAccess {
+        bus: Bus::Kcan,
+        access,
+    };
+    let repeats = || {
+        let state = person.state().borrow().clone();
+        let mut approved = state.session.iter().flat_map(|it| &it.approved);
+        approved.any(|it| it.every_ms.is_some()) || !state.repeating.is_empty()
+    };
+    person.run(start("Repeat")).await.unwrap();
+    let frames = vec![ping];
+    person.run(Command::Approve { frames }).await.unwrap();
+
+    person.run(access(Access::Modules)).await.unwrap();
+    until(&person, |it| it.may_send(Bus::Kcan, ping.id)).await;
+    agent.run(repeat()).await.unwrap();
+    assert!(repeats());
+
+    // The other laptop takes the bus, at the same level.
+    other.run(access(Access::Listen)).await.unwrap();
+    other.run(access(Access::Modules)).await.unwrap();
+    until(&other, |it| it.may_send(Bus::Kcan, ping.id)).await;
+    until(&person, |it| {
+        it.access(Bus::Kcan) == Access::Modules && !it.may_send(Bus::Kcan, ping.id)
+    })
+    .await;
+    assert!(!repeats(), "shown as repeating when the hub stopped it");
+
+    let reason = refused(agent.run(repeat()).await);
+    assert!(reason.contains("another computer"), "{reason}");
+    assert!(matches!(
+        person.run(repeat()).await,
+        Err(CommandError::Failed(_))
+    ));
+    assert!(!repeats());
+    // Nor was anything sent for the hub to refuse.
+    assert_eq!(person.state().borrow().refusal, None);
+}
