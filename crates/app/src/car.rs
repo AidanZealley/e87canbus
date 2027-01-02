@@ -58,7 +58,7 @@ impl CarPage {
                         .ghost()
                         .small()
                         .label(bus.label())
-                        .tooltip("Show this bus in the sniffer")
+                        .tooltip("Show this bus in Traffic")
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenBus(bus)))),
                 ),
             )

@@ -5,36 +5,35 @@ mod library;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use e87_core::can::Bus;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState};
+use gpui_kit::component::text::{RangeHighlight, TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex,
-    v_flex,
+    Icon, Selectable as _, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable,
+    App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div, rems,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, actions,
+    div, px, rems,
 };
 
 use crate::live::sentence;
+use crate::look::{self, Look as _};
 use crate::shortcut;
 use library::{Hit, Library, Target, find_heading};
 
-actions!(docs, [Find, Back]);
+actions!(docs, [Find]);
 
 const CONTEXT: &str = "Docs";
 
 pub fn bind_keys(cx: &mut App) {
-    let keys = [
-        shortcut("secondary-f", Find, Some(CONTEXT), cx),
-        shortcut("secondary-[", Back, Some(CONTEXT), cx),
-    ];
+    let keys = [shortcut("secondary-f", Find, Some(CONTEXT), cx)];
     cx.bind_keys(keys);
 }
 
@@ -44,11 +43,14 @@ pub struct Docs {
     library: Library,
     search: Entity<InputState>,
     open: Option<Open>,
-    /// Pages left by following a link, newest last.
-    left: Vec<PathBuf>,
     focus: FocusHandle,
     _search: Subscription,
 }
+
+/// This page has been opened from inside the docs, by a link or a search.
+pub struct Opened(pub PathBuf);
+
+impl EventEmitter<Opened> for Docs {}
 
 /// The page on screen.
 struct Open {
@@ -78,14 +80,22 @@ impl Docs {
             library: Library::default(),
             search,
             open: None,
-            left: Vec::new(),
             focus: cx.focus_handle(),
             _search,
         }
     }
 
-    /// Call when this page is shown: the files may have been edited since.
-    pub fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The page on screen, if there is one.
+    pub fn page(&self) -> Option<PathBuf> {
+        Some(self.open.as_ref()?.path.clone())
+    }
+
+    pub fn title(&self, page: Option<&Path>) -> Option<&str> {
+        Some(&self.library.page(page?)?.title)
+    }
+
+    /// Shows a page, or the last one. The files are read again, as they may have been edited.
+    pub fn show(&mut self, page: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         match Library::read(&self.project) {
             Ok(library) => self.library = library,
             Err(error) => {
@@ -93,23 +103,24 @@ impl Docs {
                 window.push_notification(Notification::error(text), cx);
             }
         }
+        let current = self.page();
+        let first = self.library.pages.first().map(|page| page.path.clone());
+        let Some(path) = page.or_else(|| current.clone()).or(first) else {
+            return;
+        };
         match &self.open {
-            Some(open) => {
-                if let Some(page) = self.library.page(&open.path) {
+            Some(open) if current.as_ref() == Some(&path) => {
+                if let Some(page) = self.library.page(&path) {
                     let text = page.text.clone();
                     open.view.update(cx, |view, cx| view.set_text(&text, cx));
                 }
             }
-            None => {
-                if let Some(page) = self.library.pages.first() {
-                    self.show(page.path.clone(), None, cx);
-                }
-            }
+            _ => self.open(path, None, cx),
         }
         cx.notify();
     }
 
-    fn show(&mut self, path: PathBuf, wanted: Option<Range<usize>>, cx: &mut Context<Self>) {
+    fn open(&mut self, path: PathBuf, wanted: Option<Range<usize>>, cx: &mut Context<Self>) {
         let Some(page) = self.library.page(&path) else {
             return;
         };
@@ -117,11 +128,12 @@ impl Docs {
         let view = cx.new(|cx| TextViewState::markdown(&text, cx).scrollable(true));
         let _laid_out = cx.observe(&view, |this, _, cx| this.scroll_to_wanted(cx));
         self.open = Some(Open {
-            path,
+            path: path.clone(),
             view,
             wanted,
             _laid_out,
         });
+        cx.emit(Opened(path));
         self.scroll_to_wanted(cx);
         cx.notify();
     }
@@ -132,7 +144,8 @@ impl Docs {
         let (Some(wanted), Some(page)) = (&open.wanted, self.library.page(&open.path)) else {
             return;
         };
-        let highlight = cx.theme().yellow.opacity(0.35);
+        let palette = cx.palette();
+        let highlight = look::between(palette.panel, palette.bus(Bus::Kcan), 0.3);
         let done = open.view.update(cx, |view, cx| {
             let text = view.rendered_text();
             if text.source() != page.text {
@@ -160,10 +173,7 @@ impl Docs {
             Target::Page { path, heading } => {
                 let page = self.library.page(&path);
                 let wanted = page.and_then(|page| find_heading(&page.text, heading.as_deref()?));
-                if path != from {
-                    self.left.push(from);
-                }
-                self.show(path, wanted, cx);
+                self.open(path, wanted, cx);
             }
             Target::File(path) => {
                 let file = self.project.join(&path);
@@ -174,12 +184,6 @@ impl Docs {
                     window.push_notification(Notification::warning(text), cx);
                 }
             }
-        }
-    }
-
-    fn back(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.left.pop() {
-            self.show(path, None, cx);
         }
     }
 
@@ -203,11 +207,10 @@ impl Docs {
             .w_64()
             .h_full()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.palette().line)
             .child(
                 div().p_2().child(
-                    Input::new(&self.search)
-                        .small()
+                    look::input(&self.search)
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small()),
                 ),
@@ -227,7 +230,7 @@ impl Docs {
                             div()
                                 .px_2()
                                 .text_sm()
-                                .text_color(cx.theme().muted_foreground)
+                                .text_color(cx.palette().quiet)
                                 .child("Nothing found"),
                         )
                     }),
@@ -246,8 +249,7 @@ impl Docs {
             .selected(open == Some(path))
             .child(div().w_full().text_left().text_sm().child(title.to_owned()))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.left.clear();
-                this.show(target.clone(), None, cx);
+                this.open(target.clone(), None, cx);
             }))
     }
 }
@@ -284,12 +286,12 @@ fn render_hit(index: usize, hit: Hit, cx: &mut Context<Docs>) -> Button {
                         .w_full()
                         .whitespace_normal()
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(cx.palette().quiet)
                         .child(hit.excerpt),
                 ),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.show(hit.path.clone(), Some(hit.range.clone()), cx);
+            this.open(hit.path.clone(), Some(hit.range.clone()), cx);
         }))
 }
 
@@ -299,6 +301,8 @@ impl Render for Docs {
         let page = self.open.as_ref().map(|open| {
             TextView::new(&open.view)
                 .scrollable(true)
+                .pt_4()
+                .style(article(cx))
                 .on_link_click(move |url, _, window, cx| {
                     let _ = this.update(cx, |this, cx| this.follow(url, window, cx));
                 })
@@ -312,7 +316,6 @@ impl Render for Docs {
                 this.search
                     .update(cx, |search, cx| search.focus(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &Back, _, cx| this.back(cx)))
             .size_full()
             .items_stretch()
             .child(self.render_list(cx))
@@ -321,30 +324,35 @@ impl Render for Docs {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .px_6()
-                    .pt_4()
-                    .gap_2()
-                    .when(!self.left.is_empty(), |this| {
-                        this.child(
-                            h_flex().child(
-                                Button::new("docs-back")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(IconName::ArrowLeft))
-                                    .label("Back")
-                                    .tooltip_with_action("Back", &Back, Some(CONTEXT))
-                                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-                            ),
-                        )
-                    })
+                    .items_center()
+                    .px_8()
                     .children(page.map(|page| {
                         div()
                             .flex_1()
                             .min_h_0()
                             .w_full()
-                            .max_w(rems(48.))
+                            .max_w(look::ARTICLE)
+                            .text_size(look::ARTICLE_TEXT)
+                            .line_height(look::ARTICLE_LINE)
+                            .text_color(cx.palette().text)
                             .child(page)
                     })),
             )
     }
+}
+
+fn article(cx: &App) -> TextViewStyle {
+    let palette = cx.palette();
+    let code = StyleRefinement::default()
+        .p_4()
+        .bg(palette.window)
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(8.))
+        .text_size(look::MONO_TEXT);
+    TextViewStyle::default()
+        .paragraph_gap(rems(1.))
+        .heading_font_size(|level, _| look::heading(level))
+        .table(StyleRefinement::default().bg(palette.panel))
+        .code_block(code)
 }

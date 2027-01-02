@@ -5,6 +5,7 @@ use e87_engine::{Connection, ModuleStatus, State};
 
 use crate::known::module_name;
 use crate::live::{buses, sentence};
+use crate::sessions::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -67,13 +68,13 @@ pub fn problems(state: &State) -> Vec<Problem> {
     if let Some(session) = &state.session {
         if let Some(problem) = &session.problem {
             found.push(Problem::new(
-                "This session is not being recorded",
+                format!("This {} is not being recorded", words::ONE),
                 sentence(problem),
             ));
         }
         if session.lost > 0 {
             found.push(Problem::new(
-                format!("{} missing from this session", frames(session.lost)),
+                format!("{} missing from this {}", frames(session.lost), words::ONE),
                 "The rest of the recording is complete.",
             ));
         }

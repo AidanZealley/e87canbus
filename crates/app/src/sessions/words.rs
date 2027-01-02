@@ -6,6 +6,10 @@ use e87_engine::{Author, Entry, Lasted, SessionInfo, State, What};
 use crate::known::{Key, known};
 use crate::live;
 
+/// What a session is called on screen.
+pub const ONE: &str = "investigation";
+pub const MANY: &str = "Investigations";
+
 /// Everything an agent needs to hear to join in. Paste it into a terminal agent started in the
 /// e87canbus folder.
 pub fn invitation(session: &SessionInfo) -> String {
@@ -80,43 +84,64 @@ pub fn author(by: Author) -> &'static str {
     }
 }
 
-/// One entry in the session's log.
-pub fn entry(entry: &Entry) -> String {
+/// The day a session was recorded, which its folder is named after.
+pub fn day(session: &SessionInfo) -> String {
+    session.name.chars().take("2027-01-02".len()).collect()
+}
+
+/// How long it was recorded for, such as `04:12`. Nothing when it was cut short, as by a crash.
+pub fn length(session: &SessionInfo) -> String {
+    let Some(ended_us) = session.ended_us else {
+        return String::new();
+    };
+    minutes(ended_us.saturating_sub(session.started_us))
+}
+
+/// `04:12`.
+pub fn minutes(us: u64) -> String {
+    let seconds = us / 1_000_000;
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// One entry in the session's log: what kind of thing happened, and what was said.
+pub fn entry(entry: &Entry) -> (String, String) {
     match &entry.what {
-        What::Note { text } | What::Finding { text, .. } => text.clone(),
+        What::Note { text } => ("Note".into(), text.clone()),
+        What::Finding { text, .. } => ("Finding".into(), text.clone()),
         What::Marker { label, ask, lasted } => {
+            let lasted = match lasted {
+                Lasted::Moment => String::new(),
+                Lasted::Ongoing => "Still going.".into(),
+                Lasted::Until(until_us) => {
+                    let seconds = until_us.saturating_sub(entry.at_us) as f64 / 1e6;
+                    format!("Held for {seconds:.1} s.")
+                }
+            };
             let label = match ask {
                 Some(ask) => format!("{label} at request {ask}"),
                 None => label.clone(),
             };
-            match lasted {
-                Lasted::Moment => label,
-                Lasted::Ongoing => format!("{label}, still going"),
-                Lasted::Until(until_us) => {
-                    let seconds = until_us.saturating_sub(entry.at_us) as f64 / 1e6;
-                    format!("{label}, {seconds:.1} s")
-                }
-            }
+            (label, lasted)
         }
         What::Ask {
             text,
             frames,
             answer,
         } => {
-            let Some(answer) = answer else {
-                return text.clone();
+            let number = entry.number;
+            let verdict = match (answer, frames.is_empty()) {
+                (None, _) => "waiting",
+                (Some(answer), true) if answer.yes => "done",
+                (Some(_), true) => "could not",
+                (Some(answer), false) if answer.yes => "allowed",
+                (Some(_), false) => "refused",
             };
-            let verdict = match (answer.yes, frames.is_empty()) {
-                (true, true) => "Done",
-                (false, true) => "Could not",
-                (true, false) => "Allowed",
-                (false, false) => "Refused",
-            };
-            let said = match answer.text.as_str() {
-                "" => String::new(),
-                said => format!(": {said}"),
-            };
-            format!("{text} {verdict}{said}")
+            let reply = answer.iter().map(|answer| answer.text.as_str());
+            let said: Vec<&str> = std::iter::once(text.as_str())
+                .chain(reply)
+                .filter(|said| !said.is_empty())
+                .collect();
+            (format!("Request {number}, {verdict}"), said.join("\n"))
         }
     }
 }

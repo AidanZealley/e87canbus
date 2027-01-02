@@ -9,6 +9,7 @@ use gpui_kit::{Context, Entity, Subscription, Window};
 use tokio::sync::oneshot;
 
 use crate::live::{Live, sentence};
+use crate::sessions::words;
 
 /// What a quick tap lasts. An id may be sent only a few times a second, so a shorter marker could
 /// end before the car has said anything.
@@ -104,7 +105,10 @@ impl Marking {
         }
         let live = self.live.read(cx);
         let Some(session) = &live.state().session else {
-            let text = "Start a session first. Markers belong to one.";
+            let text = format!(
+                "Nothing is being recorded. Start under {} first.",
+                words::MANY
+            );
             window.push_notification(Notification::info(text), cx);
             return;
         };

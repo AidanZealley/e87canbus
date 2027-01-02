@@ -24,7 +24,7 @@ pub type Samples = BTreeMap<Key, VecDeque<Sample>>;
 
 #[derive(Default)]
 pub struct History {
-    /// Shared only while the sniffer is paused on it. Recording then carries on in a copy.
+    /// Shared only while the traffic page is paused on it. Recording then carries on in a copy.
     samples: Arc<Samples>,
     /// When frames last went missing because this window could not keep up.
     gap_us: Option<u64>,
@@ -165,18 +165,50 @@ pub fn flips<'a>(samples: impl Iterator<Item = &'a Sample>) -> [u32; 64] {
     counts
 }
 
+/// How far back [`changes_over_time`] looks.
+const RECENT_US: u64 = 30_000_000;
+pub const BARS: usize = 40;
+
+/// How many times the data changed in each slice of the last 30 seconds, oldest first.
+/// Differences only in `ignored` bytes do not count.
+pub fn changes_over_time(samples: &VecDeque<Sample>, ignored: u8, now_us: u64) -> [u32; BARS] {
+    // Slices start at fixed times, so a bar moves along without changing height.
+    let slice = |at_us: u64| at_us / (RECENT_US / BARS as u64);
+    let newest = slice(now_us);
+    let mut bars = [0; BARS];
+    let mut after: Option<&Sample> = None;
+    for sample in samples.iter().rev() {
+        if let Some(after) = after.replace(sample) {
+            let age = newest.saturating_sub(slice(after.at_us)) as usize;
+            if age >= BARS {
+                break;
+            }
+            bars[BARS - 1 - age] += u32::from(differs(&sample.data, &after.data, ignored));
+        }
+    }
+    bars
+}
+
+/// How many of those slices the id has been around for.
+pub fn bars_heard(samples: &VecDeque<Sample>, now_us: u64) -> usize {
+    let first = samples.front().map_or(now_us, |sample| sample.at_us);
+    let slices = now_us.saturating_sub(first) / (RECENT_US / BARS as u64) + 1;
+    BARS.min(slices as usize)
+}
+
+fn differs(old: &Payload, new: &Payload, ignored: u8) -> bool {
+    (0..8).any(|byte| {
+        ignored >> byte & 1 == 0 && old.as_slice().get(byte) != new.as_slice().get(byte)
+    })
+}
+
 /// The latest different data, newest first. Differences only in `ignored` bytes do not count.
 pub fn changes(samples: &VecDeque<Sample>, ignored: u8, limit: usize) -> Vec<Sample> {
-    let differs = |old: &Payload, new: &Payload| {
-        (0..8).any(|byte| {
-            ignored >> byte & 1 == 0 && old.as_slice().get(byte) != new.as_slice().get(byte)
-        })
-    };
     let mut found = Vec::new();
     for index in (0..samples.len()).rev() {
         let sample = samples[index];
         let before = index.checked_sub(1).map(|before| samples[before]);
-        if before.is_none_or(|before| differs(&before.data, &sample.data)) {
+        if before.is_none_or(|before| differs(&before.data, &sample.data, ignored)) {
             found.push(sample);
             if found.len() == limit {
                 break;
@@ -239,6 +271,23 @@ mod tests {
         let counts = flips(samples.iter());
         assert_eq!((counts[0], counts[15]), (2, 1));
         assert_eq!(counts.iter().sum::<u32>(), 3);
+    }
+
+    #[test]
+    fn bars_show_when_the_data_changed() {
+        let samples = samples(&[
+            (SECOND, "00 00"),
+            (29 * SECOND, "00 01"),
+            (30 * SECOND, "01 01"),
+        ]);
+        let bars = |ignored, now| {
+            let bars = changes_over_time(&samples, ignored, now);
+            let bars = bars.into_iter().enumerate();
+            bars.filter(|(_, count)| *count > 0).collect::<Vec<_>>()
+        };
+        assert_eq!(bars(0, 30 * SECOND), [(37, 1), (39, 1)]);
+        assert_eq!(bars(0b1, 30 * SECOND), [(37, 1)]);
+        assert_eq!(bars(0, 59 * SECOND), [(1, 1)]);
     }
 
     #[test]

@@ -11,38 +11,38 @@ use std::collections::BTreeMap;
 use e87_core::can::Bus;
 use e87_core::catalogue::Confidence;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{
-    Button, ButtonVariants as _, Toggle, ToggleGroup, ToggleVariants as _,
-};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::button::{ButtonVariants as _, Toggle, ToggleVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::table::{
     Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState,
 };
 use gpui_kit::component::{ActiveTheme as _, Icon, SelectionKey, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window,
-    actions, div,
+    actions, canvas, div, fill, point, px, size,
 };
 
-use crate::bus_color;
 use crate::known::{Key, Known, known, reading};
 use crate::live::Live;
-use crate::problems::grouped;
+use crate::look::{self, Look as _, button};
+use crate::shell::dot;
 use crate::shortcut;
 use editor::{Editor, EditorEvent, label};
-use history::History;
+use history::{BARS, History, bars_heard, changes_over_time};
 use rows::{Filter, Listed, Rows, Sort};
 
-actions!(sniffer, [Pause, Find, IgnoreBusy]);
+actions!(traffic, [Pause, Find, IgnoreBusy]);
 
-const CONTEXT: &str = "Sniffer";
+const CONTEXT: &str = "Traffic";
 
 pub fn bind_keys(cx: &mut App) {
     let keys = [
         // Not while typing in the search box, where space is a space.
-        shortcut("space", Pause, Some("Sniffer && !Input"), cx),
+        shortcut("space", Pause, Some("Traffic && !Input"), cx),
         shortcut("secondary-f", Find, Some(CONTEXT), cx),
         shortcut("secondary-i", IgnoreBusy, Some(CONTEXT), cx),
     ];
@@ -50,11 +50,11 @@ pub fn bind_keys(cx: &mut App) {
     editor::bind_keys(cx);
 }
 
-pub struct Sniffer {
+pub struct Traffic {
     live: Entity<Live>,
     search: Entity<InputState>,
     /// Owns what is listed and how.
-    table: Entity<TableState<Rows>>,
+    table: Entity<TableState<Table>>,
     history: Entity<History>,
     /// The id shown in detail. Kept apart from the table's own selection, which lets go of rows
     /// that are filtered out.
@@ -66,23 +66,26 @@ pub struct Sniffer {
     _subscriptions: Vec<Subscription>,
 }
 
-impl Focusable for Sniffer {
+impl Focusable for Traffic {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
 }
 
-impl Sniffer {
+impl Traffic {
     pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let rows = Rows::new(live.read(cx).state().clone());
+        let history = History::follow(&live, cx);
+        let table = Table {
+            rows: Rows::new(live.read(cx).state().clone()),
+            history: history.clone(),
+        };
         let table = cx.new(|cx| {
-            TableState::new(rows, window, cx)
+            TableState::new(table, window, cx)
                 .col_selectable(false)
                 .col_movable(false)
                 .col_resizable(false)
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Id, name or sender"));
-        let history = History::follow(&live, cx);
         let trace = live.read(cx).trace().clone();
         let _subscriptions = vec![
             cx.observe(&trace, |this, trace, cx| {
@@ -102,7 +105,7 @@ impl Sniffer {
             }),
             cx.subscribe(&table, |this, table, event, cx| {
                 if let TableEvent::SelectRow(index) = event {
-                    this.selected = table.read(cx).delegate().keys().get(*index).copied();
+                    this.selected = table.read(cx).delegate().rows.keys().get(*index).copied();
                     cx.notify();
                 }
             }),
@@ -131,7 +134,7 @@ impl Sniffer {
     /// Every change to the rows goes through here. `edit` returns whether any row moved.
     fn change(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Rows) -> bool) {
         self.table.update(cx, |table, cx| {
-            if edit(table.delegate_mut()) {
+            if edit(&mut table.delegate_mut().rows) {
                 // Finds the selected row again by its id.
                 table.refresh(cx);
             }
@@ -182,29 +185,46 @@ impl Sniffer {
         cx.notify();
     }
 
+    /// How much of what was heard is listed.
+    pub fn summary(&self, cx: &App) -> Option<SharedString> {
+        let rows = &self.table.read(cx).delegate().rows;
+        let (shown, heard) = (rows.keys().len(), rows.heard());
+        let ids = match heard {
+            0 => return None,
+            _ if shown == heard => format!("{heard} ids"),
+            _ => format!("{shown} of {heard} ids"),
+        };
+        Some(if rows.is_paused() {
+            format!("{ids}, paused").into()
+        } else {
+            ids.into()
+        })
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.table.read(cx).delegate();
+        let palette = cx.palette();
+        let rows = &self.table.read(cx).delegate().rows;
         let filter = rows.filter().clone();
         let (paused, ignored) = (rows.is_paused(), rows.ignored_bytes());
-        let (shown, heard) = (rows.keys().len(), rows.heard());
         let buses = [None, Some(Bus::Kcan), Some(Bus::Ptcan), Some(Bus::Fcan)];
+        let buses = buses.map(|bus| (bus, bus.map_or("All buses", Bus::label)));
         let listed = [
-            Listed::All,
-            Listed::Known,
-            Listed::Unknown,
-            Listed::PointedOut,
+            (Listed::All, "Any id"),
+            (Listed::Known, "Known"),
+            (Listed::Unknown, "Unknown"),
+            (Listed::PointedOut, "Pointed out"),
         ];
         h_flex()
             .flex_none()
-            .flex_wrap()
-            .p_2()
+            .h(look::TOOLBAR)
+            .px_3()
             .gap_2()
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(palette.line)
+            .text_color(palette.text)
             .child(
-                Button::new("pause")
-                    .small()
-                    .w_24()
+                button("pause")
+                    .text_color(palette.text)
                     .icon(Icon::new(if paused {
                         IconName::Play
                     } else {
@@ -214,51 +234,19 @@ impl Sniffer {
                     .tooltip_with_action("Hold this moment on screen", &Pause, Some(CONTEXT))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_pause(cx))),
             )
-            .child(
-                ToggleGroup::new("bus")
-                    .segmented()
-                    .single()
-                    .small()
-                    .accessibility_label("Bus")
-                    .children(buses.map(|bus| {
-                        let label = bus.map_or("All", Bus::label);
-                        Toggle::new(SharedString::from(format!("bus-{label}")))
-                            .label(label)
-                            .checked(filter.bus == bus)
-                    }))
-                    .on_click(cx.listener(move |this, checked: &Vec<bool>, _, cx| {
-                        let index = checked.iter().position(|checked| *checked);
-                        this.filter(cx, |filter| filter.bus = index.and_then(|it| buses[it]));
-                    })),
-            )
-            .child(
-                ToggleGroup::new("listed")
-                    .segmented()
-                    .single()
-                    .small()
-                    .accessibility_label("Known or unknown")
-                    .children(listed.map(|it| {
-                        let label = match it {
-                            Listed::All => "All",
-                            Listed::Known => "Known",
-                            Listed::Unknown => "Unknown",
-                            Listed::PointedOut => "Pointed out",
-                        };
-                        Toggle::new(SharedString::from(format!("listed-{label}")))
-                            .label(label)
-                            .checked(filter.listed == it)
-                    }))
-                    .on_click(cx.listener(move |this, checked: &Vec<bool>, _, cx| {
-                        let index = checked.iter().position(|checked| *checked);
-                        this.filter(cx, |filter| {
-                            filter.listed = index.map_or(Listed::All, |it| listed[it]);
-                        });
-                    })),
-            )
+            .child(self.choice("bus", &buses, filter.bus, |filter, bus| filter.bus = bus, cx))
+            .child(self.choice(
+                "listed",
+                &listed,
+                filter.listed,
+                |filter, listed| filter.listed = listed,
+                cx,
+            ))
             .child(
                 Toggle::new("changing")
                     .outline()
                     .small()
+                    .h(look::BUTTON)
                     .label("Changing")
                     .tooltip("Only ids that changed in the last few seconds")
                     .checked(filter.changing)
@@ -267,9 +255,8 @@ impl Sniffer {
                     })),
             )
             .child(
-                Button::new("ignore-busy")
-                    .outline()
-                    .small()
+                button("ignore-busy")
+                    .text_color(palette.text)
                     .label("Ignore what's busy")
                     .tooltip_with_action(
                         "Stop highlighting bytes that are changing now, so the next change stands out",
@@ -282,9 +269,8 @@ impl Sniffer {
             )
             .when(ignored > 0, |this| {
                 this.child(
-                    Button::new("ignore-nothing")
+                    button("ignore-nothing")
                         .ghost()
-                        .small()
                         .icon(Icon::new(IconName::X))
                         .label(format!("{ignored} ignored"))
                         .tooltip("Highlight every change again")
@@ -294,39 +280,61 @@ impl Sniffer {
                 )
             })
             .child(
-                div().flex_1().min_w_40().child(
-                    Input::new(&self.search)
-                        .small()
+                div().flex_1().min_w_24().child(
+                    look::input(&self.search)
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small()),
                 ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(if shown == heard {
-                        format!("{heard} ids")
-                    } else {
-                        format!("{shown} of {heard} ids")
-                    }),
-            )
+    }
+
+    /// A button that shows one part of the filter and opens the other choices for it.
+    fn choice<T: Copy + PartialEq + 'static>(
+        &self,
+        id: &'static str,
+        choices: &[(T, &'static str)],
+        current: T,
+        choose: fn(&mut Filter, T),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<T> {
+        let chosen = choices.iter().find(|(choice, _)| *choice == current);
+        let choices = choices.to_vec();
+        let page = cx.entity().downgrade();
+        button(id)
+            .text_color(cx.palette().text)
+            .label(chosen.map_or("", |(_, label)| label))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                choices.iter().fold(menu, |menu, (choice, label)| {
+                    let (page, choice) = (page.clone(), *choice);
+                    menu.item(
+                        PopupMenuItem::new(*label)
+                            .checked(choice == current)
+                            .on_click(move |_, _, cx| {
+                                let _ = page.update(cx, |this, cx| {
+                                    this.filter(cx, |filter| choose(filter, choice));
+                                });
+                            }),
+                    )
+                })
+            })
     }
 }
 
-impl Render for Sniffer {
+impl Render for Traffic {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let detail = self.selected.map(|key| {
             div()
                 .flex_none()
-                .w_96()
+                .w(look::INSPECTOR)
                 .h_full()
                 .border_l_1()
-                .border_color(cx.theme().border)
+                .border_color(cx.palette().line)
                 .child(self.render_detail(key, cx))
         });
         v_flex()
-            .id("sniffer")
+            .id("traffic")
+            .test_support()
             .size_full()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
@@ -347,7 +355,6 @@ impl Render for Sniffer {
                     .child(
                         div().flex_1().min_w_0().h_full().child(
                             DataTable::new(&self.table)
-                                .small()
                                 .bordered(false)
                                 .accessibility_label("Traffic"),
                         ),
@@ -362,31 +369,34 @@ const ID: usize = 1;
 const NAME: usize = 2;
 const DATA: usize = 3;
 const VALUES: usize = 4;
-const EVERY: usize = 5;
-const COUNT: usize = 6;
+const CHANGES: usize = 5;
+const RATE: usize = 6;
 
-impl TableDelegate for Rows {
+/// What the component needs to draw the rows.
+struct Table {
+    rows: Rows,
+    history: Entity<History>,
+}
+
+impl TableDelegate for Table {
     fn columns_count(&self, _: &App) -> usize {
         7
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.keys().len()
+        self.rows.keys().len()
     }
 
     fn column(&self, index: usize, _: &App) -> Column {
         match index {
-            BUS => Column::new("bus", "Bus").width(76.),
-            ID => Column::new("id", "Id").width(88.).sortable(),
-            NAME => Column::new("name", "Name").min_width(210.).sortable(),
-            DATA => Column::new("data", "Data").width(232.),
-            VALUES => Column::new("values", "Values").min_width(160.),
-            EVERY => Column::new("every", "Every")
-                .width(96.)
-                .text_right()
-                .sortable(),
-            _ => Column::new("count", "Count")
-                .width(104.)
+            BUS => Column::new("bus", "").width(30.),
+            ID => Column::new("id", "ID").width(72.).sortable(),
+            NAME => Column::new("name", "Message").min_width(150.).sortable(),
+            DATA => Column::new("data", "Data").width(182.),
+            VALUES => Column::new("values", "Value").min_width(90.),
+            CHANGES => Column::new("changes", "Changes, last 30 s").width(134.),
+            _ => Column::new("rate", "Rate")
+                .width(84.)
                 .text_right()
                 .sortable(),
         }
@@ -406,29 +416,29 @@ impl TableDelegate for Rows {
         let by = match index {
             _ if sort == ColumnSort::Default => Sort::Id,
             NAME => Sort::Name,
-            EVERY => Sort::Rate,
-            COUNT => Sort::Count,
+            RATE => Sort::Rate,
             _ => Sort::Id,
         };
-        self.set_sort(by, sort == ColumnSort::Descending);
+        self.rows.set_sort(by, sort == ColumnSort::Descending);
         cx.notify();
     }
 
     fn row_key(&self, index: usize, _: &App) -> Option<SelectionKey> {
-        let (bus, id) = self.keys().get(index)?;
+        let (bus, id) = self.rows.keys().get(index)?;
         Some((u64::from(*bus as u8) << 16 | u64::from(id.raw())).into())
     }
 
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
-        let key = *self.keys().get(row)?;
+        let rows = &self.rows;
+        let key = *rows.keys().get(row)?;
         let text = match column {
             BUS => key.0.label().into(),
             ID => key.1.to_string(),
-            NAME => known(self.state(), key)?.name(self.state()),
-            DATA => self.row(key)?.latest.frame.data.to_string(),
-            VALUES => values(self, key),
-            EVERY => every(self.row(key)?.every_ms),
-            _ => grouped(self.row(key)?.count),
+            NAME => known(rows.state(), key)?.name(rows.state()),
+            DATA => rows.row(key)?.latest.frame.data.to_string(),
+            VALUES => values(rows, key),
+            RATE => rate(rows.row(key)?.every_ms),
+            _ => return None,
         };
         Some(text.into())
     }
@@ -440,19 +450,27 @@ impl TableDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(&key) = self.keys().get(row) else {
+        let Some(&key) = self.rows.keys().get(row) else {
             return div().into_any_element();
         };
-        let theme = cx.theme();
+        let palette = cx.palette();
         let text = self.cell_label(row, column, cx);
-        let mono = || div().truncate().font_family(theme.mono_font_family.clone());
         match column {
             BUS => h_flex()
-                .gap_1p5()
-                .child(div().size_2().rounded_full().bg(bus_color(key.0, theme)))
-                .children(text)
+                .size_full()
+                .justify_end()
+                .child(dot(palette.bus(key.0)))
                 .into_any_element(),
-            NAME => match known(self.state(), key) {
+            ID => h_flex()
+                .gap_1()
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_xs()
+                .children(text)
+                .when(self.rows.is_pointed_out(key), |this| {
+                    this.child(Icon::new(IconName::Flag).xsmall().text_color(palette.ink))
+                })
+                .into_any_element(),
+            NAME => match known(self.rows.state(), key) {
                 Some(known) => h_flex()
                     .gap_2()
                     .child(div().truncate().children(text))
@@ -460,25 +478,27 @@ impl TableDelegate for Rows {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(palette.quiet)
                             .child(label)
                     }))
                     .into_any_element(),
                 None => div()
-                    .text_color(theme.muted_foreground)
+                    .text_color(palette.quiet)
                     .child("Unknown")
                     .into_any_element(),
             },
-            ID => h_flex()
-                .gap_1()
-                .child(mono().children(text))
-                .when(self.is_pointed_out(key), |this| {
-                    this.child(Icon::new(IconName::Flag).xsmall().text_color(theme.primary))
-                })
-                .into_any_element(),
             DATA => self.render_bytes(key, cx).into_any_element(),
-            VALUES => div().truncate().children(text).into_any_element(),
-            _ => mono().children(text).into_any_element(),
+            CHANGES => self.render_changes(key, cx).into_any_element(),
+            VALUES => div()
+                .truncate()
+                .text_color(palette.text)
+                .children(text)
+                .into_any_element(),
+            _ => div()
+                .truncate()
+                .text_color(palette.quiet)
+                .children(text)
+                .into_any_element(),
         }
     }
 
@@ -487,7 +507,7 @@ impl TableDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let text = if self.heard() == 0 {
+        let text = if self.rows.heard() == 0 {
             "Nothing heard yet"
         } else {
             "No ids match these filters"
@@ -495,31 +515,70 @@ impl TableDelegate for Rows {
         h_flex()
             .size_full()
             .justify_center()
-            .text_color(cx.theme().muted_foreground)
+            .text_color(cx.palette().quiet)
             .child(text)
     }
 }
 
-impl Rows {
+impl Table {
+    /// Bytes brighten as they change and fade back, which shows movement without any colour.
     fn render_bytes(&self, key: Key, cx: &App) -> impl IntoElement {
-        let theme = cx.theme();
-        let data = self
-            .row(key)
-            .map(|row| row.latest.frame.data)
-            .unwrap_or_default();
+        let palette = cx.palette();
+        let row = self.rows.row(key);
+        let data = row.map(|row| row.latest.frame.data).unwrap_or_default();
         h_flex()
-            .font_family(theme.mono_font_family.clone())
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(look::MONO_TEXT)
             .children(data.as_slice().iter().enumerate().map(|(index, byte)| {
-                let fresh = self.freshness(key, index);
+                let fresh = self.rows.freshness(key, index);
                 div()
-                    .w_6()
-                    .text_center()
-                    .rounded_sm()
-                    .when(fresh > 0.0, |this| {
-                        this.bg(theme.yellow.opacity(0.5 * fresh))
-                    })
+                    .w(px(21.))
+                    .text_color(look::between(palette.quiet, palette.ink, fresh))
                     .child(format!("{byte:02X}"))
             }))
+    }
+
+    /// When this id's data changed. Rare changes are bright, because they are the ones that answer
+    /// to something being pressed.
+    fn render_changes(&self, key: Key, cx: &App) -> impl IntoElement {
+        let palette = cx.palette();
+        let samples = self.rows.held().unwrap_or(self.history.read(cx).samples());
+        let ignored = self.rows.ignored(key);
+        let bars = samples
+            .get(&key)
+            .map(|samples| changes_over_time(samples, ignored, self.rows.now_us()))
+            .unwrap_or([0; BARS]);
+        // How many bars there has been time for.
+        let heard = samples
+            .get(&key)
+            .map_or(0, |samples| bars_heard(samples, self.rows.now_us()));
+        let busy = bars.iter().filter(|count| **count > 0).count();
+        let most = bars.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let colour = if busy * 4 > heard {
+            palette.faint
+        } else {
+            palette.ink
+        };
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                let step = bounds.size.width / bars.len() as f32;
+                for (index, count) in bars.iter().enumerate() {
+                    // A bar with one change must still be told from one with none.
+                    let share = match count {
+                        0 => 0.06,
+                        _ => 0.3 + 0.7 * (1.0 + *count as f32).ln() / (1.0 + most).ln(),
+                    };
+                    let size = size(px(1.25), bounds.size.height * share);
+                    let left = bounds.left() + step * index as f32;
+                    let corner = point(left, bounds.bottom() - size.height);
+                    let colour = if *count == 0 { palette.faint } else { colour };
+                    window.paint_quad(fill(Bounds::new(corner, size), colour));
+                }
+            },
+        )
+        .w(px(118.))
+        .h(px(18.))
     }
 }
 
@@ -553,11 +612,11 @@ fn values(rows: &Rows, key: Key) -> String {
     texts.collect::<Vec<_>>().join(" · ")
 }
 
-fn every(every_ms: Option<f32>) -> String {
+/// How often an id is sent, such as `100/s`.
+fn rate(every_ms: Option<f32>) -> String {
     match every_ms {
         None => "Once".into(),
-        Some(ms) if ms < 10.0 => format!("{ms:.1} ms"),
-        Some(ms) if ms < 10_000.0 => format!("{ms:.0} ms"),
-        Some(ms) => format!("{:.0} s", ms / 1000.0),
+        Some(ms) if ms <= 1_000.0 => format!("{:.0}/s", 1_000.0 / ms),
+        Some(ms) => format!("Every {:.0} s", ms / 1_000.0),
     }
 }
