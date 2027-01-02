@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Frame, TimedFrame};
-use cancraft_core::catalogue::Messages;
+use cancraft_core::catalogue::{Actions, ActionsError, Messages};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
@@ -194,11 +194,19 @@ impl Actor {
                 Ok(Done::Done)
             }
             Command::SaveMessage { message } => {
+                self.check_evidence(&message.evidence)?;
                 self.edit_messages(|messages| messages.upsert(message))
             }
             Command::RemoveMessage { bus, id } => {
                 self.edit_messages(|messages| messages.remove(bus, id))
             }
+            Command::SaveAction { action } => {
+                let refuse = |error: ActionsError| CommandError::Failed(error.to_string());
+                action.validate().map_err(refuse)?;
+                self.check_evidence(&action.evidence)?;
+                self.edit_actions(|actions| actions.upsert(action))
+            }
+            Command::RemoveAction { key } => self.edit_actions(|actions| actions.remove(&key)),
             Command::UseUsb { on } => {
                 self.modules.use_usb(on);
                 self.change(|state| {
@@ -389,6 +397,9 @@ impl Actor {
             }
             Command::Play { .. } => {
                 return refuse("only a person can play a recording, in the app".into());
+            }
+            Command::SaveAction { .. } | Command::RemoveAction { .. } => {
+                return refuse("only a person can change what buttons can do, in the app".into());
             }
             Command::UseUsb { .. } => {
                 return refuse("only a person can use USB boards, in the app".into());
@@ -793,19 +804,53 @@ impl Actor {
     fn edit_messages(&mut self, edit: impl FnOnce(&mut Messages)) -> Result<Done, CommandError> {
         let mut messages = self.state.borrow().messages.clone();
         edit(&mut messages);
-        // What is found in a practice car must never end up among what is known about the real one.
-        if !self.state.borrow().is_practice() {
-            let open = self.recording.as_ref().map(Recording::investigation);
-            if open.is_some_and(|it| it.info.practice) {
-                let reason = "the open investigation is of a practice car, so close it first";
-                return Err(CommandError::Failed(reason.into()));
-            }
+        if self.is_about_the_car()? {
             self.project
                 .save_messages(messages.clone())
                 .map_err(|error| CommandError::Failed(error.to_string()))?;
         }
         self.change(|state| state.messages = messages);
         Ok(Done::Done)
+    }
+
+    /// Saves first, and apart from a practice car's, as for messages.
+    fn edit_actions(&mut self, edit: impl FnOnce(&mut Actions)) -> Result<Done, CommandError> {
+        let mut actions = self.state.borrow().actions.clone();
+        edit(&mut actions);
+        if self.is_about_the_car()? {
+            self.project
+                .save_actions(actions.clone())
+                .map_err(|error| CommandError::Failed(error.to_string()))?;
+        }
+        self.change(|state| state.actions = actions);
+        Ok(Done::Done)
+    }
+
+    /// Whether what a person says now belongs in the files. What is found in a practice car must never
+    /// end up among what is known about the real one, even when it is looked through later.
+    fn is_about_the_car(&self) -> Result<bool, CommandError> {
+        if self.state.borrow().is_practice() {
+            return Ok(false);
+        }
+        let open = self.recording.as_ref().map(Recording::investigation);
+        if open.is_some_and(|it| it.info.practice) {
+            let reason = "the open investigation is of a practice car, so close it first";
+            return Err(CommandError::Failed(reason.into()));
+        }
+        Ok(true)
+    }
+
+    /// A recording of a practice car says nothing about the real one, whichever is connected now.
+    fn check_evidence(&self, evidence: &[String]) -> Result<(), CommandError> {
+        let state = self.state.borrow();
+        let practice = |it: &&InvestigationInfo| it.practice && evidence.contains(&it.name);
+        match state.investigations.iter().find(practice) {
+            Some(it) if !state.is_practice() => Err(CommandError::Failed(format!(
+                "{:?} was a practice car, so it is no evidence about the real one",
+                it.title
+            ))),
+            _ => Ok(()),
+        }
     }
 
     fn heard(&mut self, event: LinkEvent) {
@@ -841,7 +886,7 @@ impl Actor {
                 }
                 self.change(|state| {
                     if practice {
-                        (state.messages, state.units) = Default::default();
+                        (state.messages, state.units, state.actions) = Default::default();
                     }
                     if let Connection::Connecting { address, .. } = &state.connection {
                         state.connection = Connection::Connected {
@@ -936,6 +981,7 @@ impl Actor {
             state.refusal = None;
             state.messages = self.project.messages.clone();
             state.units = self.project.units.clone();
+            state.actions = self.project.actions.clone();
         });
     }
 

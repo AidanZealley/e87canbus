@@ -1,39 +1,92 @@
-# Things a button can make the car do. All of these are reported for a related car and none has
-# been tried on this one.
-
 [[action]]
+confidence = "reported"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
 key = "dsc-off"
 name = "DSC off"
 description = "Turns stability control fully off, unless it is intervening."
+trigger = "press"
 repeat = 2
-steps = [{ id = "0x398", data = "CFE7", wait_ms = 20 }]
-blocked_when = { id = "0x19E", byte = 0, mask = 0x07, differs = 0 }
-lit_when = { id = "0x19E", byte = 1, mask = 0x1C, equals = 0x04 }
+
+[[action.steps]]
+id = "0x398"
+data = "CFE7"
+wait_ms = 20
+
+[action.blocked_when]
+id = "0x19E"
+byte = 0
+mask = 7
+differs = 0
+
+[action.lit_when]
+id = "0x19E"
+byte = 1
+mask = 28
+equals = 4
 
 [[action]]
+confidence = "reported"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
 key = "dsc-on"
 name = "DSC on"
+trigger = "press"
 repeat = 2
-steps = [{ id = "0x398", data = "CFE3", wait_ms = 20 }]
-lit_when = { id = "0x19E", byte = 1, mask = 0x1C, equals = 0x00 }
+
+[[action.steps]]
+id = "0x398"
+data = "CFE3"
+wait_ms = 20
+
+[action.lit_when]
+id = "0x19E"
+byte = 1
+mask = 28
+equals = 0
 
 [[action]]
+confidence = "reported"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
 key = "fog-strobe"
 name = "Fog strobe"
 description = "Switches both front fogs on and off for about a second."
+trigger = "press"
 repeat = 12
-steps = [
-    { id = "0x6F1", data = "7206300307060064" },
-    { id = "0x6F1", data = "7206300307070064", wait_ms = 40 },
-    { id = "0x6F1", data = "7206300307060000" },
-    { id = "0x6F1", data = "7206300307070000", wait_ms = 40 },
-]
+
+[[action.steps]]
+id = "0x6F1"
+data = "7206300307060064"
+wait_ms = 0
+
+[[action.steps]]
+id = "0x6F1"
+data = "7206300307070064"
+wait_ms = 40
+
+[[action.steps]]
+id = "0x6F1"
+data = "7206300307060000"
+wait_ms = 0
+
+[[action.steps]]
+id = "0x6F1"
+data = "7206300307070000"
+wait_ms = 40
 
 [[action]]
+confidence = "reported"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
 key = "xenon-flash"
 name = "Xenon flash"
 description = "Asks the car to flash the main beams at its own speed for about a second."
-steps = [
-    { id = "0x2B4", data = "0200", wait_ms = 1000 },
-    { id = "0x2B4", data = "0000" },
-]
+trigger = "press"
+repeat = 1
+
+[[action.steps]]
+id = "0x2B4"
+data = "0200"
+wait_ms = 1000
+
+[[action.steps]]
+id = "0x2B4"
+data = "0000"
+wait_ms = 0

@@ -117,14 +117,62 @@ pub enum ButtonError {
     RuleByte(u8),
     #[error("a button that repeats must wait at least {SHORTEST_ROUND_MS} ms between rounds")]
     TooFast,
+    #[error(
+        "this could turn stability control off, so it has to do nothing while that is intervening"
+    )]
+    StabilityControl,
     #[error("not a button setting this version understands")]
     Format,
     #[error(transparent)]
     Can(#[from] CanError),
 }
 
+/// Stability control is doing nothing at the moment. As a rule for being blocked, this also blocks
+/// when nobody has said lately.
+pub const WHILE_STABILITY_CONTROL_WORKS: Rule = Rule {
+    id: CanId::new(0x19E),
+    byte: 0,
+    mask: 0x07,
+    test: Test::Differs(0),
+};
+
+impl Step {
+    /// Whether this may make the car's stability control do less. Errs towards yes, and says no only
+    /// where that is known. None of this has been tried on the car.
+    pub fn may_weaken_stability_control(&self) -> bool {
+        match (self.id.raw(), self.data.as_slice()) {
+            // Asks for it to be on.
+            (0x398, [0xCF, 0xE3]) => false,
+            // The mode request, and the button that the DSC unit times itself.
+            (0x398 | 0x316, _) => true,
+            // A diagnostic request can do anything to the unit it is for. Only the lights' unit is
+            // known to have no part in this.
+            (0x6F1, [0x72, ..]) => false,
+            (0x6F1, _) => true,
+            _ => false,
+        }
+    }
+}
+
 impl Sequence {
+    pub fn may_weaken_stability_control(&self) -> bool {
+        self.steps.iter().any(Step::may_weaken_stability_control)
+    }
+
+    /// Whether a button may be given this. Everything on its way to a pad or to the list of
+    /// functions passes through here, so nothing turns stability control off at a bad moment.
     pub fn validate(&self) -> Result<(), ButtonError> {
+        self.check_shape()?;
+        if self.may_weaken_stability_control()
+            && self.blocked_when != Some(WHILE_STABILITY_CONTROL_WORKS)
+        {
+            return Err(ButtonError::StabilityControl);
+        }
+        Ok(())
+    }
+
+    /// Whether it makes sense at all, which is enough for showing what a pad already has.
+    fn check_shape(&self) -> Result<(), ButtonError> {
         if self.steps.is_empty() || self.steps.len() > MAX_STEPS {
             return Err(ButtonError::Steps(self.steps.len()));
         }
@@ -221,7 +269,7 @@ pub fn decode_button(bytes: &[u8]) -> Result<Option<Button>, ButtonError> {
                 .collect::<Result<_, _>>()?,
         },
     };
-    button.sequence.validate()?;
+    button.sequence.check_shape()?;
     Ok(Some(button))
 }
 
@@ -281,12 +329,7 @@ mod tests {
                 trigger: Trigger::Press,
                 repeat: 2,
                 steps: vec![step],
-                blocked_when: Some(Rule {
-                    id: CanId::new(0x19E),
-                    byte: 0,
-                    mask: 0x07,
-                    test: Test::Differs(0),
-                }),
+                blocked_when: Some(WHILE_STABILITY_CONTROL_WORKS),
                 lit_when: None,
             },
         }
@@ -312,5 +355,42 @@ mod tests {
         let mut button = dsc_off();
         button.sequence.steps[0].wait_ms = 0;
         assert_eq!(encode_button(Some(&button)), Err(ButtonError::TooFast));
+    }
+
+    #[test]
+    fn nothing_that_may_turn_dsc_off_goes_on_a_pad_without_its_check() {
+        let without_check = |id, data: &str| {
+            let mut button = dsc_off();
+            button.sequence.blocked_when = None;
+            button.sequence.steps[0].id = CanId::new(id);
+            button.sequence.steps[0].data = data.parse().unwrap();
+            encode_button(Some(&button))
+        };
+        let refused = [
+            (0x398, "CFE7"),
+            (0x398, "CFF3"),
+            (0x316, "FDFF"),
+            (0x6F1, "2902100300000000"),
+        ];
+        for (id, data) in refused {
+            let result = without_check(id, data);
+            assert_eq!(result, Err(ButtonError::StabilityControl), "{id:#x}#{data}");
+        }
+        for (id, data) in [(0x398, "CFE3"), (0x6F1, "7206300307060064"), (0x2B4, "02")] {
+            assert!(without_check(id, data).is_ok(), "{id:#x}#{data}");
+        }
+        // Another rule in its place is no better than none.
+        let mut button = dsc_off();
+        button.sequence.blocked_when.as_mut().unwrap().mask = 0x01;
+        let result = encode_button(Some(&button));
+        assert_eq!(result, Err(ButtonError::StabilityControl));
+    }
+
+    #[test]
+    fn a_pad_that_already_has_something_unsafe_can_still_be_read() {
+        let mut bytes = encode_button(Some(&dsc_off())).unwrap();
+        bytes[8..14].fill(0);
+        let button = decode_button(&bytes).unwrap().unwrap();
+        assert_eq!(button.sequence.blocked_when, None);
     }
 }

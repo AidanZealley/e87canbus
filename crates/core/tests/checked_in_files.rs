@@ -67,4 +67,6 @@ fn units_and_actions_load() {
         .flat_map(|it| it.button_actions().collect::<Vec<_>>())
         .count();
     assert!(actions.actions.len() >= 4 && from_modules >= 4);
+    // The engine rewrites it like this.
+    assert_eq!(read("car/actions.toml"), actions.to_toml().unwrap());
 }

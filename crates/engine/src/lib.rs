@@ -36,7 +36,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
-use cancraft_core::catalogue::Message;
+use cancraft_core::catalogue::{CarAction, Message};
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::uds::ModuleAddress;
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,13 @@ pub enum Command {
     RemoveMessage {
         bus: Bus,
         id: CanId,
+    },
+    /// Add or replace something a button can make the car do, and save the file. Only for people.
+    SaveAction {
+        action: CarAction,
+    },
+    RemoveAction {
+        key: String,
     },
     /// Look for ESP32 boards plugged in by USB, or let go of them so another program can use
     /// their ports. Off at first, because opening a port can restart the board.

@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use super::ModulePage;
 use super::settings::Edit;
+use crate::functions::{meaning, sources};
 use crate::inspector::{block, saved_as, title};
 use crate::look::{Look as _, button};
 use crate::shell::dot;
@@ -251,8 +252,21 @@ impl ModulePage {
         let disabled = !self.can_change(id, cx);
         let action = now.as_ref().and_then(|it| action(&state, it));
         let about = action
+            .as_ref()
             .map(|it| it.description.clone())
             .filter(|it| !it.is_empty());
+        let known = action.and_then(|it| state.actions.get(&it.key));
+        let known = known.map(|it| {
+            let how_sure = div().child(meaning(it.confidence));
+            let sources = sources(it).map(|it| div().truncate().child(it));
+            v_flex()
+                .id("how-sure")
+                .test_support()
+                .min_w_0()
+                .text_color(palette.quiet)
+                .child(how_sure)
+                .children(sources)
+        });
         let held_back = now
             .as_ref()
             .and_then(|it| held_back(it, self.access(&state)));
@@ -276,7 +290,8 @@ impl ModulePage {
             .map_or_else(|| "Nothing".into(), |it| does(&state, it));
 
         let page = cx.entity().downgrade();
-        let (actions, doing) = (state.actions.clone(), now.clone());
+        let actions: Vec<_> = state.button_actions().collect();
+        let doing = now.clone();
         let choose = button("button-action")
             .label(what)
             .dropdown_caret(true)
@@ -362,6 +377,7 @@ impl ModulePage {
                 .child(h_flex().min_w_0().child(choose))
                 .children(saved)
                 .children(about.map(|it| div().text_color(palette.quiet).child(it)))
+                .children(known)
                 .children(checks.map(|_| {
                     div().text_color(palette.quiet).child(
                         "The pad checks the car first. It sends nothing when it should not, or \
@@ -397,14 +413,14 @@ fn pointed(now: Option<PadButton>, action: Option<Action>) -> Option<PadButton> 
 }
 
 /// The action it was pointed at, as the pad itself keeps only what to send.
-fn action<'a>(state: &'a State, button: &PadButton) -> Option<&'a Action> {
-    let mut actions = state.actions.iter();
+fn action(state: &State, button: &PadButton) -> Option<Action> {
+    let mut actions = state.button_actions();
     actions.find(|action| action.sequence == button.sequence)
 }
 
 fn does(state: &State, button: &PadButton) -> String {
     match action(state, button) {
-        Some(action) => action.name.clone(),
+        Some(action) => action.name,
         None => match button.sequence.steps.as_slice() {
             [step] => format!("Sends {}", step.id),
             steps => format!("Sends {} messages", steps.len()),
@@ -431,23 +447,19 @@ fn held_back(button: &PadButton, access: Access) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use cancraft_core::module::Definition;
+    use cancraft_core::catalogue::Actions;
 
     use super::*;
 
     fn actions() -> Vec<Action> {
-        #[derive(serde::Deserialize)]
-        struct File {
-            action: Vec<Action>,
-        }
         let file = include_str!("../../../../car/actions.toml");
         let steering = include_str!("../../../../modules/steering.toml");
-        let car: File = toml::from_str(file).unwrap();
-        let steering = Definition::parse(steering).unwrap();
-        car.action
-            .into_iter()
-            .chain(steering.button_actions())
-            .collect()
+        let state = State {
+            actions: Actions::parse(file).unwrap(),
+            definitions: vec![Definition::parse(steering).unwrap()],
+            ..State::default()
+        };
+        state.button_actions().collect()
     }
 
     #[test]
