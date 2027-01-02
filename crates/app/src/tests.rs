@@ -362,22 +362,48 @@ fn a_unit_is_found_on_the_diagram(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn quitting_ends_the_open_session(cx: &mut TestAppContext) {
+fn quitting_with_no_session_open_does_not_wait(cx: &mut TestAppContext) {
+    let app = App::open(cx);
+    app.cx.executor().set_block_on_ticks(100_000..=100_000);
+    let asked = Instant::now();
+    app.cx.quit();
+    assert!(asked.elapsed() < Duration::from_secs(1));
+}
+
+/// The end has to be on disk before the app goes, even while the disk is still busy with something
+/// said earlier. A pipe stands in for the slow disk, as writing to one waits for a reader.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn quitting_waits_for_the_session_to_be_ended(cx: &mut TestAppContext) {
     let app = App::open(cx);
     app.run(Command::StartSession {
         title: "Lights".into(),
         goal: String::new(),
     });
-    // This test still holds the engine, as the process does when a Mac quits an app.
-    app.cx.quit();
-    // What is on disk is what counts. The engine only shows it once the disk has caught up.
     let name = app.engine.state().borrow().sessions[0].name.clone();
-    let about = app
-        .folder
-        .path()
-        .join("sessions")
-        .join(name)
-        .join("session.toml");
-    let about: toml::Table = fs::read_to_string(about).unwrap().parse().unwrap();
+    let folder = app.folder.path().join("sessions").join(name);
+    let busy = folder.join("session.toml.new");
+    let made = std::process::Command::new("mkfifo").arg(&busy).status();
+    assert!(made.unwrap().success());
+    let text = "Looked at the fuse box".into();
+    let note = app.engine.run(Command::Note { text });
+    let saved = async { tokio::time::timeout(Duration::from_millis(50), note).await };
+    assert!(app.runtime.block_on(saved).is_err(), "the disk is not busy");
+    let disk = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        fs::read(busy).unwrap()
+    });
+    // gpui's clock for tests also counts turns, and gives up at random.
+    app.cx.executor().set_block_on_ticks(100_000..=100_000);
+    // This test still holds the engine, as the process does when a Mac quits an app.
+    let asked = Instant::now();
+    app.cx.quit();
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "waited on for no reason"
+    );
+    let about = fs::read_to_string(folder.join("session.toml"));
+    disk.join().unwrap();
+    let about: toml::Table = about.unwrap().parse().unwrap();
     assert!(about["info"].get("ended_us").is_some());
 }
