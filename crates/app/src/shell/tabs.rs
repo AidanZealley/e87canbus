@@ -10,7 +10,7 @@ pub enum Place {
     Car,
     Traffic,
     Investigations,
-    Bench,
+    FakeCar,
     Profiles,
     /// A file in `docs/`, or none when that could not be read.
     Docs(Option<PathBuf>),

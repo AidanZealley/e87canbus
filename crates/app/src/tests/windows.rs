@@ -84,8 +84,8 @@ fn the_practice_controls_are_in_the_oldest_window(cx: &mut TestAppContext) {
     app.use_practice_car();
     app.choose_from_the_menu_of("Traffic", 1);
     let mut apart = app.newest_of(2);
-    assert!(app.shows("practice"));
-    assert!(!app.shows_in(&mut apart, "practice"));
+    assert!(app.shows("fake-car-bar"));
+    assert!(!app.shows_in(&mut apart, "fake-car-bar"));
     // And are not lost with it.
     let App {
         cx,
@@ -98,7 +98,7 @@ fn the_practice_controls_are_in_the_oldest_window(cx: &mut TestAppContext) {
     apart.run_until_parked();
     let shows = apart.update(|window, cx| {
         window.render_frame(cx);
-        window.try_find("practice").is_some()
+        window.try_find("fake-car-bar").is_some()
     });
     assert!(shows);
 }

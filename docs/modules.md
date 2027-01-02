@@ -167,8 +167,8 @@ With a second board running the steering bench build:
 **Does the steering follow a road speed?** Without a car it hears none, so it asks for no current. A
 bench hub can join the same bus through its K-CAN connector. Keep two terminators on in total.
 
-1. In the app, allow the car's messages on K-CAN, which the Bench page leads to. Press **Start** there
-   and choose a speed.
+1. In the app, allow the car's messages on K-CAN, which the Fake car page leads to. Press
+   **Start** there and choose a speed.
 2. The steering module's page should show that speed, and its "No road speed" fault should clear. With
    a curve chosen, the current it asks for should fall as the speed rises.
 3. Press **Jump to 0** from a high speed. The fault should come back and stay until the speed is back

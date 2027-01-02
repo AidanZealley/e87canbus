@@ -9,13 +9,13 @@ use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{App, AppContext as _, ParentElement as _, Styled as _, Window, div, rems};
 
-use crate::practice::practice_button;
+use crate::fake_car::{Sort, buttons};
 
 /// Asks for an address, starting from the current one.
 pub fn open(
     current: &str,
     connect: impl Fn(String, &mut Window, &mut App) + 'static,
-    practice: impl Fn(&mut Window, &mut App) + 'static,
+    fake_car: impl Fn(Sort, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -25,12 +25,12 @@ pub fn open(
             .default_value(current.to_owned())
     });
     address.update(cx, |address, cx| address.focus(window, cx));
-    let (connect, practice) = (Rc::new(connect), Rc::new(practice));
+    let (connect, fake_car) = (Rc::new(connect), Rc::new(fake_car));
     window.open_dialog(cx, move |dialog, window, _| {
         let (input, connect) = (address.clone(), connect.clone());
-        let practice = practice.clone();
+        let fake_car = fake_car.clone();
         dialog
-            .w(rems(26.).to_pixels(window.rem_size()))
+            .w(rems(36.).to_pixels(window.rem_size()))
             .title("Connect to a hub")
             .child(
                 v_form().child(
@@ -51,9 +51,9 @@ pub fn open(
             .footer(
                 DialogFooter::new()
                     .gap_2()
-                    .child(practice_button(move |window, cx| {
+                    .children(buttons(move |sort, window: &mut Window, cx: &mut App| {
                         window.close_dialog(cx);
-                        practice(window, cx);
+                        fake_car(sort, window, cx);
                     }))
                     .child(div().flex_1())
                     .child(

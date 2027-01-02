@@ -70,9 +70,10 @@ unplug its USB cable once it has another supply on `VIN`.
 2. Point button 1 at a steering curve and press it. `0x732` should appear in Traffic.
 
 To try a button that commands the car, such as DSC off, choose **Command the car** for the pad and for K-CAN. Do
-that only on a bench. DSC off first checks that stability control is not busy, so on a bench the app
-has to pretend to be the car: press **Start** on the **Bench** page. Without it, the button does
-nothing, which is right.
+that only on a bench. DSC off first checks that stability control is not busy, so on a bench
+something has to be the car: press **Start** on the **Fake car** page. Without it, the button does
+nothing, which is right. With it, the page shows what each button does to the car, as far as
+[the fake car](fake-car.md) knows.
 
 ## When it does not work
 

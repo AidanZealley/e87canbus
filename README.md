@@ -7,7 +7,7 @@ Tools and modules for a track-only 2005 BMW E87 130i.
 - **The hub** is a Raspberry Pi wired to all three of the car's CAN buses. One USB-C cable powers it
   and connects it to a laptop. It is off the rest of the time, and no module depends on it.
 - **The app** shows the car, records and explores CAN traffic, and sets up modules. On a bench it can
-  pretend to be the car, or play them a recording. An agent in a terminal can join the same
+  pretend to be the car, or play the modules a recording. An agent in a terminal can join the same
   investigation with the `cancraft` command.
 
 Start with [the architecture](docs/architecture.md). To set up a board, see
@@ -16,13 +16,15 @@ Start with [the architecture](docs/architecture.md). To set up a board, see
 ## Try it without a car
 
 Install [Rust](https://rustup.rs). On a Mac, also install Xcode. Then start the app and choose **Use
-the practice car**, a parked fake one with hidden controls to find:
+the fake car**, a pretend E90 to drive and look at:
 
 ```sh
 cargo run -p cancraft-app
 ```
 
-For a simulated car that drives, with our modules in it, run this in another terminal first:
+**Practise finding messages** is the same car with its controls hidden in ids that you have to find.
+
+For a simulated car that drives itself, run this in another terminal first:
 
 ```sh
 cargo run -p cancraft-hub -- --simulate
@@ -31,7 +33,7 @@ cargo run -p cancraft-hub -- --simulate
 With the app open, `cargo run -p cancraft-cli -- trace` lists the same traffic in a terminal. To
 work without a screen, leave `cargo run -p cancraft-cli -- serve` running instead of the app.
 
-`--simulate --bench` leaves out the car, so you can pretend to be it on the app's Bench page, as with
+`--simulate --bench` leaves out the car, so [the fake one](docs/fake-car.md) can speak for it, as with
 modules on a real bench.
 
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run an

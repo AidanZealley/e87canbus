@@ -33,9 +33,8 @@ use evidence::Moving;
 use hunt::Arrived;
 pub use hunt::Hunt;
 
-use crate::bench::is_bench;
 use crate::known::Key;
-use crate::live::{Live, sentence};
+use crate::live::{Live, is_bench, sentence};
 use crate::look::{self, Look as _, button};
 use crate::marking::Marking;
 use crate::module::ChooseAccess;

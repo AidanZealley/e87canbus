@@ -19,7 +19,7 @@ use fastrand::Rng;
 pub use controls::{Control, Controls, Kind, Pace, Source};
 pub use looks::{Dsc, Ignition, Lamps, Looks};
 
-use crate::can::{Bus, CanId, Frame};
+use crate::can::{Bus, CanId, Frame, Payload};
 use messages::Message;
 use requests::Requests;
 
@@ -29,6 +29,17 @@ const STEP: f32 = STEP_MS as f32 / 1000.0;
 const SHORTEST_PRESS: f32 = 0.3;
 /// Holding the DTC button for this long turns stability control off.
 const LONG_PRESS: f32 = 2.5;
+
+/// The message with the road speed, which modules listen for.
+pub const ROAD_SPEED: CanId = CanId::new(0x1A0);
+
+/// The road speed in such a message, in km/h.
+pub fn road_speed(data: &Payload) -> Option<f64> {
+    let &[low, high, ..] = data.as_slice() else {
+        return None;
+    };
+    Some(f64::from(u16::from_le_bytes([low, high & 0x0F])) / 10.0)
+}
 
 /// An id that says something about a control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

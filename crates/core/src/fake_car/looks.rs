@@ -166,6 +166,14 @@ impl Looks {
         self.ignition() > Ignition::Off && self.at.is_on(Control::Wipers) && self.wipe < WIPING
     }
 
+    /// How far across the screen the wipers are, from 0 to 1.
+    pub fn wiper(&self) -> f32 {
+        match self.is_wiping() {
+            true => (self.wipe / WIPING * std::f32::consts::PI).sin(),
+            false => 0.0,
+        }
+    }
+
     /// Of the front wheels. Positive to the left.
     pub fn wheel_angle(&self) -> f32 {
         self.steering / STEERING_RATIO

@@ -14,12 +14,13 @@ highlights and known messages.
 
 Listening is electrically silent, so the hub cannot affect the car until you allow sending.
 
-To learn without a car, choose **Use the practice car** when no hub is connected, or under the hub's
-name at the top left. It is a parked car with buttons, a steering wheel, an accelerator and a fan
-along the bottom of the app. Each is hidden in ids that are different every time, so neither you nor
-the agent can know them beforehand. **Practice car**, beside the controls, can show the answers.
-Names you save there are never mixed with your real car's. It is [the fake car](fake-car.md) with its
-ids hidden, so it behaves as a real one is thought to.
+To learn without a car, choose **Practise finding messages** when no hub is connected, or under the
+hub's name at the top left. It is a parked car with buttons, a steering wheel, an accelerator and a
+fan along the bottom of the app, and everything else it has on the **Fake car** page. Each is hidden
+in ids that are different every time, so neither you nor the agent can know them beforehand.
+**Practice car**, beside the controls, can show the answers. Names you save there are never mixed
+with your real car's. It is [the fake car](fake-car.md) with its ids hidden, so it behaves as a real
+one is thought to.
 
 Leave at least four seconds between tries, in any car, and not the same time after each. Some
 messages, such as the key's, are only sent while you press something, and it takes three seconds
