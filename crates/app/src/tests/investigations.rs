@@ -1,19 +1,20 @@
-//! Working through a session from both sides: the person in the window, the agent by its handle.
+//! Working through an investigation from both sides: the person in the window, the agent by its
+//! handle.
 
 use cancraft_core::can::{Frame, Payload};
-use cancraft_engine::{Done, EntryNumber, Lasted, Session, What};
+use cancraft_engine::{Done, EntryNumber, Investigation, Lasted, What};
 use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString};
 
 use super::*;
 
 impl App<'_> {
-    fn start_session(&mut self) {
+    fn start_investigation(&mut self) {
         self.press("secondary-3");
-        self.run(Command::StartSession {
+        self.run(Command::StartInvestigation {
             title: "DTC button".into(),
             goal: "Which message turns DSC off".into(),
         });
-        self.wait("the session", |app| app.shows("end-session"));
+        self.wait("the investigation", |app| app.shows("end-investigation"));
     }
 
     /// Asks as the agent does, and waits for it to reach the screen.
@@ -33,7 +34,7 @@ impl App<'_> {
 
     /// What was asked, found and so on, without what the engine notes by itself.
     fn entry(&self, number: EntryNumber) -> What {
-        self.session().entry(number).unwrap().what.clone()
+        self.investigation().entry(number).unwrap().what.clone()
     }
 
     /// Lets the shortest time for a marker pass.
@@ -41,14 +42,14 @@ impl App<'_> {
         self.cx.executor().advance_clock(Duration::from_millis(600));
     }
 
-    fn session(&self) -> Session {
-        self.engine.state().borrow().session.clone().unwrap()
+    fn investigation(&self) -> Investigation {
+        self.engine.state().borrow().investigation.clone().unwrap()
     }
 
     /// Every marker so far: its request, and how long it lasted once it has ended.
     fn markers(&self) -> Vec<(Option<u32>, Option<Duration>)> {
-        let session = self.session();
-        let markers = session.entries.iter().filter_map(|entry| {
+        let investigation = self.investigation();
+        let markers = investigation.entries.iter().filter_map(|entry| {
             let What::Marker { ask, lasted, .. } = &entry.what else {
                 return None;
             };
@@ -92,7 +93,7 @@ fn button(data: [u8; 2]) -> Frame {
 #[gpui_kit::test]
 fn a_marker_lasts_as_long_as_its_key_is_held(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     let request = app.ask("Hold the DTC button", Vec::new());
     // From any page.
     app.press("secondary-2");
@@ -115,7 +116,7 @@ fn a_marker_lasts_as_long_as_its_key_is_held(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_tap_still_makes_a_marker_worth_comparing(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     app.hold("m");
     // Let go before the engine has answered.
     app.let_go("m");
@@ -128,14 +129,16 @@ fn a_tap_still_makes_a_marker_worth_comparing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_marker_held_when_its_session_ends_does_not_touch_the_next(cx: &mut TestAppContext) {
+fn a_marker_held_when_its_investigation_ends_does_not_touch_the_next(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     app.click("mark");
     app.wait("the marker", |app| app.markers().len() == 1);
-    app.run(Command::EndSession);
-    app.wait("the session to end", |app| !app.shows("end-session"));
-    app.start_session();
+    app.run(Command::EndInvestigation);
+    app.wait("the investigation to end", |app| {
+        !app.shows("end-investigation")
+    });
+    app.start_investigation();
     app.click("mark");
     app.wait("a second marker", |app| app.markers().len() == 1);
     app.pass_shortest();
@@ -149,7 +152,7 @@ fn a_marker_held_when_its_session_ends_does_not_touch_the_next(cx: &mut TestAppC
 #[gpui_kit::test]
 fn m_is_a_letter_while_typing_a_finding(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     app.click("said");
     app.press("m");
     app.type_text("y guess is kcan:0x316");
@@ -169,7 +172,7 @@ fn m_is_a_letter_while_typing_a_finding(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn allowing_a_request_allows_only_its_frames(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     let (wanted, refused) = (button([0xFD, 0xFF]), button([0xFC, 0xFF]));
     let first = app.ask("Can I press the button?", vec![wanted]);
     let second = app.ask("And let go of it?", vec![refused]);
@@ -178,20 +181,20 @@ fn allowing_a_request_allows_only_its_frames(cx: &mut TestAppContext) {
     app.wait("the first answer", |app| !app.shows(part("yes", first)));
     app.click(part("no", second));
     app.wait("the second answer", |app| !app.shows("waiting"));
-    let session = app.session();
-    assert!(session.has_approved(&wanted));
-    assert!(!session.has_approved(&refused));
+    let investigation = app.investigation();
+    assert!(investigation.has_approved(&wanted));
+    assert!(!investigation.has_approved(&refused));
 
     app.click(("take-back", 0_usize));
     app.wait("it to be taken back", |app| {
-        app.session().approved.is_empty()
+        app.investigation().approved.is_empty()
     });
 }
 
 #[gpui_kit::test]
 fn a_reply_stays_with_its_request(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.start_session();
+    app.start_investigation();
     let fogs = app.ask("Turn the fogs on", Vec::new());
     app.click(part("reply", fogs));
     app.type_text("They are broken");
@@ -211,13 +214,13 @@ fn a_reply_stays_with_its_request(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_session_is_started_and_handed_to_an_agent(cx: &mut TestAppContext) {
+fn a_investigation_is_started_and_handed_to_an_agent(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.press("secondary-3");
-    app.click("session-title");
+    app.click("investigation-title");
     app.type_text("Fog lights");
-    app.click("start-session");
-    app.wait("the session", |app| app.shows("end-session"));
+    app.click("start-investigation");
+    app.wait("the investigation", |app| app.shows("end-investigation"));
     app.click("invite-agent");
     let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
     assert!(copied.contains("\"Fog lights\""));

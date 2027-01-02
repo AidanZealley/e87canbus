@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cancraft_core::can::Frame;
-use cancraft_engine::{Approved, Author, Command, Entry, EntryNumber, Session, State, What};
+use cancraft_engine::{Approved, Author, Command, Entry, EntryNumber, Investigation, State, What};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -31,7 +31,7 @@ use crate::marking::Marking;
 use crate::problems::frames;
 use crate::shell::dot;
 
-pub struct Sessions {
+pub struct Investigations {
     live: Entity<Live>,
     marking: Entity<Marking>,
     /// The project folder.
@@ -48,9 +48,9 @@ pub struct Sessions {
 /// Asks for an id to be shown in Traffic.
 pub struct OpenId(pub Key);
 
-impl EventEmitter<OpenId> for Sessions {}
+impl EventEmitter<OpenId> for Investigations {}
 
-impl Sessions {
+impl Investigations {
     pub fn new(
         live: Entity<Live>,
         marking: Entity<Marking>,
@@ -96,10 +96,10 @@ impl Sessions {
     /// Keeps one reply box for each request that is waiting, and none for the rest.
     fn match_replies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.live.read(cx).state().clone();
-        let session = state.session.as_ref();
-        let waiting: Vec<EntryNumber> = session
+        let investigation = state.investigation.as_ref();
+        let waiting: Vec<EntryNumber> = investigation
             .into_iter()
-            .flat_map(Session::unanswered)
+            .flat_map(Investigation::unanswered)
             .map(|entry| entry.number)
             .collect();
         self.replies.retain(|number, _| waiting.contains(number));
@@ -145,7 +145,12 @@ impl Sessions {
         if !title.is_empty() {
             let goal = text(&self.goal, cx);
             let typed = vec![self.title.clone(), self.goal.clone()];
-            self.submit(Command::StartSession { title, goal }, typed, window, cx);
+            self.submit(
+                Command::StartInvestigation { title, goal },
+                typed,
+                window,
+                cx,
+            );
         }
     }
 
@@ -157,7 +162,10 @@ impl Sessions {
 
     fn take_back(&self, frame: Frame, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.live.read(cx).state().clone();
-        let approved = state.session.iter().flat_map(|session| &session.approved);
+        let approved = state
+            .investigation
+            .iter()
+            .flat_map(|investigation| &investigation.approved);
         let frames = approved.map(|it| it.frame).filter(|it| *it != frame);
         let frames = frames.collect();
         self.run(Command::Approve { frames }, window, cx);
@@ -166,8 +174,11 @@ impl Sessions {
     fn render_closed(&self, state: &State, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.palette();
         let ready = !text(&self.title, cx).is_empty();
-        let past = state.sessions.iter().map(|session| {
-            let folder = self.project.join("sessions").join(&session.name);
+        let past = state.investigations.iter().map(|investigation| {
+            let folder = self
+                .project
+                .join("investigations")
+                .join(&investigation.name);
             h_flex()
                 .min_h(px(58.))
                 .px_5()
@@ -182,35 +193,35 @@ impl Sessions {
                             div()
                                 .truncate()
                                 .font_semibold()
-                                .child(session.title.clone()),
+                                .child(investigation.title.clone()),
                         )
                         .child(
                             div()
                                 .truncate()
                                 .text_color(palette.quiet)
-                                .child(session.goal.clone()),
+                                .child(investigation.goal.clone()),
                         ),
                 )
                 .child(
                     div()
                         .w_24()
                         .text_color(palette.quiet)
-                        .child(words::day(session)),
+                        .child(words::day(investigation)),
                 )
                 .child(
                     div()
                         .w_16()
                         .text_color(palette.text)
-                        .child(words::length(session)),
+                        .child(words::length(investigation)),
                 )
                 .child(
-                    button(SharedString::from(format!("show-{}", session.name)))
+                    button(SharedString::from(format!("show-{}", investigation.name)))
                         .label("Show files")
                         .on_click(move |_, _, cx| cx.reveal_path(&folder)),
                 )
         });
         v_flex()
-            .id("session-list")
+            .id("investigation-list")
             .size_full()
             .overflow_y_scroll()
             .child(
@@ -223,7 +234,7 @@ impl Sessions {
                         div()
                             .text_size(look::TITLE)
                             .font_medium()
-                            .child(format!("New {}", words::ONE)),
+                            .child("New investigation"),
                     )
                     .child(
                         div()
@@ -237,11 +248,11 @@ impl Sessions {
                             .child(
                                 div()
                                     .w(rems(16.))
-                                    .child(Input::new(&self.title).id("session-title")),
+                                    .child(Input::new(&self.title).id("investigation-title")),
                             )
                             .child(div().flex_1().min_w_0().child(Input::new(&self.goal)))
                             .child(
-                                Button::new("start-session")
+                                Button::new("start-investigation")
                                     .primary()
                                     .label("Start")
                                     .disabled(!ready)
@@ -256,29 +267,35 @@ impl Sessions {
     }
 
     /// What is wanted and known on the left, and everything in the order it happened on the right.
-    fn render_open(&self, state: &State, session: &Session, cx: &mut Context<Self>) -> AnyElement {
+    fn render_open(
+        &self,
+        state: &State,
+        investigation: &Investigation,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = cx.palette();
-        let trying = self.marking.read(cx).trying(session);
-        let info = session.info.clone();
-        let waiting: Vec<_> = session
+        let trying = self.marking.read(cx).trying(investigation);
+        let info = investigation.info.clone();
+        let waiting: Vec<_> = investigation
             .unanswered()
-            .map(|entry| self.render_request(entry, session, trying, state, cx))
+            .map(|entry| self.render_request(entry, investigation, trying, state, cx))
             .collect();
-        let findings = session.entries.iter().rev();
+        let findings = investigation.entries.iter().rev();
         let findings: Vec<_> = findings
             .filter_map(|entry| self.render_finding(entry, cx))
             .collect();
-        let approved: Vec<_> = session
+        let approved: Vec<_> = investigation
             .approved
             .iter()
             .enumerate()
             .map(|(index, it)| self.render_approved(index, it, state, cx))
             .collect();
-        let count = session.entries.len();
-        let activity = session.entries.iter().rev().enumerate();
+        let count = investigation.entries.len();
+        let activity = investigation.entries.iter().rev().enumerate();
         let activity: Vec<_> = activity
             .map(|(index, entry)| {
-                render_activity(entry, session, index + 1 == count, palette).into_any_element()
+                render_activity(entry, investigation, index + 1 == count, palette)
+                    .into_any_element()
             })
             .collect();
         let goal = match info.goal.as_str() {
@@ -286,7 +303,7 @@ impl Sessions {
             goal => goal.to_owned(),
         };
         let main = v_flex()
-            .id("session")
+            .id("investigation")
             .flex_1()
             .min_w_0()
             .h_full()
@@ -317,17 +334,17 @@ impl Sessions {
                                     }),
                             )
                             .child(
-                                button("end-session")
-                                    .label(format!("End {}", words::ONE))
+                                button("end-investigation")
+                                    .label("End investigation")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.run(Command::EndSession, window, cx);
+                                        this.run(Command::EndInvestigation, window, cx);
                                     })),
                             )
                             .child(
                                 div()
                                     .pl_1()
                                     .text_color(palette.quiet)
-                                    .child(format!("{} recorded", frames(session.frames))),
+                                    .child(format!("{} recorded", frames(investigation.frames))),
                             ),
                     ),
             )
@@ -414,7 +431,7 @@ impl Sessions {
     fn render_request(
         &self,
         entry: &Entry,
-        session: &Session,
+        investigation: &Investigation,
         trying: Option<EntryNumber>,
         state: &State,
         cx: &mut Context<Self>,
@@ -436,7 +453,7 @@ impl Sessions {
         } else {
             ("Done", "Could not")
         };
-        let tries = session.tries_at(number).count();
+        let tries = investigation.tries_at(number).count();
         let frames = asked.iter().map(|frame| {
             mono(cx)
                 .text_color(palette.text)
@@ -459,16 +476,15 @@ impl Sessions {
                         div()
                             .flex_none()
                             .text_color(palette.quiet)
-                            .child(words::clock(entry.at_us, &session.info)),
+                            .child(words::clock(entry.at_us, &investigation.info)),
                     ),
             )
             .children(frames)
             .when(permission, |this| {
-                this.child(div().text_color(palette.quiet).child(format!(
-                    "Allowing lets the agent send exactly this until the {} ends, and only while \
-                     you have sending turned on.",
-                    words::ONE
-                )))
+                this.child(div().text_color(palette.quiet).child(
+                    "Allowing lets the agent send exactly this until the investigation ends, and \
+                     only while you have sending turned on.",
+                ))
                 .children(words::why_not_sent(state, asked).map(|why| div().child(why)))
             })
             .when(!permission, |this| {
@@ -588,7 +604,7 @@ impl Sessions {
 /// One step on the line of everything that happened. What the person did is filled in.
 fn render_activity(
     entry: &Entry,
-    session: &Session,
+    investigation: &Investigation,
     last: bool,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
@@ -630,7 +646,7 @@ fn render_activity(
                 .child(div().text_xs().text_color(palette.faint).child(format!(
                     "{}, {}",
                     words::author(entry.by),
-                    words::clock(entry.at_us, &session.info)
+                    words::clock(entry.at_us, &investigation.info)
                 ))),
         )
 }
@@ -655,15 +671,15 @@ fn section(title: &'static str, palette: &Palette) -> Div {
     )
 }
 
-impl Render for Sessions {
+impl Render for Investigations {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.live.read(cx).state().clone();
         div()
-            .id("sessions")
+            .id("investigations")
             .test_support()
             .size_full()
-            .child(match &state.session {
-                Some(session) => self.render_open(&state, session, cx),
+            .child(match &state.investigation {
+                Some(investigation) => self.render_open(&state, investigation, cx),
                 None => self.render_closed(&state, cx),
             })
     }

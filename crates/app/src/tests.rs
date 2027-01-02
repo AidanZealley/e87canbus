@@ -1,8 +1,8 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
 mod curve;
+mod investigations;
 mod module;
-mod sessions;
 mod usb;
 
 use std::fs;
@@ -362,7 +362,7 @@ fn a_unit_is_found_on_the_diagram(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn quitting_with_no_session_open_does_not_wait(cx: &mut TestAppContext) {
+fn quitting_with_no_investigation_open_does_not_wait(cx: &mut TestAppContext) {
     let app = App::open(cx);
     app.cx.executor().set_block_on_ticks(100_000..=100_000);
     let asked = Instant::now();
@@ -374,15 +374,15 @@ fn quitting_with_no_session_open_does_not_wait(cx: &mut TestAppContext) {
 /// said earlier. A pipe stands in for the slow disk, as writing to one waits for a reader.
 #[cfg(unix)]
 #[gpui_kit::test]
-fn quitting_waits_for_the_session_to_be_ended(cx: &mut TestAppContext) {
+fn quitting_waits_for_the_investigation_to_be_ended(cx: &mut TestAppContext) {
     let app = App::open(cx);
-    app.run(Command::StartSession {
+    app.run(Command::StartInvestigation {
         title: "Lights".into(),
         goal: String::new(),
     });
-    let name = app.engine.state().borrow().sessions[0].name.clone();
-    let folder = app.folder.path().join("sessions").join(name);
-    let busy = folder.join("session.toml.new");
+    let name = app.engine.state().borrow().investigations[0].name.clone();
+    let folder = app.folder.path().join("investigations").join(name);
+    let busy = folder.join("investigation.toml.new");
     let made = std::process::Command::new("mkfifo").arg(&busy).status();
     assert!(made.unwrap().success());
     let text = "Looked at the fuse box".into();
@@ -402,7 +402,7 @@ fn quitting_waits_for_the_session_to_be_ended(cx: &mut TestAppContext) {
         asked.elapsed() < Duration::from_secs(2),
         "waited on for no reason"
     );
-    let about = fs::read_to_string(folder.join("session.toml"));
+    let about = fs::read_to_string(folder.join("investigation.toml"));
     disk.join().unwrap();
     let about: toml::Table = about.unwrap().parse().unwrap();
     assert!(about["info"].get("ended_us").is_some());

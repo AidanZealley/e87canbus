@@ -1,4 +1,5 @@
-//! A whole session: an agent using only `cancraft`, a person at the app, and a car with a button.
+//! A whole investigation: an agent using only `cancraft`, a person at the app, and a car with a
+//! button.
 
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
@@ -105,11 +106,11 @@ async fn an_agent_and_a_person_find_a_button() {
         async move { cancraft(&root, &["ask", "Hold the DTC button, three times"]).await }
     });
     let state = until(&person, |state| {
-        state.session.as_ref().unwrap().unanswered().count() == 1
+        state.investigation.as_ref().unwrap().unanswered().count() == 1
     })
     .await;
     let ask = state
-        .session
+        .investigation
         .as_ref()
         .unwrap()
         .unanswered()
@@ -221,7 +222,7 @@ async fn it_works_without_the_app() {
     serve.kill().unwrap();
     serve.wait().unwrap();
 
-    let sessions = cancraft(&root, &["sessions"]).await.unwrap();
-    assert!(sessions.contains("alone"), "{sessions}");
+    let investigations = cancraft(&root, &["investigations"]).await.unwrap();
+    assert!(investigations.contains("alone"), "{investigations}");
     drop(Project::open(&root).expect("the files should be free again"));
 }

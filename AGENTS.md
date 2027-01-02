@@ -14,7 +14,7 @@ scripts/screenshot-app.sh out.png              # see the app without a screen
 cargo run -p cancraft-hub -- --simulate        # traffic without a car
 cargo run -p cancraft-hub -- --simulate --bench  # our modules without a car's traffic
 scripts/test-can.sh                            # the hub's CAN code, on Linux's virtual buses; needs sudo
-cargo run -p cancraft-cli -- help              # join the session open in the app
+cargo run -p cancraft-cli -- help              # join the investigation open in the app
 pio test -d firmware -e native                 # firmware logic, without a board
 pio run -d firmware                            # every module's firmware
 UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers   # after editing modules/*.toml
@@ -23,7 +23,7 @@ UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers   # after e
 ## Conventions
 
 - `crates/core` is pure data and functions. No sockets, files, clocks or threads.
-- Only the engine writes `car/` and `sessions/`, and only its one task changes state.
+- Only the engine writes `car/` and `investigations/`, and only its one task changes state.
 - Represent each situation as one enum, not several flags that must agree.
 - Wire formats have a fixed-bytes test in Rust. Firmware tests use the same bytes.
 - Check whether a dependency already does something before writing it, and read its real source or
@@ -35,5 +35,5 @@ UPDATE_HEADERS=1 cargo test -p cancraft-core --test firmware_headers   # after e
 Nothing is true of this car until it has been recorded on this car. New entries in
 `car/messages.toml` start as `reported`, with a link to where they came from.
 
-This repository is public. Recordings can contain the VIN, so `sessions/` is ignored. Never commit a
-recording, VIN, key or personal detail.
+This repository is public. Recordings can contain the VIN, so `investigations/` is ignored. Never
+commit a recording, VIN, key or personal detail.

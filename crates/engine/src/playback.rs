@@ -8,7 +8,7 @@ use cancraft_core::module::is_module_id;
 use tokio::sync::mpsc;
 
 use crate::project::ProjectError;
-use crate::recording::SavedSession;
+use crate::recording::SavedInvestigation;
 
 /// Frames due within one of these go to the hub together. Nothing in the car repeats faster than
 /// every 10 ms.
@@ -25,7 +25,7 @@ pub struct Playback {
 
 impl Playback {
     pub fn start(
-        recording: &SavedSession,
+        recording: &SavedInvestigation,
         buses: BTreeSet<Bus>,
         hub: mpsc::Sender<ToHub>,
     ) -> Result<Self, ProjectError> {

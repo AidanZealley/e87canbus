@@ -6,6 +6,8 @@
 .pio/
 
 # Recordings can contain the car's VIN and this repository is public.
+/investigations/
+# What that folder used to be called. Someone may still have old recordings there.
 /sessions/
 
 # Agent worktrees

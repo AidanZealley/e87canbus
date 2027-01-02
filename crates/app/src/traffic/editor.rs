@@ -25,7 +25,6 @@ use super::signal_text::{Part, SignalText};
 use crate::known::{Key, reading};
 use crate::live::{Live, sentence};
 use crate::look;
-use crate::sessions::words;
 use crate::shortcut;
 
 actions!(editor, [Save]);
@@ -213,7 +212,7 @@ impl Editor {
         .detach();
     }
 
-    fn add_session(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_investigation(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.evidence.update(cx, |evidence, cx| {
             let text = format!("{}\n{name}", evidence.value().trim_end());
             evidence.set_value(text.trim_start().to_owned(), window, cx);
@@ -355,7 +354,7 @@ impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.live.read(cx).state().clone();
         let changed = state.messages.get(self.key.0, self.key.1) != self.original.as_ref();
-        let session = state.session.as_ref().map(|it| it.info.name.clone());
+        let investigation = state.investigation.as_ref().map(|it| it.info.name.clone());
         let levels = [
             Confidence::Reported,
             Confidence::Likely,
@@ -439,13 +438,13 @@ impl Render for Editor {
                                 .gap_2()
                                 .items_start()
                                 .child(Textarea::new(&self.evidence).small())
-                                .children(session.map(|name| {
-                                    Button::new("add-session")
+                                .children(investigation.map(|name| {
+                                    Button::new("add-investigation")
                                         .small()
                                         .outline()
-                                        .label(format!("Add this {}", words::ONE))
+                                        .label("Add this investigation")
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.add_session(&name, window, cx);
+                                            this.add_investigation(&name, window, cx);
                                         }))
                                 })),
                         ),

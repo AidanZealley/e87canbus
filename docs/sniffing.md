@@ -1,7 +1,7 @@
 # Finding messages together
 
-A person in the car and an agent in a terminal share one session. The person presses things and
-answers on screen. The agent asks, compares and records. Both see the same traffic, markers,
+A person in the car and an agent in a terminal share one investigation. The person presses things
+and answers on screen. The agent asks, compares and records. Both see the same traffic, markers,
 highlights and known messages.
 
 ## Starting
@@ -94,7 +94,7 @@ END
 | Confidence | Use it when |
 |---|---|
 | `reported` | It was published for a related car. Link to where |
-| `likely` | It was seen on this car. Name the session as evidence |
+| `likely` | It was seen on this car. Name the investigation as evidence |
 | `confirmed` | It was repeated on this car and the person agrees |
 
 ### Sending
@@ -111,9 +111,9 @@ sending at once. Never work around a refusal.
 
 ## Afterwards
 
-Each session is a folder in `sessions/`, which Git ignores because **recordings can contain the
-car's VIN**. Never commit one or paste raw frames from one into a public place. `frames.log` opens in
-SavvyCAN and anything else that reads candump logs.
+Each investigation is a folder in `investigations/`, which Git ignores because **recordings can
+contain the car's VIN**. Never commit one or paste raw frames from one into a public place.
+`frames.log` opens in SavvyCAN and anything else that reads candump logs.
 
-`cancraft sessions` lists them, and `log`, `compare` and `history` take `--session NAME`, so an old
-recording can answer a new question without the car.
+`cancraft investigations` lists them, and `log`, `compare` and `history` take
+`--investigation NAME`, so an old recording can answer a new question without the car.

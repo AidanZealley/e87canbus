@@ -1,4 +1,4 @@
-//! Sending a saved session to a bench hub.
+//! Sending a saved investigation to a bench hub.
 
 mod common;
 
@@ -17,11 +17,11 @@ use tokio::time::timeout;
 /// Two seconds of a message every 20 ms, with frames that must not be played.
 fn folder_with_a_recording() -> PathBuf {
     let root = project_folder();
-    let folder = root.join("sessions/drive");
+    let folder = root.join("investigations/drive");
     fs::create_dir_all(&folder).unwrap();
     let about =
         "frames = 0\nlost = 0\n[info]\nname = \"drive\"\ntitle = \"Drive\"\nstarted_us = 0\n";
-    fs::write(folder.join("session.toml"), about).unwrap();
+    fs::write(folder.join("investigation.toml"), about).unwrap();
     let mut frames = String::from(
         "(1700000000.000001) fcan 0C4#01\n\
          (1700000000.000002) kcan 701#01\n\
@@ -37,7 +37,7 @@ fn folder_with_a_recording() -> PathBuf {
 
 fn play() -> Command {
     Command::Play {
-        session: "drive".into(),
+        investigation: "drive".into(),
     }
 }
 
