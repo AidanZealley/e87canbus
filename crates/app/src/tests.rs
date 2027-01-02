@@ -407,12 +407,20 @@ fn a_unit_is_found_on_the_diagram(cx: &mut TestAppContext) {
     app.wait("what it sends", |app| app.shows("sent-kcan-0x316"));
 }
 
+impl App<'_> {
+    /// What happens when someone quits. `TestAppContext::quit` would also free `self.cx`, which is
+    /// still in use here.
+    fn quit(&self) {
+        self.cx.cx.update(|cx| cx.shutdown());
+    }
+}
+
 #[gpui_kit::test]
 fn quitting_with_no_investigation_open_does_not_wait(cx: &mut TestAppContext) {
     let app = App::open(cx);
     app.cx.executor().set_block_on_ticks(100_000..=100_000);
     let asked = Instant::now();
-    app.cx.quit();
+    app.quit();
     assert!(asked.elapsed() < Duration::from_secs(1));
 }
 
@@ -443,7 +451,7 @@ fn quitting_waits_for_the_investigation_to_be_ended(cx: &mut TestAppContext) {
     app.cx.executor().set_block_on_ticks(100_000..=100_000);
     // This test still holds the engine, as the process does when a Mac quits an app.
     let asked = Instant::now();
-    app.cx.quit();
+    app.quit();
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "waited on for no reason"
