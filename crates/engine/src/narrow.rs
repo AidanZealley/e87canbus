@@ -58,6 +58,9 @@ pub struct Narrowing {
     pub steps: Vec<Step>,
     /// Every id that was heard.
     pub ids: Vec<Narrowed>,
+    /// Tests of something else that no id at all reacted to. That an id did not either says nothing
+    /// about it: perhaps nothing was touched, or what was touched sends nothing.
+    pub empty: Vec<EntryNumber>,
     /// Time recorded while nothing was being tried. Under about ten seconds, noise is hard to
     /// recognise.
     pub quiet_us: u64,
@@ -307,7 +310,9 @@ pub fn narrow(history: &History, investigation: &Investigation) -> Narrowing {
         })
     });
     let windows: Vec<Window> = done.collect();
-    let judged = judge(history, &windows, &investigation.marked());
+    let marked = investigation.marked();
+    let judged = judge(history, &windows, &marked);
+    let empty = without_reaction(history, &steps, &marked);
     // Steps still to come are always last in their test, but another test may have been finished
     // since. Places are found again among all of them.
     let places: Vec<usize> = (0..steps.len())
@@ -326,8 +331,32 @@ pub fn narrow(history: &History, investigation: &Investigation) -> Narrowing {
     Narrowing {
         steps,
         ids,
+        empty,
         quiet_us: judged.quiet_us,
     }
+}
+
+fn without_reaction(history: &History, steps: &[Step], marked: &[Try]) -> Vec<EntryNumber> {
+    let others = steps.iter().filter(|it| it.expects == Expects::NoChange);
+    let mut tests: BTreeMap<EntryNumber, Vec<Window>> = BTreeMap::new();
+    for step in others {
+        // As if what was done then were what is being looked for.
+        let window = step.when.map(|when| Window {
+            expects: Expects::Change,
+            when,
+            led_by: None,
+        });
+        tests.entry(step.test).or_default().extend(window);
+    }
+    let reacted = |tries: &[Window]| {
+        let judged = judge(history, tries, marked);
+        judged.ids.iter().any(|id| id.out.is_none())
+    };
+    let tests = tests.into_iter();
+    tests
+        .filter(|(_, tries)| !tries.is_empty() && !reacted(tries))
+        .map(|(test, _)| test)
+        .collect()
 }
 
 pub(crate) struct Judged {
@@ -753,6 +782,24 @@ mod tests {
         };
         assert_eq!(quiet(true).quiet_us, quiet(false).quiet_us);
         assert_eq!(quiet(true).steps.len(), 1);
+    }
+
+    #[test]
+    fn something_else_that_nothing_reacted_to_proves_nothing() {
+        let mut investigation = empty();
+        let tries = [20, 25, 30].map(|at| investigation.press(at, None));
+        investigation.expect(Expects::Change, &tries);
+        let [beside, untouched] = [40, 47].map(|at| investigation.press(at, None));
+        investigation.expect(Expects::NoChange, &[beside]);
+        assert!(narrow(&car(), &investigation).empty.is_empty());
+        investigation.expect(Expects::NoChange, &[untouched]);
+        let narrowing = narrow(&car(), &investigation);
+        assert_eq!(
+            narrowing.empty,
+            [investigation.entries.last().unwrap().number]
+        );
+        // Whatever is left is so because of the other tests.
+        assert_eq!(out(&narrowing, RIGHT), None);
     }
 
     #[test]

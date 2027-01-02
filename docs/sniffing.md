@@ -93,9 +93,9 @@ prompt again.
 
 ## For the person
 
-- **Let the countdown mark it,** or mark as you press. For that, hold the M key for as long as you hold the button, or click **Mark** at the
-  bottom when you start and again when you stop. Both work on every page. Being half a second early or
-  late is fine.
+- **Let the countdown mark it,** or mark as you press. For that, hold the M key for as long as you hold
+  the button, or click **Mark** at the bottom when you start and again when you stop. Both work on
+  every page. Being half a second early or late is fine.
 - **Three tries, a few seconds apart.** One try proves little, because something else always changes.
 - **Do the same thing each time,** and touch nothing else.
 - **Say what really happened.** If a try went wrong, press **Could not** and say why.
@@ -108,7 +108,8 @@ Start with `cancraft status`. Then, for each question:
    noise is recognised.
 2. **Ask for three tries** of one exact action with `--expect change --times 3 --seconds 2`.
 3. **Try to prove it wrong.** With `--expect no-change`, ask for a similar action that should not
-   change it, such as a neighbouring button.
+   change it, such as a neighbouring button. Choose something the car has and that sends a message of
+   its own. `narrow` says when nothing at all reacted, and then the test proves nothing.
 4. **Check the best candidate** with `cancraft history ID --entries REQUEST`. The data should change
    just after each press and again at each release.
 5. **Record it** with `cancraft finding`, and `cancraft highlight` it so the person can watch it
@@ -151,6 +152,9 @@ something or end the investigation, and prints the command to carry on with so n
 told twice. Reply with `cancraft note`, because they are looking at the app and not at your chat.
 Say briefly what you see and what comes next.
 
+To ask them something, such as what a light on the dash did, use `cancraft ask` with nothing but the
+question.
+
 Ask for one thing at a time, in words that need no CAN knowledge. The person may be in a dark car
 with one hand free.
 
@@ -186,12 +190,21 @@ ptcan:0x0C8 unknown (97% alike, 0.3 s behind)
 - The second line goes straight into a `[[message.signal]]` below. Its scale and unit are still unknown:
   find them by asking for two positions the person can measure. The person can also do this themselves,
   as below.
+- To measure a position, ask them to go there and stay, such as one whole turn each way, then read the
+  id with `cancraft trace ID` while they hold it. Far apart is best, because a small mistake then
+  matters less. The scale is the difference between the positions divided by the difference between
+  the numbers.
+- Several ids can carry exactly the same number, because one module repeats it for another bus. No test
+  tells those apart. Save the one sent most often and name the others in its notes.
 - How long the number is may be a byte out, as the lowest bits of a value say little. Look at the bytes
   beside it with `history`.
 
 Quiet time rules nothing out by itself. It shows what changes all the time, which is then ignored.
 
-`cancraft compare 6 7 8` compares some tries by themselves and adds nothing to the investigation.
+`cancraft compare 6 7 8` compares some tries by themselves and adds nothing to the investigation. With
+one try it shows everything that happened only then.
+
+The numbers can shift a little as you go on, because noise is judged over the whole recording.
 
 When nothing is found:
 

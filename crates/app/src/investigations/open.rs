@@ -240,6 +240,12 @@ impl Investigations {
                  on the buses at all."
                     .into(),
             ),
+            (None, Some(step)) if narrowing.empty.contains(&narrowing.steps[step].test) => (
+                names[step].clone(),
+                "Nothing in the car reacted to this, so it proves nothing. Try something else that \
+                 does send a message."
+                    .into(),
+            ),
             (None, Some(step)) => {
                 let step_of = narrowing.steps[step];
                 let why = state.investigation.iter().find_map(|investigation| {

@@ -270,7 +270,8 @@ async fn an_agent_and_a_person_find_a_button() {
     person.run(Command::Note { text }).await.unwrap();
     let asked = waiting.await.unwrap().unwrap();
     assert!(asked.contains("added later person note: Was"), "{asked}");
-    assert!(asked.contains("kcan:0x316"), "{asked}");
+    // A note changes nothing about the search.
+    assert!(!asked.contains("kcan:0x316"), "{asked}");
     assert!(!asked.contains("ended the"), "{asked}");
 }
 

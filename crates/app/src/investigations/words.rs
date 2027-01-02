@@ -1,6 +1,7 @@
 //! What investigations say, as text.
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
+use cancraft_core::fake_car::Control;
 use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Out, Step, Why};
 use cancraft_engine::{
     Agent, Author, CarKind, Dial, Entry, InvestigationInfo, Lasted, Playing, State, What,
@@ -22,13 +23,19 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
     let place = match investigation.car {
         CarKind::Real => "in the car with the app open,",
         CarKind::Fake => "at a fake car, which sends what the real one is thought to,",
-        CarKind::Practice => {
-            "at a practice car, a pretend one in the app with hidden controls to find,"
+        CarKind::Practice => "at a practice car, a pretend one in the app with hidden ids to find,",
+    };
+    // An agent would otherwise ask for buttons that only a real one has.
+    let controls = match investigation.car {
+        CarKind::Real => String::new(),
+        CarKind::Fake | CarKind::Practice => {
+            let names = Control::ALL.map(Control::name).join(", ");
+            format!("All I can work in it is: {names}.\n\n")
         }
     };
     format!(
         "I am {place} and the investigation \"{}\" is recording. Join \
-         it and help me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
+         it and help me.\n\n{goal}\n\n{controls}Read docs/sniffing.md first, then run `cancraft help` and \
          `cancraft status`. I see your requests on my screen and answer there. Keep \
          `cancraft next` waiting whenever you have nothing else to do, so that you notice what I do \
          without me coming back to this chat.",

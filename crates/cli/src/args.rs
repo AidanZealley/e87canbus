@@ -57,6 +57,9 @@ With --seconds, the app counts the person in, says when to start and stop, and m
 the request as something to hold or keep doing. Without it they mark each try themselves and press
 Done, which suits anything that cannot be timed. Never use either while the car is moving.
 
+To ask for something only the person can see or say, leave out --expect and --why:
+  cancraft ask \"Which controls does this car have?\"
+
 Commands that wait give up after --timeout seconds and exit with an error. Waiting again is safe.
 docs/sniffing.md explains how to run a good investigation.";
 
@@ -103,13 +106,15 @@ pub enum Action {
         after: EntryNumber,
     },
 
-    /// Ask the person to do something. Returns when they answer, or send you a message instead.
+    /// Ask the person to do something, or to tell you something. Returns when they answer, or send
+    /// you a message instead. A plain question needs nothing but its words.
     Ask {
         text: String,
         /// Make it a test: what should the id you are looking for do meanwhile?
         #[arg(long)]
         expect: Option<Expect>,
-        /// Why this helps, shown to the person beside it.
+        /// Why this test helps, shown to the person beside it. Without --expect, say it in the
+        /// request itself.
         #[arg(long, default_value = "", requires = "expect")]
         why: String,
         /// Lead them through it: the app counts down, says when to start and stop, and marks each

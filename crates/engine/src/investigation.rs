@@ -244,7 +244,9 @@ impl Investigation {
                 _ => return Err(format!("entry {number} is not a marker or a request")),
             };
             if markers.is_empty() {
-                return Err(format!("request {number} has no markers"));
+                return Err(format!(
+                    "request {number} was not timed and no try at it was marked"
+                ));
             }
             for marker in markers {
                 tries.push((marker.number, self.when(marker)?));
