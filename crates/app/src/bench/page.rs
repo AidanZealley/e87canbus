@@ -21,7 +21,6 @@ use crate::known::known;
 use crate::live::Live;
 use crate::look::{self, Look as _, Palette, button};
 use crate::module::ChooseAccess;
-use crate::sessions::words;
 
 const FASTEST_KPH: f32 = 250.;
 const FASTEST_RPM: f32 = 8_000.;
@@ -107,8 +106,8 @@ impl BenchPage {
                                   that is over."
                 .into(),
             Obstacle::AgentRepeats(id) => format!(
-                "An agent is already repeating {id}. To do it from here, take that back in {}.",
-                words::MANY
+                "An agent is already repeating {id}. To do it from here, take that back in \
+                 Investigations."
             ),
         };
         let choose = (obstacle == Obstacle::NoAccess).then(|| {

@@ -1,27 +1,23 @@
-//! What sessions say, as text.
+//! What investigations say, as text.
 
 use cancraft_core::can::{Bus, CanId, Frame};
-use cancraft_engine::{Author, Entry, Lasted, SessionInfo, State, What};
+use cancraft_engine::{Author, Entry, InvestigationInfo, Lasted, State, What};
 
 use crate::known::{Key, known};
 use crate::live;
 
-/// What a session is called on screen.
-pub const ONE: &str = "investigation";
-pub const MANY: &str = "Investigations";
-
 /// Everything an agent needs to hear to join in. Paste it into a terminal agent started in the
 /// project folder.
-pub fn invitation(session: &SessionInfo) -> String {
-    let goal = match session.goal.as_str() {
+pub fn invitation(investigation: &InvestigationInfo) -> String {
+    let goal = match investigation.goal.as_str() {
         "" => "Ask me what I want to find out.".to_owned(),
         goal => format!("What I want to find out: {goal}"),
     };
     format!(
-        "I am in the car with the app open, and the {ONE} \"{}\" is recording. Join it and help \
-         me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
+        "I am in the car with the app open, and the investigation \"{}\" is recording. Join \
+         it and help me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
          `cancraft status`. I see your requests on my screen and answer there.",
-        session.title
+        investigation.title
     )
 }
 
@@ -69,9 +65,9 @@ pub fn why_not_sent(state: &State, frames: &[Frame]) -> Option<String> {
     ))
 }
 
-/// How far into the session something happened, such as `1:05.2`.
-pub fn clock(at_us: u64, session: &SessionInfo) -> String {
-    let tenths = at_us.saturating_sub(session.started_us) / 100_000;
+/// How far into the investigation something happened, such as `1:05.2`.
+pub fn clock(at_us: u64, investigation: &InvestigationInfo) -> String {
+    let tenths = at_us.saturating_sub(investigation.started_us) / 100_000;
     let (minutes, tenths) = (tenths / 600, tenths % 600);
     format!("{minutes}:{:02}.{}", tenths / 10, tenths % 10)
 }
@@ -84,17 +80,21 @@ pub fn author(by: Author) -> &'static str {
     }
 }
 
-/// The day a session was recorded, which its folder is named after.
-pub fn day(session: &SessionInfo) -> String {
-    session.name.chars().take("2027-01-02".len()).collect()
+/// The day an investigation was recorded, which its folder is named after.
+pub fn day(investigation: &InvestigationInfo) -> String {
+    investigation
+        .name
+        .chars()
+        .take("2027-01-02".len())
+        .collect()
 }
 
 /// How long it was recorded for, such as `04:12`. Nothing when it was cut short, as by a crash.
-pub fn length(session: &SessionInfo) -> String {
-    let Some(ended_us) = session.ended_us else {
+pub fn length(investigation: &InvestigationInfo) -> String {
+    let Some(ended_us) = investigation.ended_us else {
         return String::new();
     };
-    minutes(ended_us.saturating_sub(session.started_us))
+    minutes(ended_us.saturating_sub(investigation.started_us))
 }
 
 /// `04:12`.
@@ -103,7 +103,7 @@ pub fn minutes(us: u64) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// One entry in the session's log: what kind of thing happened, and what was said.
+/// One entry in the investigation's log: what kind of thing happened, and what was said.
 pub fn entry(entry: &Entry) -> (String, String) {
     match &entry.what {
         What::Note { text } => ("Note".into(), text.clone()),
@@ -162,15 +162,15 @@ mod tests {
 
     #[test]
     fn times_count_from_the_start() {
-        let session = SessionInfo {
+        let investigation = InvestigationInfo {
             name: String::new(),
             title: "Lights".into(),
             goal: String::new(),
             started_us: 1_000_000,
             ended_us: None,
         };
-        assert_eq!(clock(1_000_000, &session), "0:00.0");
-        assert_eq!(clock(66_250_000, &session), "1:05.2");
-        assert!(invitation(&session).contains("Ask me what"));
+        assert_eq!(clock(1_000_000, &investigation), "0:00.0");
+        assert_eq!(clock(66_250_000, &investigation), "1:05.2");
+        assert!(invitation(&investigation).contains("Ask me what"));
     }
 }

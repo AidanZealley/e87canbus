@@ -1,4 +1,4 @@
-//! What a session leaves on disk.
+//! What an investigation leaves on disk.
 
 mod common;
 
@@ -9,38 +9,38 @@ use std::time::Duration;
 use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
 use cancraft_core::candump::parse_line;
 use cancraft_core::hub::Link;
-use cancraft_engine::{Author, Command, Engine, Project, Session, What};
+use cancraft_engine::{Author, Command, Engine, Investigation, Project, What};
 use cancraft_hub::buses::{Buses, Health};
 use common::{connected_in, frame, hub, hub_with, project_folder, until};
 use tokio::sync::mpsc;
 
 fn start() -> Command {
-    Command::StartSession {
+    Command::StartInvestigation {
         title: "Quiet car".into(),
         goal: String::new(),
     }
 }
 
-fn session_folder(root: &Path) -> std::path::PathBuf {
-    let sessions = fs::read_dir(root.join("sessions")).unwrap();
-    sessions
+fn investigation_folder(root: &Path) -> std::path::PathBuf {
+    let investigations = fs::read_dir(root.join("investigations")).unwrap();
+    investigations
         .map(|entry| entry.unwrap().path())
         .find(|path| path.is_dir())
-        .expect("there should be a session folder")
+        .expect("there should be an investigation folder")
 }
 
-fn saved(root: &Path) -> Session {
-    let text = fs::read_to_string(session_folder(root).join("session.toml")).unwrap();
+fn saved(root: &Path) -> Investigation {
+    let text = fs::read_to_string(investigation_folder(root).join("investigation.toml")).unwrap();
     toml::from_str(&text).unwrap()
 }
 
 fn saved_frames(root: &Path) -> Vec<TimedFrame> {
-    let text = fs::read_to_string(session_folder(root).join("frames.log")).unwrap();
+    let text = fs::read_to_string(investigation_folder(root).join("frames.log")).unwrap();
     text.lines().map(|line| parse_line(line).unwrap()).collect()
 }
 
 #[tokio::test]
-async fn a_session_is_usable_while_open_and_complete_once_closed() {
+async fn a_investigation_is_usable_while_open_and_complete_once_closed() {
     let root = project_folder();
     let engine = connected_in(&root, &hub().await).await;
     engine.run(start()).await.unwrap();
@@ -51,7 +51,10 @@ async fn a_session_is_usable_while_open_and_complete_once_closed() {
         .await
         .unwrap();
     until(&engine, |state| {
-        state.session.as_ref().is_some_and(|it| it.frames > 100)
+        state
+            .investigation
+            .as_ref()
+            .is_some_and(|it| it.frames > 100)
     })
     .await;
 
@@ -76,7 +79,7 @@ async fn a_session_is_usable_while_open_and_complete_once_closed() {
     assert!(frames.is_sorted_by_key(|frame| frame.at_us));
 
     let reopened = Engine::start(project);
-    assert_eq!(reopened.state().borrow().sessions, [closed.info]);
+    assert_eq!(reopened.state().borrow().investigations, [closed.info]);
 }
 
 /// The most the three buses can carry together is about 9,000 frames a second.
@@ -102,7 +105,7 @@ async fn full_load_is_recorded_without_loss() {
         frames.send(frame).await.unwrap();
     }
     until(&engine, |state| {
-        state.session.as_ref().unwrap().frames == u64::from(SECOND)
+        state.investigation.as_ref().unwrap().frames == u64::from(SECOND)
     })
     .await;
     assert_eq!(saved_frames(&root).len(), SECOND as usize);
@@ -143,16 +146,19 @@ async fn lost_frames_are_counted_and_noted_once() {
     let engine = connected_in(&root, &address).await;
     engine.run(start()).await.unwrap();
     let state = until(&engine, |state| {
-        state.session.as_ref().is_some_and(|it| it.lost >= 6)
+        state.investigation.as_ref().is_some_and(|it| it.lost >= 6)
     })
     .await;
-    let session = state.session.clone().unwrap();
-    assert!(session.lost < 50, "counted losses from before the session");
-    let losses = session.entries.iter().filter(|entry| {
+    let investigation = state.investigation.clone().unwrap();
+    assert!(
+        investigation.lost < 50,
+        "counted losses from before the investigation"
+    );
+    let losses = investigation.entries.iter().filter(|entry| {
         entry.by == Author::Engine
             && matches!(&entry.what, What::Note { text } if text.contains("losing frames on PT-CAN"))
     });
     assert_eq!(losses.count(), 1);
-    engine.run(Command::EndSession).await.unwrap();
+    engine.run(Command::EndInvestigation).await.unwrap();
     assert!(saved(&root).lost >= 6);
 }

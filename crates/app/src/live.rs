@@ -49,17 +49,19 @@ const ENDING: Duration = Duration::from_secs(5);
 impl Live {
     pub fn start(engine: Engine, cx: &mut App) -> Entity<Self> {
         let (mut state, mut trace) = (engine.state(), engine.trace());
-        // A Mac ends the process without dropping the engine, which would leave an open session
-        // looking as if the app had crashed.
+        // A Mac ends the process without dropping the engine, which would leave an open
+        // investigation looking as if the app had crashed.
         let closing = engine.clone();
         cx.on_app_quit(move |cx| {
             // Waited for here, as gpui gives what this returns only 200 ms and then the process
-            // ends. A busy disk can take longer. Fails when no session is open, which is just as
-            // well.
-            let end = closing.run(Command::EndSession);
+            // ends. A busy disk can take longer. Fails when no investigation is open, which is just
+            // as well.
+            let end = closing.run(Command::EndInvestigation);
             let waited = cx.foreground_executor().block_with_timeout(ENDING, end);
             if waited.is_err() {
-                eprintln!("quitting before the session could be ended, as the disk is too busy");
+                eprintln!(
+                    "quitting before the investigation could be ended, as the disk is too busy"
+                );
             }
             async {}
         })

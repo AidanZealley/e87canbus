@@ -16,7 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
 
-use crate::session::Author;
+use crate::investigation::Author;
 use crate::state::{State, Trace};
 use crate::{Command, CommandError, Done, Engine, Request};
 
@@ -35,14 +35,14 @@ pub struct Claim {
 
 impl Claim {
     /// `None` when another process has it.
-    pub fn take(sessions: &Path) -> io::Result<Option<Self>> {
-        fs::create_dir_all(sessions)?;
+    pub fn take(investigations: &Path) -> io::Result<Option<Self>> {
+        fs::create_dir_all(investigations)?;
         // Not truncated until locked: the path in it may belong to a running engine.
         let mut lock = File::options()
             .write(true)
             .create(true)
             .truncate(false)
-            .open(sessions.join(LOCK))?;
+            .open(investigations.join(LOCK))?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Ok(None),
@@ -187,9 +187,9 @@ async fn say(
 }
 
 /// Joins the engine that has claimed this folder, or `None` when none is running.
-pub async fn join(sessions: &Path) -> io::Result<Option<Engine>> {
+pub async fn join(investigations: &Path) -> io::Result<Option<Engine>> {
     let mut path = String::new();
-    match File::open(sessions.join(LOCK)) {
+    match File::open(investigations.join(LOCK)) {
         Ok(mut lock) => lock.read_to_string(&mut path)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),

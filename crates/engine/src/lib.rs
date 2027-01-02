@@ -7,22 +7,22 @@
 mod actor;
 mod clock;
 pub mod compare;
+mod investigation;
 mod link;
 mod modules;
 mod playback;
 mod project;
 mod recording;
-mod session;
 mod socket;
 mod state;
 
 pub use clock::now_us;
+pub use investigation::{
+    Answer, Approved, Author, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
+};
 pub use modules::{Build, Firmware, LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
-pub use recording::SavedSession;
-pub use session::{
-    Answer, Approved, Author, Entry, EntryNumber, Lasted, Session, SessionInfo, What,
-};
+pub use recording::SavedInvestigation;
 pub use state::{Connection, HubInfo, Playing, State, Trace, TraceRow};
 
 use std::collections::BTreeSet;
@@ -58,10 +58,10 @@ pub enum Command {
     SetRepeating {
         frames: Vec<RepeatingFrame>,
     },
-    /// Send a saved session's frames to a bench, as though the car were there, on every bus that
-    /// allows the car's ids. Only for people.
+    /// Send a saved investigation's frames to a bench, as though the car were there, on every bus
+    /// that allows the car's ids. Only for people.
     Play {
-        session: String,
+        investigation: String,
     },
     StopPlaying,
     /// Add or replace a known message, and save the file.
@@ -82,12 +82,12 @@ pub enum Command {
         address: ModuleAddress,
         request: ModuleRequest,
     },
-    /// Start recording. Only one session is open at a time.
-    StartSession {
+    /// Start recording. Only one investigation is open at a time.
+    StartInvestigation {
         title: String,
         goal: String,
     },
-    EndSession,
+    EndInvestigation,
     /// Mark something happening in the car. While `ongoing`, it lasts until `EndMark`.
     Mark {
         label: String,
@@ -116,7 +116,7 @@ pub enum Command {
         yes: bool,
         text: String,
     },
-    /// Replace the exact frames the agent may send in this session. Only for people.
+    /// Replace the exact frames the agent may send in this investigation. Only for people.
     Approve {
         frames: Vec<Frame>,
     },
@@ -131,7 +131,7 @@ pub enum Command {
 #[serde(rename_all = "snake_case")]
 pub enum Done {
     Done,
-    /// The number of the entry the command added to the session.
+    /// The number of the entry the command added to the investigation.
     Added(EntryNumber),
 }
 
@@ -149,8 +149,8 @@ pub enum CommandError {
     NoAnswer,
     #[error("the module or hub was disconnected before it answered")]
     Interrupted,
-    #[error("no session is open")]
-    NoSession,
+    #[error("no investigation is open")]
+    NoInvestigation,
     /// The agent asked for something only a person may do.
     #[error("{0}")]
     NotAllowed(String),
@@ -198,12 +198,12 @@ impl Engine {
     /// Joins the engine already running for this folder, such as the open app's. The returned
     /// handle speaks for an agent. `None` when nothing is running.
     pub async fn join(root: &Path) -> io::Result<Option<Self>> {
-        socket::join(&root.join("sessions")).await
+        socket::join(&root.join("investigations")).await
     }
 
-    /// The sessions in a project folder, newest first. Works while another engine owns it.
-    pub fn saved_sessions(root: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
-        recording::list(&root.join("sessions"))
+    /// The investigations in a project folder, newest first. Works while another engine owns it.
+    pub fn saved_investigations(root: &Path) -> Result<Vec<InvestigationInfo>, ProjectError> {
+        recording::list(&root.join("investigations"))
     }
 
     fn visitor(&self) -> socket::Visitor {

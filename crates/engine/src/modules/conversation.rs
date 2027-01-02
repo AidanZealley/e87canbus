@@ -1,6 +1,6 @@
 //! The one task that talks to a module, so requests never interleave.
 //!
-//! A session belongs to its entry in the engine. Dropping the entry ends the task and its
+//! A conversation belongs to its entry in the engine. Dropping the entry ends the task and its
 //! channels together, which is why nothing here checks whether an answer is still wanted.
 
 use std::collections::BTreeMap;
@@ -55,14 +55,14 @@ pub struct Settings {
     pub saved_access: Access,
 }
 
-/// A change to the settings in use that this session asked for.
+/// A change to the settings in use that this conversation asked for.
 enum Tried {
     Value(u16, Value),
     Access(Access),
 }
 
 /// The engine's end.
-pub struct Session {
+pub struct Conversation {
     jobs: mpsc::Sender<Job>,
     /// Absent for USB.
     frames: Option<mpsc::Sender<(CanId, Payload)>>,
@@ -70,13 +70,13 @@ pub struct Session {
     task: JoinHandle<()>,
 }
 
-impl Drop for Session {
+impl Drop for Conversation {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-impl Session {
+impl Conversation {
     pub fn over_can(
         node: Node,
         hub: mpsc::Sender<ToHub>,
@@ -141,7 +141,7 @@ enum Known {
     },
 }
 
-/// The session's copy of the module's settings. What the engine shows always comes from here.
+/// The conversation's copy of the module's settings. What the engine shows always comes from here.
 enum Copy {
     /// Nobody has asked for it.
     Unwanted,
@@ -154,7 +154,7 @@ enum Copy {
 }
 
 enum Ended {
-    /// The engine has no more use for this session.
+    /// The engine has no more use for this conversation.
     Closed,
     Broken(String),
     Install(String, Reply),
@@ -180,7 +180,7 @@ struct Talk {
 
 impl Talk {
     async fn over_can(mut self, mut line: Line) {
-        // The hub coming or going replaces the whole session, so there is nothing to retry.
+        // The hub coming or going replaces the whole conversation, so there is nothing to retry.
         loop {
             match self.converse(&mut line).await {
                 Ended::Install(_, reply) => {
@@ -205,7 +205,8 @@ impl Talk {
             match ended {
                 Ended::Closed => return,
                 Ended::Broken(problem) => {
-                    // Usually the cable. The engine ends this session when the port disappears.
+                    // Usually the cable. The engine ends this conversation when the port
+                    // disappears.
                     if self.unavailable(problem).await.is_break() {
                         return;
                     }
@@ -710,9 +711,9 @@ mod tests {
 
     const STEERING: &str = include_str!("../../../../modules/steering.toml");
 
-    /// A session whose cable is a pipe, and what the engine would show.
+    /// A conversation whose cable is a pipe, and what the engine would show.
     struct Bench {
-        session: Session,
+        conversation: Conversation,
         shown: Module,
     }
 
@@ -720,18 +721,29 @@ mod tests {
         fn plug_in() -> (Self, DuplexStream) {
             let (ours, theirs) = duplex(4096);
             let definitions = Arc::new([Definition::parse(STEERING).unwrap()]);
-            let session = Session::start(None, definitions, |mut talk| async move {
+            let conversation = Conversation::start(None, definitions, |mut talk| async move {
                 let mut line = Line::Usb(UsbLine::new(ours));
                 talk.meet(&mut line, None).await;
             });
             let shown = Module::new(ModuleStatus::Asking);
-            (Self { session, shown }, theirs)
+            (
+                Self {
+                    conversation,
+                    shown,
+                },
+                theirs,
+            )
         }
 
         async fn until(&mut self, wanted: impl Fn(&Module) -> bool) {
             let arrives = async {
                 while !wanted(&self.shown) {
-                    let event = self.session.events.recv().await.expect("the session ended");
+                    let event = self
+                        .conversation
+                        .events
+                        .recv()
+                        .await
+                        .expect("the conversation ended");
                     self.shown.apply(event);
                 }
             };
@@ -743,9 +755,14 @@ mod tests {
 
         async fn ask(&mut self, request: ModuleRequest) -> Result<(), CommandError> {
             let (reply, _answer) = oneshot::channel();
-            self.session.ask(Job { request, reply });
+            self.conversation.ask(Job { request, reply });
             loop {
-                let event = self.session.events.recv().await.expect("the session ended");
+                let event = self
+                    .conversation
+                    .events
+                    .recv()
+                    .await
+                    .expect("the conversation ended");
                 if let Some((_, result)) = self.shown.apply(event) {
                     return result;
                 }
@@ -916,8 +933,8 @@ mod tests {
         };
         let state = watch::channel(Arc::new(state)).1;
         let definitions = Arc::new([Definition::parse(STEERING).unwrap()]);
-        let session = Session::over_can(Node::new(2), hub, state, definitions);
-        let frames = session.frames.clone().unwrap();
+        let conversation = Conversation::over_can(Node::new(2), hub, state, definitions);
+        let frames = conversation.frames.clone().unwrap();
         let announce = |module: &Steering| {
             module
                 .0
@@ -948,7 +965,10 @@ mod tests {
             }
         });
         let shown = Module::new(ModuleStatus::Asking);
-        let mut bench = Bench { session, shown };
+        let mut bench = Bench {
+            conversation,
+            shown,
+        };
         bench.until(Module::is_online).await;
         bench
     }
@@ -1027,8 +1047,8 @@ mod tests {
         tokio::pin!(quiet);
         loop {
             tokio::select! {
-                event = bench.session.events.recv() => {
-                    bench.shown.apply(event.expect("the session ended"));
+                event = bench.conversation.events.recv() => {
+                    bench.shown.apply(event.expect("the conversation ended"));
                 }
                 () = &mut quiet => break,
             }

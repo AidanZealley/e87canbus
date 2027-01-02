@@ -3,9 +3,9 @@
 //! Both kinds speak the same requests, so everything here works the same way for either. The one
 //! exception is what only a cable can do: [`ModuleRequest::Install`] and the debug log need USB.
 
+mod conversation;
 mod install;
 mod line;
-mod session;
 mod usb;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -20,8 +20,8 @@ use cancraft_core::module::{Announcement, Definition, Node, Value};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 
+use conversation::{Conversation, Event, Job};
 pub use install::{Build, Firmware};
-use session::{Event, Job, Session};
 use usb::Ports;
 
 use crate::state::State;
@@ -137,7 +137,7 @@ impl Module {
         }
     }
 
-    /// Applies what the session said. Answers to a caller are not state, so they come back.
+    /// Applies what the conversation said. Answers to a caller are not state, so they come back.
     pub(crate) fn apply(&mut self, event: Event) -> Option<(Reply, Result<(), CommandError>)> {
         match event {
             Event::Status(status) => self.status = status,
@@ -178,13 +178,13 @@ impl Module {
 /// Every module the engine knows about.
 pub type Modules = BTreeMap<ModuleAddress, Module>;
 
-/// The engine's side of every conversation. Each entry in the state has one session here, and
+/// The engine's side of every conversation. Each entry in the state has one conversation here, and
 /// both go together.
-pub(crate) struct Sessions {
+pub(crate) struct Conversations {
     state: watch::Receiver<Arc<State>>,
     definitions: Arc<[Definition]>,
     firmware: Firmware,
-    open: BTreeMap<ModuleAddress, Session>,
+    open: BTreeMap<ModuleAddress, Conversation>,
     /// Looking for boards, for as long as this is here.
     ports: Option<Ports>,
 }
@@ -195,7 +195,7 @@ pub(crate) enum Happened {
     Ports(Vec<ModuleAddress>),
 }
 
-impl Sessions {
+impl Conversations {
     /// `state` is the engine's own, so that each conversation knows when it may send.
     pub fn new(
         definitions: Arc<[Definition]>,
@@ -220,8 +220,8 @@ impl Sessions {
                 let now = now.into_iter().map(ModuleAddress::Usb).collect();
                 return Poll::Ready(Happened::Ports(now));
             }
-            for (address, session) in &mut self.open {
-                if let Poll::Ready(Some(event)) = session.events.poll_recv(cx) {
+            for (address, conversation) in &mut self.open {
+                if let Poll::Ready(Some(event)) = conversation.events.poll_recv(cx) {
                     return Poll::Ready(Happened::Said(address.clone(), event));
                 }
             }
@@ -232,7 +232,7 @@ impl Sessions {
 
     pub fn ask(&self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
         match self.open.get(&address) {
-            Some(session) => session.ask(Job { request, reply }),
+            Some(conversation) => conversation.ask(Job { request, reply }),
             None => {
                 let _ = reply.send(Err(CommandError::NoModule(address)));
             }
@@ -252,8 +252,8 @@ impl Sessions {
         if new {
             announced.filter(|_| Announcement::decode(frame.data.as_slice()).is_some())?;
             let (state, definitions) = (self.state.clone(), self.definitions.clone());
-            let session = Session::over_can(node, hub.clone(), state, definitions);
-            self.open.insert(address.clone(), session);
+            let conversation = Conversation::over_can(node, hub.clone(), state, definitions);
+            self.open.insert(address.clone(), conversation);
         }
         self.open[&address].hear(frame.id, frame.data);
         new.then_some(address)
@@ -274,7 +274,7 @@ impl Sessions {
         }
     }
 
-    /// Starts and ends sessions until there is one for each board plugged in. Returns the new
+    /// Starts and ends conversations until there is one for each board plugged in. Returns the new
     /// ones.
     pub fn match_ports(&mut self, now: &[ModuleAddress]) -> Vec<ModuleAddress> {
         self.open
@@ -285,8 +285,8 @@ impl Sessions {
                 && !self.open.contains_key(address)
             {
                 let (definitions, firmware) = (self.definitions.clone(), self.firmware.clone());
-                let session = Session::over_usb(port.clone(), definitions, firmware);
-                self.open.insert(address.clone(), session);
+                let conversation = Conversation::over_usb(port.clone(), definitions, firmware);
+                self.open.insert(address.clone(), conversation);
                 added.push(address.clone());
             }
         }

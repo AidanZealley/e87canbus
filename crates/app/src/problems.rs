@@ -5,7 +5,6 @@ use cancraft_engine::{Connection, ModuleStatus, State};
 
 use crate::known::module_name;
 use crate::live::{buses, sentence};
-use crate::sessions::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
@@ -65,16 +64,19 @@ pub fn problems(state: &State) -> Vec<Problem> {
             ));
         }
     }
-    if let Some(session) = &state.session {
-        if let Some(problem) = &session.problem {
+    if let Some(investigation) = &state.investigation {
+        if let Some(problem) = &investigation.problem {
             found.push(Problem::new(
-                format!("This {} is not being recorded", words::ONE),
+                "This investigation is not being recorded".to_owned(),
                 sentence(problem),
             ));
         }
-        if session.lost > 0 {
+        if investigation.lost > 0 {
             found.push(Problem::new(
-                format!("{} missing from this {}", frames(session.lost), words::ONE),
+                format!(
+                    "{} missing from this investigation",
+                    frames(investigation.lost)
+                ),
                 "The rest of the recording is complete.",
             ));
         }

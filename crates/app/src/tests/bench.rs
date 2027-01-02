@@ -137,11 +137,11 @@ fn pretending_never_outlasts_its_access(cx: &mut TestAppContext) {
 
 /// A message every 20 ms for five seconds.
 fn save_a_recording(app: &App) {
-    let folder = app.folder.path().join("sessions/drive");
+    let folder = app.folder.path().join("investigations/drive");
     fs::create_dir_all(&folder).unwrap();
     let about =
         "frames = 0\nlost = 0\n[info]\nname = \"drive\"\ntitle = \"Drive\"\nstarted_us = 0\n";
-    fs::write(folder.join("session.toml"), about).unwrap();
+    fs::write(folder.join("investigation.toml"), about).unwrap();
     let times = (0..250).map(|n| (1_700_000_000 + n / 50, n % 50 * 20_000));
     let frames = times.map(|(s, us)| format!("({s}.{us:06}) kcan 5F0#01\n"));
     fs::write(folder.join("frames.log"), frames.collect::<String>()).unwrap();
@@ -152,8 +152,8 @@ fn only_one_thing_is_the_car_at_a_time(cx: &mut TestAppContext) {
     let mut app = App::open_bench(cx);
     save_a_recording(&app);
     app.start_pretending();
-    let session = "drive".into();
-    app.run(Command::Play { session });
+    let investigation = "drive".into();
+    app.run(Command::Play { investigation });
     app.wait_until_over();
     assert!(app.shows("bench-obstacle"));
     app.click("start-bench");
@@ -169,7 +169,7 @@ fn only_one_thing_is_the_car_at_a_time(cx: &mut TestAppContext) {
         data: pretend::dsc_status(Dsc::On),
     };
     let (title, goal) = ("Lights".into(), String::new());
-    app.run(Command::StartSession { title, goal });
+    app.run(Command::StartInvestigation { title, goal });
     let frames = vec![frame];
     app.run(Command::Approve { frames });
     let every_ms = 200;

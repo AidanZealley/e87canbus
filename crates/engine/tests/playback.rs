@@ -1,4 +1,4 @@
-//! Sending a saved session to a bench hub.
+//! Sending a saved investigation to a bench hub.
 
 mod common;
 
@@ -17,11 +17,11 @@ use tokio::time::timeout;
 /// Two seconds of a message every 20 ms, with frames that must not be played.
 fn folder_with_a_recording() -> PathBuf {
     let root = project_folder();
-    let folder = root.join("sessions/drive");
+    let folder = root.join("investigations/drive");
     fs::create_dir_all(&folder).unwrap();
     let about =
         "frames = 0\nlost = 0\n[info]\nname = \"drive\"\ntitle = \"Drive\"\nstarted_us = 0\n";
-    fs::write(folder.join("session.toml"), about).unwrap();
+    fs::write(folder.join("investigation.toml"), about).unwrap();
     let mut frames = String::from(
         "(1700000000.000001) fcan 0C4#01\n\
          (1700000000.000002) kcan 701#01\n\
@@ -37,7 +37,7 @@ fn folder_with_a_recording() -> PathBuf {
 
 fn play() -> Command {
     Command::Play {
-        session: "drive".into(),
+        investigation: "drive".into(),
     }
 }
 
@@ -156,7 +156,7 @@ async fn nothing_else_speaks_for_the_car_while_playing() {
     };
     let (title, goal) = ("Bench".into(), String::new());
     engine
-        .run(Command::StartSession { title, goal })
+        .run(Command::StartInvestigation { title, goal })
         .await
         .unwrap();
     let frames = vec![speed, dsc];
@@ -168,7 +168,7 @@ async fn nothing_else_speaks_for_the_car_while_playing() {
     let state = until(&engine, |state| state.repeating.len() == 1).await;
     assert!(state.playing.is_some());
     assert_eq!(state.repeating[0].frame, ours);
-    let approved = &state.session.as_ref().unwrap().approved;
+    let approved = &state.investigation.as_ref().unwrap().approved;
     assert!(approved.iter().all(|it| it.every_ms.is_none()));
     for refused in [engine.run(repeat(&[speed])), agent.run(repeat(&[dsc]))] {
         assert!(matches!(refused.await, Err(CommandError::Failed(_))));

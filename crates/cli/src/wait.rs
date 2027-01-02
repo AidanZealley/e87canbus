@@ -33,15 +33,18 @@ pub async fn answer(
     let again = format!(
         "no answer yet. It is still on their screen: carry on with `cancraft wait answer {number}`"
     );
-    let session = within(seconds, &again, async {
+    let investigation = within(seconds, &again, async {
         let mut state = engine.state();
         loop {
             {
                 let now = state.borrow_and_update();
-                let session = now.session.as_ref().context("the session ended")?;
-                match session.entry(number).map(|entry| &entry.what) {
+                let investigation = now
+                    .investigation
+                    .as_ref()
+                    .context("the investigation ended")?;
+                match investigation.entry(number).map(|entry| &entry.what) {
                     Some(What::Ask { answer: None, .. }) => {}
-                    Some(What::Ask { .. }) => return Ok(session.clone()),
+                    Some(What::Ask { .. }) => return Ok(investigation.clone()),
                     _ => bail!("entry {number} is not a request"),
                 }
             }
@@ -49,14 +52,14 @@ pub async fn answer(
         }
     })
     .await?;
-    let asked = session.entry(number).context("the entry has gone")?;
-    let tries: Vec<_> = session.tries_at(number).collect();
+    let asked = investigation.entry(number).context("the entry has gone")?;
+    let tries: Vec<_> = investigation.tries_at(number).collect();
     if as_json {
         return show::json(&serde_json::json!({ "request": asked, "tries": tries }));
     }
-    println!("{}", show::entry_line(asked, &session));
+    println!("{}", show::entry_line(asked, &investigation));
     for marker in tries {
-        println!("{}", show::entry_line(marker, &session));
+        println!("{}", show::entry_line(marker, &investigation));
     }
     Ok(())
 }
@@ -69,19 +72,22 @@ pub async fn entry(
 ) -> anyhow::Result<()> {
     let mut state = engine.state();
     let latest = |state: &cancraft_engine::State| {
-        let session = state.session.as_ref()?;
-        Some(session.entries.len() as EntryNumber)
+        let investigation = state.investigation.as_ref()?;
+        Some(investigation.entries.len() as EntryNumber)
     };
     let after = match after {
         Some(after) => after,
-        None => latest(&state.borrow()).context("no session is open")?,
+        None => latest(&state.borrow()).context("no investigation is open")?,
     };
     within(seconds, "the person added nothing", async {
         loop {
             {
                 let now = state.borrow_and_update();
-                let session = now.session.as_ref().context("the session ended")?;
-                let finished = session.entries.iter().find(|entry| {
+                let investigation = now
+                    .investigation
+                    .as_ref()
+                    .context("the investigation ended")?;
+                let finished = investigation.entries.iter().find(|entry| {
                     let held = matches!(
                         entry.what,
                         What::Marker {
@@ -95,7 +101,7 @@ pub async fn entry(
                     if as_json {
                         return show::json(entry);
                     }
-                    println!("{}", show::entry_line(entry, session));
+                    println!("{}", show::entry_line(entry, investigation));
                     return Ok(());
                 }
             }

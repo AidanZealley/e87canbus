@@ -25,7 +25,7 @@ pub struct Message {
     pub sender: Option<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub notes: String,
-    /// Links and session names that support this entry.
+    /// Links and investigation names that support this entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
     #[serde(default, rename = "signal", skip_serializing_if = "Vec::is_empty")]

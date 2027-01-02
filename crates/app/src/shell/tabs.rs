@@ -9,7 +9,7 @@ use cancraft_core::module::uds::ModuleAddress;
 pub enum Place {
     Car,
     Traffic,
-    Sessions,
+    Investigations,
     Bench,
     /// A file in `docs/`, or none when that could not be read.
     Docs(Option<PathBuf>),

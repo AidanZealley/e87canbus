@@ -12,20 +12,22 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
+use crate::investigation::{
+    Answer, Author, Investigation, InvestigationInfo, Lasted, What, folder_name,
+};
 use crate::link::{Link, LinkEvent};
-use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Sessions};
+use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatus};
 use crate::playback::Playback;
 use crate::project::Project;
-use crate::recording::{self, Recording, SavedSession};
-use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
+use crate::recording::{self, Recording, SavedInvestigation};
 use crate::state::{Connection, HubInfo, Playing, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
 
 pub fn start(project: Project, attended: bool) -> Engine {
-    let sessions = recording::list(&project.sessions()).unwrap_or_else(|error| {
-        eprintln!("could not list sessions: {error}");
+    let investigations = recording::list(&project.investigations()).unwrap_or_else(|error| {
+        eprintln!("could not list investigations: {error}");
         Vec::new()
     });
     let (requests, inbox) = mpsc::channel(64);
@@ -36,7 +38,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
         actions: project.actions.clone(),
         definitions: project.definitions.clone(),
         attended,
-        sessions,
+        investigations,
         ..State::default()
     }));
     let (trace, trace_view) = watch::channel(Arc::default());
@@ -53,7 +55,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
     }
     let definitions = project.definitions.clone().into();
     let actor = Actor {
-        modules: Sessions::new(definitions, project.firmware(), state.subscribe()),
+        modules: Conversations::new(definitions, project.firmware(), state.subscribe()),
         project,
         recording: None,
         link: None,
@@ -97,15 +99,15 @@ fn client_name() -> String {
 
 struct Actor {
     project: Project,
-    /// The open session. [`State`] holds a copy of what it says.
+    /// The open investigation. [`State`] holds a copy of what it says.
     recording: Option<Recording>,
     link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
-    modules: Sessions,
+    modules: Conversations,
     latest: Trace,
     trace_changed: bool,
     /// What the hub was last told to repeat. Empty for a new connection.
     hub_repeats: Vec<RepeatingFrame>,
-    /// [`State`] says which session this is, and how far it has got.
+    /// [`State`] says which investigation this is, and how far it has got.
     playback: Option<Playback>,
     state: watch::Sender<Arc<State>>,
     trace: watch::Sender<Arc<Trace>>,
@@ -173,7 +175,7 @@ impl Actor {
             Command::SetAccess { bus, access } => self.ask(ToHub::SetAccess { bus, access }),
             Command::Send { frames } => self.ask(ToHub::Send { frames }),
             Command::SetRepeating { frames } => self.set_repeating(frames, by),
-            Command::Play { session } => self.play(session),
+            Command::Play { investigation } => self.play(investigation),
             Command::StopPlaying => {
                 self.played(None);
                 Ok(Done::Done)
@@ -194,15 +196,17 @@ impl Actor {
                 });
                 Ok(Done::Done)
             }
-            Command::StartSession { title, goal } => self.start_session(title, goal, at_us),
-            Command::EndSession => self.end_session(at_us),
+            Command::StartInvestigation { title, goal } => {
+                self.start_investigation(title, goal, at_us)
+            }
+            Command::EndInvestigation => self.end_investigation(at_us),
             Command::Mark {
                 label,
                 ask,
                 ongoing,
-            } => self.in_session(|session| {
+            } => self.in_investigation(|investigation| {
                 if let Some(ask) = ask {
-                    session.check_ask(ask)?;
+                    investigation.check_ask(ask)?;
                 }
                 let lasted = if ongoing {
                     Lasted::Ongoing
@@ -210,10 +214,10 @@ impl Actor {
                     Lasted::Moment
                 };
                 let marker = What::Marker { label, ask, lasted };
-                Ok(Done::Added(session.add(at_us, by, marker)))
+                Ok(Done::Added(investigation.add(at_us, by, marker)))
             }),
-            Command::EndMark { entry } => self.in_session(|session| {
-                session.end_marker(entry, at_us)?;
+            Command::EndMark { entry } => self.in_investigation(|investigation| {
+                investigation.end_marker(entry, at_us)?;
                 Ok(Done::Done)
             }),
             Command::Note { text } => self.add_entry(at_us, by, What::Note { text }),
@@ -232,14 +236,14 @@ impl Actor {
                 };
                 self.add_entry(at_us, by, ask)
             }
-            Command::Answer { entry, yes, text } => self.in_session(|session| {
-                session.answer(entry, Answer { at_us, yes, text })?;
+            Command::Answer { entry, yes, text } => self.in_investigation(|investigation| {
+                investigation.answer(entry, Answer { at_us, yes, text })?;
                 Ok(Done::Done)
             }),
             Command::Approve { frames } => {
                 check_sendable(&frames)?;
-                self.in_session(|session| {
-                    session.approve(frames);
+                self.in_investigation(|investigation| {
+                    investigation.approve(frames);
                     Ok(Done::Done)
                 })
             }
@@ -299,8 +303,8 @@ impl Actor {
         let refuse = |reason: String| Err(CommandError::NotAllowed(reason));
         let state = self.state.borrow();
         let approved = |frame: &Frame| {
-            let session = state.session.as_ref();
-            session.is_some_and(|session| session.has_approved(frame))
+            let investigation = state.investigation.as_ref();
+            investigation.is_some_and(|investigation| investigation.has_approved(frame))
         };
         let frames: Vec<&Frame> = match command {
             Command::SetAccess { access, .. } if *access > Access::Listen => {
@@ -328,8 +332,8 @@ impl Actor {
             | Command::SaveMessage { .. }
             | Command::RemoveMessage { .. }
             | Command::Module { .. }
-            | Command::StartSession { .. }
-            | Command::EndSession
+            | Command::StartInvestigation { .. }
+            | Command::EndInvestigation
             | Command::Mark { .. }
             | Command::EndMark { .. }
             | Command::Note { .. }
@@ -380,8 +384,8 @@ impl Actor {
             let others = match by {
                 Author::Agent => state.repeating.clone(),
                 Author::Person | Author::Engine => {
-                    let session = state.session.iter();
-                    session.flat_map(Session::repeats).collect()
+                    let open = state.investigation.iter();
+                    open.flat_map(Investigation::repeats).collect()
                 }
             };
             let id = |it: &RepeatingFrame| (it.frame.bus, it.frame.id);
@@ -395,8 +399,8 @@ impl Actor {
             }
         }
         if by == Author::Agent {
-            return self.in_session(|session| {
-                session.repeat(&frames);
+            return self.in_investigation(|investigation| {
+                investigation.repeat(&frames);
                 Ok(Done::Done)
             });
         }
@@ -416,9 +420,9 @@ impl Actor {
         let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
         if !ended.is_empty() {
             self.change(|state| state.repeating.retain(allowed));
-            let still = self.in_session(|session| {
-                let agents: Vec<_> = session.repeats().filter(allowed).collect();
-                session.repeat(&agents);
+            let still = self.in_investigation(|investigation| {
+                let agents: Vec<_> = investigation.repeats().filter(allowed).collect();
+                investigation.repeat(&agents);
                 Ok(())
             });
             if let Err(error @ CommandError::Failed(_)) = still {
@@ -433,7 +437,7 @@ impl Actor {
         }
     }
 
-    fn play(&mut self, session: String) -> Result<Done, CommandError> {
+    fn play(&mut self, investigation: String) -> Result<Done, CommandError> {
         let failed = |reason: String| Err(CommandError::Failed(reason));
         let state = self.state.borrow().clone();
         let (Connection::Connected { hub, .. }, Some((link, _))) = (&state.connection, &self.link)
@@ -450,7 +454,7 @@ impl Actor {
         if buses.is_empty() {
             return failed("allow sending the car's messages on a bus first".into());
         }
-        let playback = SavedSession::read(self.project.root(), &session)
+        let playback = SavedInvestigation::read(self.project.root(), &investigation)
             .and_then(|recording| Playback::start(&recording, buses, link.requests()));
         match playback {
             Ok(playback) => self.playback = Some(playback),
@@ -458,7 +462,7 @@ impl Actor {
         }
         self.change(|state| {
             state.playing = Some(Playing {
-                session,
+                investigation,
                 position_us: 0,
             });
         });
@@ -488,19 +492,19 @@ impl Actor {
         }
     }
 
-    fn start_session(
+    fn start_investigation(
         &mut self,
         title: String,
         goal: String,
         at_us: u64,
     ) -> Result<Done, CommandError> {
         if let Some(open) = &self.recording {
-            let problem = format!("end {:?} first", open.session().info.title);
+            let problem = format!("end {:?} first", open.investigation().info.title);
             return Err(CommandError::Failed(problem));
         }
         let date = jiff::Zoned::now().date().to_string();
         let first_choice = folder_name(&date, &title);
-        let mut info = SessionInfo {
+        let mut info = InvestigationInfo {
             name: first_choice.clone(),
             title,
             goal,
@@ -509,7 +513,7 @@ impl Actor {
         };
         let mut attempt = 1;
         let recording = loop {
-            match Recording::start(&self.project.sessions(), info.clone()) {
+            match Recording::start(&self.project.investigations(), info.clone()) {
                 Ok(recording) => break recording,
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                     attempt += 1;
@@ -519,7 +523,7 @@ impl Actor {
             }
         };
         self.recording = Some(recording);
-        self.change(|state| state.sessions.insert(0, info));
+        self.change(|state| state.investigations.insert(0, info));
         let source = match &self.state.borrow().connection {
             Connection::Connected { hub, .. } => hub.to_string(),
             _ => "nothing yet: no hub is connected".into(),
@@ -528,43 +532,46 @@ impl Actor {
         Ok(Done::Done)
     }
 
-    fn end_session(&mut self, at_us: u64) -> Result<Done, CommandError> {
-        let ended = self.in_session(|session| {
-            session.end(at_us);
-            Ok(session.info.clone())
+    fn end_investigation(&mut self, at_us: u64) -> Result<Done, CommandError> {
+        let ended = self.in_investigation(|investigation| {
+            investigation.end(at_us);
+            Ok(investigation.info.clone())
         })?;
         self.recording = None;
         self.change(|state| {
-            state.session = None;
-            state.sessions[0] = ended;
+            state.investigation = None;
+            state.investigations[0] = ended;
         });
         Ok(Done::Done)
     }
 
     fn add_entry(&mut self, at_us: u64, by: Author, what: What) -> Result<Done, CommandError> {
-        self.in_session(|session| Ok(Done::Added(session.add(at_us, by, what))))
+        self.in_investigation(|investigation| Ok(Done::Added(investigation.add(at_us, by, what))))
     }
 
-    /// Changes the open session, or leaves it untouched when `edit` or saving fails.
-    fn in_session<T>(
+    /// Changes the open investigation, or leaves it untouched when `edit` or saving fails.
+    fn in_investigation<T>(
         &mut self,
-        edit: impl FnOnce(&mut Session) -> Result<T, String>,
+        edit: impl FnOnce(&mut Investigation) -> Result<T, String>,
     ) -> Result<T, CommandError> {
-        let recording = self.recording.as_mut().ok_or(CommandError::NoSession)?;
+        let recording = self
+            .recording
+            .as_mut()
+            .ok_or(CommandError::NoInvestigation)?;
         let result = recording.edit(edit).map_err(CommandError::Failed)?;
-        self.publish_session();
+        self.publish_investigation();
         Ok(result)
     }
 
-    fn publish_session(&self) {
-        let session = self.recording.as_ref().map(|it| it.session().clone());
-        self.change(|state| state.session = session);
+    fn publish_investigation(&self) {
+        let investigation = self.recording.as_ref().map(|it| it.investigation().clone());
+        self.change(|state| state.investigation = investigation);
     }
 
-    /// Notes something the engine noticed, when a session is open to note it in.
+    /// Notes something the engine noticed, when an investigation is open to note it in.
     fn note(&mut self, text: String) {
         match self.add_entry(now_us(), Author::Engine, What::Note { text }) {
-            Ok(_) | Err(CommandError::NoSession) => {}
+            Ok(_) | Err(CommandError::NoInvestigation) => {}
             Err(error) => eprintln!("could not add a note: {error}"),
         }
     }
@@ -639,7 +646,7 @@ impl Actor {
         }
     }
 
-    /// Arrives about once a second, which is also how often the session's counts are shown.
+    /// Arrives about once a second, which is also how often the investigation's counts are shown.
     fn heard_status(&mut self, latest: Vec<BusStatus>) {
         let mut lost = Vec::new();
         let mut changed = Vec::new();
@@ -670,7 +677,7 @@ impl Actor {
                 bus.label()
             ));
         }
-        self.publish_session();
+        self.publish_investigation();
     }
 
     fn record(&mut self, frames: Vec<TimedFrame>) {

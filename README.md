@@ -7,7 +7,7 @@ Tools and modules for a track-only 2005 BMW E87 130i.
 - **The hub** is a Raspberry Pi wired to all three of the car's CAN buses. One USB-C cable powers it
   and connects it to a laptop. It is off the rest of the time, and no module depends on it.
 - **The app** shows the car, records and explores CAN traffic, and sets up modules. An agent in a
-  terminal can join the same session with the `cancraft` command.
+  terminal can join the same investigation with the `cancraft` command.
 
 Start with [the architecture](docs/architecture.md). To set up a board, see
 [bringing up a module](docs/modules.md).
@@ -26,7 +26,8 @@ work without a screen, leave `cargo run -p cancraft-cli -- serve` running instea
 
 `--simulate --bench` leaves out the car, so you can pretend to be it, as with modules on a real bench.
 
-[Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
+[Finding messages together](docs/sniffing.md) explains how a person and an agent run an
+investigation.
 
 [Setting up a hub](docs/hub-setup.md) turns a Raspberry Pi into the real one.
 

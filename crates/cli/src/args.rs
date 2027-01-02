@@ -8,8 +8,8 @@ use clap::{Parser, Subcommand};
 
 /// Explore the car's CAN traffic together with the person at the app.
 ///
-/// You and the person share one session: the same live traffic, markers, notes, highlights and
-/// known messages. They act in the car and answer on screen. You ask, compare and record.
+/// You and the person share one investigation: the same live traffic, markers, notes, highlights
+/// and known messages. They act in the car and answer on screen. You ask, compare and record.
 #[derive(Parser)]
 #[command(name = "cancraft", after_help = GUIDE)]
 pub struct Options {
@@ -22,7 +22,7 @@ pub struct Options {
 
 const GUIDE: &str = "\
 How to find what a button does:
-  cancraft status                                 is the hub connected, is a session open?
+  cancraft status                                 is the hub connected, is an investigation open?
   cancraft start \"DTC button\" --goal \"Find its message\"
   cancraft ask \"Leave everything alone for 15 seconds, then press Done\"
   cancraft ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\"
@@ -37,15 +37,15 @@ Ids are written bus:id, such as kcan:0x316. Frames are bus:id#data, such as kcan
 Buses are kcan (body), ptcan (engine, DSC) and fcan (steering angle, yaw).
 
 Sending: ask first with `cancraft ask \"Why\" --send FRAME`. A yes approves exactly those frames until
-the session ends. Only the person can allow sending on a bus, in the app. `cancraft quiet` stops it
-at once.
+the investigation ends. Only the person can allow sending on a bus, in the app. `cancraft quiet`
+stops it at once.
 
 Commands that wait give up after --timeout seconds and exit with an error. Waiting again is safe.
-docs/sniffing.md explains how to run a good session.";
+docs/sniffing.md explains how to run a good investigation.";
 
 #[derive(Subcommand)]
 pub enum Action {
-    /// Show the hub, each bus, the open session and any unanswered requests.
+    /// Show the hub, each bus, the open investigation and any unanswered requests.
     Status,
     /// List ids with their latest data, rate and meaning.
     Trace {
@@ -59,22 +59,22 @@ pub enum Action {
         unknown: bool,
     },
 
-    /// Start a session, which records every frame until it ends.
+    /// Start an investigation, which records every frame until it ends.
     Start {
         title: String,
         /// What you are trying to find out.
         #[arg(long, default_value = "")]
         goal: String,
     },
-    /// End the open session.
+    /// End the open investigation.
     End,
-    /// List recorded sessions, newest first.
-    Sessions,
-    /// Show a session's markers, notes, findings and requests.
+    /// List recorded investigations, newest first.
+    Investigations,
+    /// Show an investigation's markers, notes, findings and requests.
     Log {
-        /// A name from `cancraft sessions`. The latest by default.
+        /// A name from `cancraft investigations`. The latest by default.
         #[arg(long)]
-        session: Option<String>,
+        investigation: Option<String>,
         /// Only entries after this number.
         #[arg(long, default_value_t = 0)]
         after: EntryNumber,
@@ -104,7 +104,7 @@ pub enum Action {
         #[arg(long)]
         seconds: Option<f64>,
     },
-    /// Add a note to the session.
+    /// Add a note to the investigation.
     Note { text: String },
     /// Record something learned about the car.
     Finding {
@@ -119,7 +119,7 @@ pub enum Action {
         /// Markers, or a request to use all its tries. The latest request by default.
         entries: Vec<EntryNumber>,
         #[arg(long)]
-        session: Option<String>,
+        investigation: Option<String>,
         /// Also list ids that changed in every try but are always changing.
         #[arg(long)]
         all: bool,
@@ -131,7 +131,7 @@ pub enum Action {
         #[arg(long, value_delimiter = ',')]
         entries: Vec<EntryNumber>,
         #[arg(long)]
-        session: Option<String>,
+        investigation: Option<String>,
     },
     /// Highlight ids on the person's screen, replacing earlier ones. None clears them.
     Highlight { ids: Vec<IdArg> },

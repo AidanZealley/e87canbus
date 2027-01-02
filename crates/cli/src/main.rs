@@ -1,4 +1,4 @@
-//! `cancraft`: what an agent in a terminal uses to join the session open in the app.
+//! `cancraft`: what an agent in a terminal uses to join the investigation open in the app.
 //!
 //! Each command joins the running engine, does one thing and leaves. Everything is checked by the
 //! engine, so nothing here decides what an agent may do.
@@ -18,7 +18,9 @@ use cancraft_core::can::{Access, Bus};
 use cancraft_core::catalogue::Messages;
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
-use cancraft_engine::{Command, Done, Engine, EntryNumber, Project, SavedSession, What, now_us};
+use cancraft_engine::{
+    Command, Done, Engine, EntryNumber, Project, SavedInvestigation, What, now_us,
+};
 use clap::Parser;
 
 #[tokio::main]
@@ -28,26 +30,32 @@ async fn main() -> anyhow::Result<()> {
     let json = options.json;
     match options.action {
         // These read files, so they work with nothing running.
-        Action::Sessions => show::sessions(&Engine::saved_sessions(&root)?, json),
-        Action::Log { session, after } => {
-            show::log(&saved(&root, session).await?.session, after, json)
-        }
+        Action::Investigations => show::investigations(&Engine::saved_investigations(&root)?, json),
+        Action::Log {
+            investigation,
+            after,
+        } => show::log(
+            &saved(&root, investigation).await?.investigation,
+            after,
+            json,
+        ),
         Action::Compare {
             entries,
-            session,
+            investigation,
             all,
-        } => run_compare(&root, entries, session, all, json).await,
+        } => run_compare(&root, entries, investigation, all, json).await,
         Action::History {
             id,
             entries,
-            session,
-        } => history(&root, id, entries, session, json).await,
+            investigation,
+        } => history(&root, id, entries, investigation, json).await,
         Action::Serve { hub } => serve(root, hub).await,
         action => run(&joined(&root).await?, action, json).await,
     }
 }
 
-/// Joins the open app. An engine that lived only as long as one command could not hold a session.
+/// Joins the open app. An engine that lived only as long as one command could not hold an
+/// investigation.
 async fn joined(root: &Path) -> anyhow::Result<Engine> {
     let engine = Engine::join(root).await?;
     engine.context("nothing is running: open the app, or leave `cancraft serve` running")
@@ -64,16 +72,18 @@ async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> 
             show::trace(&trace.borrow(), &state.borrow(), wanted, unknown, json)
         }
         Action::Start { title, goal } => {
-            engine.run(Command::StartSession { title, goal }).await?;
+            engine
+                .run(Command::StartInvestigation { title, goal })
+                .await?;
             let state = engine.state().borrow().clone();
-            let session = state
-                .session
+            let investigation = state
+                .investigation
                 .as_ref()
-                .context("the session ended at once")?;
-            println!("recording to sessions/{}", session.info.name);
+                .context("the investigation ended at once")?;
+            println!("recording to investigations/{}", investigation.info.name);
             Ok(())
         }
-        Action::End => done(engine, Command::EndSession).await,
+        Action::End => done(engine, Command::EndInvestigation).await,
         Action::Note { text } => added(engine, Command::Note { text }).await,
         Action::Finding { text, ids } => {
             let ids = ids.iter().map(|id| (id.0, id.1)).collect();
@@ -127,7 +137,7 @@ async fn run(engine: &Engine, action: Action, json: bool) -> anyhow::Result<()> 
         }
         Action::Connect { address } => connect(engine, address).await,
         Action::Message { action } => message(engine, action).await,
-        Action::Sessions
+        Action::Investigations
         | Action::Log { .. }
         | Action::Compare { .. }
         | Action::History { .. }
@@ -261,17 +271,19 @@ async fn stopped() -> std::io::Result<()> {
     }
 }
 
-/// The named session, or the open one, or the latest.
-async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedSession> {
+/// The named investigation, or the open one, or the latest.
+async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedInvestigation> {
     let name = match name {
         Some(name) => name,
         None => {
-            let sessions = Engine::saved_sessions(root)?;
-            let latest = sessions.first().context("there are no sessions yet")?;
+            let investigations = Engine::saved_investigations(root)?;
+            let latest = investigations
+                .first()
+                .context("there are no investigations yet")?;
             latest.name.clone()
         }
     };
-    Ok(SavedSession::read(root, &name)?)
+    Ok(SavedInvestigation::read(root, &name)?)
 }
 
 async fn run_compare(
@@ -287,11 +299,11 @@ async fn run_compare(
         _ => entries,
     };
     let tries = recording
-        .session
+        .investigation
         .tries(&entries)
         .map_err(anyhow::Error::msg)?;
     let times: Vec<Try> = tries.iter().map(|(_, when)| *when).collect();
-    if recording.session.info.ended_us.is_none() {
+    if recording.investigation.info.ended_us.is_none() {
         settle(&times).await;
     }
     let first = times.iter().map(|it| it.from_us).min().unwrap_or(0);
@@ -300,7 +312,14 @@ async fn run_compare(
     let found = compare(recording.frames(nearby)?, &times);
     // Names come from the project's files, so they are right even when nothing is running.
     let messages = Project::known_messages(root)?;
-    show::comparison(&found, &tries, &recording.session, &messages, all, json)
+    show::comparison(
+        &found,
+        &tries,
+        &recording.investigation,
+        &messages,
+        all,
+        json,
+    )
 }
 
 /// How much traffic on either side of the tries shows what is normal. More takes longer to read,
@@ -308,10 +327,10 @@ async fn run_compare(
 const NEARBY_US: u64 = 120_000_000;
 
 /// With nothing named, the most recent request that has been tried is almost always meant.
-fn latest_request(recording: &SavedSession) -> anyhow::Result<EntryNumber> {
-    let session = &recording.session;
-    let tried = |number| session.tries_at(number).next().is_some();
-    session
+fn latest_request(recording: &SavedInvestigation) -> anyhow::Result<EntryNumber> {
+    let investigation = &recording.investigation;
+    let tried = |number| investigation.tries_at(number).next().is_some();
+    investigation
         .entries
         .iter()
         .rev()
@@ -336,7 +355,7 @@ async fn history(
 ) -> anyhow::Result<()> {
     let recording = saved(root, name).await?;
     let tries = recording
-        .session
+        .investigation
         .tries(&entries)
         .map_err(anyhow::Error::msg)?;
     // A little either side shows what it changed from and to.
@@ -351,5 +370,5 @@ async fn history(
         .frames(0..=u64::MAX)?
         .filter(|it| (it.frame.bus, it.frame.id) == (id.0, id.1) && near(it.at_us));
     let messages = Project::known_messages(root)?;
-    show::history(frames, id, &recording.session, &messages, json)
+    show::history(frames, id, &recording.investigation, &messages, json)
 }

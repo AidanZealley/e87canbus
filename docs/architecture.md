@@ -6,7 +6,7 @@
 │ app ──────┐                  │◄─────────►│ hub (Pi 4)  │◄────────►│ button pad   │
 │           ├─ engine          │  network  │             │  PT-CAN  │ steering     │
 │ cancraft ─┘    │             │           │             │◄───────  │ car's units  │
-│        car/, sessions/       │           └─────────────┘  F-CAN   └──────────────┘
+│    car/, investigations/     │           └─────────────┘  F-CAN   └──────────────┘
 │                              │   USB serial, one module at a time        ▲
 │                              │◄──────────────────────────────────────────┘
 └──────────────────────────────┘
@@ -22,9 +22,9 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 |---|---|---|
 | A module's settings | The module | The app reads them, edits a draft, writes it back. A car profile on the laptop is a copy to apply on request |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
-| Live traffic, known messages, the open session | The engine | One task. The app and `cancraft` both send it commands |
+| Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
-| `car/` and `sessions/` files | The engine | Nothing else writes them while it is running |
+| `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
 
 ## Rules that must always hold
@@ -39,57 +39,58 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
 7. Lost frames are counted and shown, never hidden.
 8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
-   session, and only while access allows them. The engine enforces this.
+   investigation, and only while access allows them. The engine enforces this.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
 units act on.
 
-## Sessions
+## Investigations
 
-A session is one sitting with the car: a title, a goal and numbered entries. People and agents add
-markers, notes, findings and requests to the same list. An agent asks for something with `Ask`. The
-person marks each try against that request, then answers it. Asking with frames asks permission to
-send them, and a yes approves exactly those frames until the session ends.
+An investigation is one sitting with the car: a title, a goal and numbered entries. People and
+agents add markers, notes, findings and requests to the same list. An agent asks for something with
+`Ask`. The person marks each try against that request, then answers it. Asking with frames asks
+permission to send them, and a yes approves exactly those frames until the investigation ends.
 
-Each session is a folder in `sessions/`, named after the date and title:
+Each investigation is a folder in `investigations/`, named after the date and title:
 
 | File | Contents |
 |---|---|
-| `session.toml` | Title, goal, entries, approved frames, and counts of frames saved and lost |
+| `investigation.toml` | Title, goal, entries, approved frames, and counts of frames saved and lost |
 | `frames.log` | Every frame, in the text format of `candump -L`, which most CAN tools open |
 
-Both are complete at every moment, so a crash leaves a usable session without an end time.
+Both are complete at every moment, so a crash leaves a usable investigation without an end time.
 `frames.log` is not compressed: at the most the three buses can carry it grows by about 1.5 GB an
 hour, and plain text opens everywhere. `zstd` makes it about five times smaller for keeping.
 
 Changing a bus's access restarts it, which misses a few frames, so the engine notes each change in
-the session.
+the investigation.
 
 All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
 be days out, so the engine corrects it once per connection.
 
-### Playing a session to a bench
+### Playing an investigation to a bench
 
-A person can play a saved session to a bench hub, so modules see the traffic that the car sent. The
-engine keeps the time and the hub sends. Only buses at `car` are played, so never F-CAN. Frames that
-the hub sent at the time are left out, and so are our modules' own ids, because the real modules are
-on the bench. Playing ends with the recording, the access or the connection, and never resumes.
+A person can play a saved investigation to a bench hub, so modules see the traffic that the car
+sent. The engine keeps the time and the hub sends. Only buses at `car` are played, so never F-CAN.
+Frames that the hub sent at the time are left out, and so are our modules' own ids, because the real
+modules are on the bench. Playing ends with the recording, the access or the connection, and never
+resumes.
 
 ### Sharing one engine
 
 One process owns these files at a time: the app or, without a screen, `cancraft serve`. It holds a
-lock on `sessions/engine.lock`, which the system releases even after a crash. The file holds the
-path of the Unix socket where `cancraft` joins. Joining gives the same `Engine` handle as starting
-one, so nothing else needs to know which process it is in.
+lock on `investigations/engine.lock`, which the system releases even after a crash. The file holds
+the path of the Unix socket where `cancraft` joins. Joining gives the same `Engine` handle as
+starting one, so nothing else needs to know which process it is in.
 
 Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
 arriving through `cancraft` speaks for an agent, so a command cannot claim to be someone else. An
 agent may read a module but not change it.
 
-An agent's repeating frames are part of their approvals. The engine compares what should be repeating
-with what it last told the hub after everything it does, so ending an approval, a session or access
-always ends the repeat. So does another computer taking the bus.
+An agent's repeating frames are part of their approvals. The engine compares what should be
+repeating with what it last told the hub after everything it does, so ending an approval, an
+investigation or access always ends the repeat. So does another computer taking the bus.
 
 Only one of them speaks for the car at a time. A person and an agent cannot repeat the same message,
 and whoever started first keeps it. Playing a recording ends every repeat of the car's ids, and none

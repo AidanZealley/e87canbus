@@ -11,7 +11,7 @@ use std::time::Duration;
 use cancraft_core::can::{Access, Bus, CanId, Frame, Payload};
 use cancraft_core::hub::{HubRole, RepeatingFrame};
 use cancraft_core::pretend::{self, Dsc};
-use cancraft_engine::{Command, CommandError, Connection, Engine, Session, State};
+use cancraft_engine::{Command, CommandError, Connection, Engine, Investigation, State};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AsyncWindowContext, Context, Entity, Task, WeakEntity, Window};
@@ -142,7 +142,7 @@ fn obstacle(state: &State) -> Option<Obstacle> {
     if !state.may_send(Bus::Kcan, pretend::ROAD_SPEED) {
         return Some(Obstacle::HeldByAnother);
     }
-    let agents = state.session.iter().flat_map(Session::repeats);
+    let agents = state.investigation.iter().flat_map(Investigation::repeats);
     let mut ids = agents.map(|it| (it.frame.bus, it.frame.id));
     let same = ids.find(|it| MESSAGES.iter().any(|(id, _)| *it == (Bus::Kcan, *id)));
     same.map(|(_, id)| Obstacle::AgentRepeats(id))

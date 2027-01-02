@@ -5,6 +5,7 @@ mod car;
 mod docs;
 mod hub_dialog;
 mod inspector;
+mod investigations;
 mod known;
 mod live;
 mod look;
@@ -13,7 +14,6 @@ mod module;
 mod preferences;
 mod problems;
 mod search;
-mod sessions;
 mod shell;
 mod startup;
 #[cfg(test)]
