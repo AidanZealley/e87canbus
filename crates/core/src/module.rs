@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::can::{Access, CanId};
 
 pub const PROTOCOL: u8 = 1;
+/// [`Announcement::revision`] counts from 0 to one less than this, then starts again.
+pub const REVISIONS: u8 = 32;
 /// A module that has been quiet this long is shown as offline.
 pub const ANNOUNCE_TIMEOUT_MS: u64 = 3_500;
 
@@ -111,6 +113,11 @@ pub struct Announcement {
     pub access: Access,
     /// Settings have been tried but not saved, so a restart would lose them.
     pub unsaved: bool,
+    /// Goes up by one each time a setting, in use or saved, really changes, whoever changed it.
+    /// Access is a setting too. So whatever was read at one revision is right until it moves.
+    /// Starts from 0 with the module.
+    /// Exactly [`REVISIONS`] changes between two announcements would look like none.
+    pub revision: u8,
     /// One bit per fault in the definition file.
     pub faults: u8,
     /// Increases by one a second, from 0 when the module starts. It goes from 255 to 1, so 0
@@ -130,7 +137,8 @@ impl std::fmt::Display for Version {
 impl Announcement {
     pub fn encode(&self) -> [u8; 8] {
         let Version(major, minor, patch) = self.version;
-        let state = self.access.code() | u8::from(self.unsaved) << 2;
+        let state =
+            self.access.code() | (u8::from(self.unsaved) << 2) | ((self.revision % REVISIONS) << 3);
         [
             PROTOCOL,
             self.module_type,
@@ -163,6 +171,7 @@ impl Announcement {
             version: Version(major, minor, patch),
             access: Access::from_code(state & 0b11)?,
             unsaved: state & 0b100 != 0,
+            revision: state >> 3,
             faults,
             counter,
         })
@@ -180,11 +189,12 @@ mod tests {
             version: Version(0, 3, 12),
             access: Access::Modules,
             unsaved: true,
+            revision: 1,
             faults: 0b10,
             counter: 200,
         };
         let bytes = announcement.encode();
-        assert_eq!(bytes, [1, 1, 0, 3, 12, 0b101, 2, 200]);
+        assert_eq!(bytes, [1, 1, 0, 3, 12, 0b1101, 2, 200]);
         assert_eq!(Announcement::decode(&bytes), Some(announcement));
         assert_eq!(Announcement::decode(&[2, 1, 0, 0, 0, 0, 0, 0]), None);
         assert_eq!(Announcement::decode(&bytes[..7]), None);

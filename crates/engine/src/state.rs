@@ -165,13 +165,15 @@ impl State {
 
     /// What the hub currently allows on a bus.
     pub fn access(&self, bus: Bus) -> Access {
-        let Connection::Connected { buses, .. } = &self.connection else {
-            return Access::Listen;
-        };
-        buses
-            .iter()
-            .find(|status| status.bus == bus)
-            .map_or(Access::Listen, |status| status.access)
+        self.bus(bus).map_or(Access::Listen, |status| status.access)
+    }
+
+    /// What the hub last said about a bus. `None` while there is no hub.
+    pub fn bus(&self, bus: Bus) -> Option<&BusStatus> {
+        match &self.connection {
+            Connection::Connected { buses, .. } => buses.iter().find(|status| status.bus == bus),
+            _ => None,
+        }
     }
 
     pub fn definition(&self, module: &Announcement) -> Option<&Definition> {

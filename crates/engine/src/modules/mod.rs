@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 pub(crate) use install::Firmware;
+pub(crate) use line::MaySend;
 use session::{Event, Job, Session};
 use usb::Ports;
 
@@ -35,10 +36,16 @@ pub const LOG_LINES: usize = 200;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Module {
     pub status: ModuleStatus,
-    /// By setting id. Empty until [`ModuleRequest::ReadSettings`], then kept up to date, also
-    /// after a revert, defaults or a requested restart. Empty again when the module restarted by
-    /// itself or something else was plugged in, so read them whenever they are missing.
+    /// The values in use, by setting id. Empty until [`ModuleRequest::ReadSettings`], then kept up
+    /// to date whoever changes them. Empty again, with `saved`, while they may have changed and
+    /// cannot be read: usually because sending to modules is off, or the module has just
+    /// restarted. A module that goes quiet keeps them.
     pub settings: BTreeMap<u16, Value>,
+    /// The values a restart or a revert would bring back. Always has the same ids as `settings`.
+    pub saved: BTreeMap<u16, Value>,
+    /// The access level a restart or a revert would bring back. Known exactly when `settings` is.
+    /// The level in use is in the announcement.
+    pub saved_access: Option<Access>,
     /// By reading id, as of the last [`ModuleRequest::ReadReadings`].
     pub readings: BTreeMap<u16, Value>,
     /// The newest [`LOG_LINES`] lines, oldest first. Only USB carries the log.
@@ -123,6 +130,8 @@ impl Module {
         Self {
             status,
             settings: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            saved_access: None,
             readings: BTreeMap::new(),
             log: VecDeque::new(),
         }
@@ -132,12 +141,12 @@ impl Module {
     pub(crate) fn apply(&mut self, event: Event) -> Option<(Reply, Result<(), CommandError>)> {
         match event {
             Event::Status(status) => self.status = status,
-            Event::Settings(values) => self.settings = values,
-            Event::Setting(id, value) => {
-                // Until they have been read, one value on its own would look like all of them.
-                if !self.settings.is_empty() {
-                    self.settings.insert(id, value);
-                }
+            Event::Settings(settings) => {
+                self.saved_access = settings.as_ref().map(|it| it.saved_access);
+                let (settings, saved) =
+                    settings.map(|it| (it.in_use, it.saved)).unwrap_or_default();
+                self.settings = settings;
+                self.saved = saved;
             }
             Event::Readings(values) => self.readings = values,
             Event::Log(line) => {
@@ -172,6 +181,7 @@ pub type Modules = BTreeMap<ModuleAddress, Module>;
 /// The engine's side of every conversation. Each entry in the state has one session here, and
 /// both go together.
 pub(crate) struct Sessions {
+    may_send: MaySend,
     definitions: Arc<[Definition]>,
     firmware: Firmware,
     open: BTreeMap<ModuleAddress, Session>,
@@ -186,8 +196,9 @@ pub(crate) enum Happened {
 }
 
 impl Sessions {
-    pub fn new(definitions: Arc<[Definition]>, firmware: Firmware) -> Self {
+    pub fn new(definitions: Arc<[Definition]>, firmware: Firmware, may_send: MaySend) -> Self {
         Self {
+            may_send,
             definitions,
             firmware,
             open: BTreeMap::new(),
@@ -235,7 +246,8 @@ impl Sessions {
         let new = !self.open.contains_key(&address);
         if new {
             announced.filter(|_| Announcement::decode(frame.data.as_slice()).is_some())?;
-            let session = Session::over_can(node, hub.clone(), self.definitions.clone());
+            let (may_send, definitions) = (self.may_send.clone(), self.definitions.clone());
+            let session = Session::over_can(node, hub.clone(), may_send, definitions);
             self.open.insert(address.clone(), session);
         }
         self.open[&address].hear(frame.id, frame.data);

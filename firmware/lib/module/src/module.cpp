@@ -215,8 +215,16 @@ uint8_t Module::read(uint16_t id, Answer &out) {
     case protocol::access_id:
       out.add(uint8_t(settings_.access()));
       return kOk;
+    case protocol::saved + protocol::access_id:
+      out.add(uint8_t(settings_.saved_access()));
+      return kOk;
   }
   if (const Bytes value = settings_.get(id); !value.empty()) {
+    out.add(value);
+    return kOk;
+  }
+  if (const Bytes value = settings_.get_saved(id - protocol::saved);
+      id >= protocol::saved && !value.empty()) {
     out.add(value);
     return kOk;
   }
@@ -277,7 +285,7 @@ void Module::announcement(Answer &out) const {
   out.add(version_.major);
   out.add(version_.minor);
   out.add(version_.patch);
-  out.add(uint8_t(settings_.access()) | settings_.unsaved() << 2);
+  out.add(uint8_t(settings_.access()) | settings_.unsaved() << 2 | settings_.revision() << 3);
   out.add(faults_);
   out.add(counter_);
 }

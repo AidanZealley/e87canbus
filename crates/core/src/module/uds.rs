@@ -18,6 +18,11 @@ pub const SERIAL_NUMBER: u16 = 0xF18C;
 pub const NODE: u16 = 0xF101;
 /// Writable: one byte, see [`crate::can::Access`]. Takes effect immediately.
 pub const ACCESS: u16 = 0x0001;
+/// Added to a setting's id, or to [`ACCESS`], to read its saved value instead of the one in use.
+/// Read-only.
+pub const SAVED: u16 = 0x8000;
+/// Ids in definition files. They stop where a saved value's id would reach the ones above.
+pub const DEFINED: std::ops::Range<u16> = 0x0100..0x7000;
 
 /// The longest UDS message either side may send.
 pub const MAX_MESSAGE: usize = 256;

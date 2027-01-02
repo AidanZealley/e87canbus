@@ -10,7 +10,7 @@ use e87_core::can::{Access, Bus, CanId};
 use e87_core::catalogue::{Confidence, Message, Messages};
 use e87_core::module::uds::ModuleAddress;
 use e87_core::module::{Node, Value};
-use e87_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project};
+use e87_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project, State};
 use tokio::time::timeout;
 
 async fn refusal(engine: &Engine, command: Command) -> String {
@@ -141,8 +141,11 @@ async fn a_modules_settings_are_tried_saved_and_reverted() {
     assert!(module().announcement().unwrap().unsaved);
     assert_eq!(module().settings[&active], Value::Choice(2));
 
+    assert_eq!(module().saved[&active], Value::Choice(0));
+
     ask(ModuleRequest::Save).await.unwrap();
     assert!(!module().announcement().unwrap().unsaved);
+    assert_eq!(module().saved[&active], Value::Choice(2));
     ask(attempt(active, Value::Choice(3))).await.unwrap();
     ask(ModuleRequest::Restart).await.unwrap();
     assert_eq!(module().settings[&active], Value::Choice(2));
@@ -158,6 +161,56 @@ async fn a_modules_settings_are_tried_saved_and_reverted() {
         module: "steering".into(),
     };
     assert!(matches!(ask(install).await, Err(CommandError::Failed(_))));
+}
+
+/// Nobody asks for anything after the first reading.
+#[tokio::test]
+async fn settings_follow_a_change_made_elsewhere() {
+    let address = hub().await;
+    let (engine, other) = (connected(&address).await, connected(&address).await);
+    let steering = ModuleAddress::Can(Node::new(2));
+    let active = 0x0100;
+    until(&engine, |state| state.modules.contains_key(&steering)).await;
+    let allow = |access| Command::SetAccess {
+        bus: Bus::Kcan,
+        access,
+    };
+    let button = |curve| send(Bus::Kcan, 0x732, &format!("01{curve:02X}"));
+    let chosen = |state: &State, curve| {
+        let module = &state.modules[&steering];
+        module.settings.get(&active) == Some(&Value::Choice(curve))
+    };
+
+    engine.run(allow(Access::Modules)).await.unwrap();
+    until(&engine, |state| state.access(Bus::Kcan) == Access::Modules).await;
+    let read = Command::Module {
+        address: steering.clone(),
+        request: ModuleRequest::ReadSettings,
+    };
+    engine.run(read).await.unwrap();
+    engine.run(button(1)).await.unwrap();
+    let state = until(&engine, |state| chosen(state, 1)).await;
+    assert_eq!(state.modules[&steering].saved[&active], Value::Choice(0));
+
+    // Another laptop takes over. This one cannot read the change, so it shows nothing and says
+    // nothing.
+    engine.run(allow(Access::Listen)).await.unwrap();
+    until(&other, |state| state.access(Bus::Kcan) == Access::Listen).await;
+    other.run(allow(Access::Modules)).await.unwrap();
+    until(&other, |state| state.access(Bus::Kcan) == Access::Modules).await;
+    other.run(button(2)).await.unwrap();
+    let state = until(&engine, |state| {
+        state.modules[&steering].settings.is_empty()
+    })
+    .await;
+    assert!(state.modules[&steering].saved.is_empty());
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(engine.state().borrow().refusal, None);
+
+    other.run(allow(Access::Listen)).await.unwrap();
+    until(&engine, |state| state.access(Bus::Kcan) == Access::Listen).await;
+    engine.run(allow(Access::Modules)).await.unwrap();
+    until(&engine, |state| chosen(state, 2)).await;
 }
 
 #[tokio::test]

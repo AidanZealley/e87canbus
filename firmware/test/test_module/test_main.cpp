@@ -65,7 +65,9 @@ void answers_are_fixed() {
   bench.allow(Access::Modules);
   const std::pair<const char *, const char *> conversation[] = {
       {"22F101", "62F10102"},     {"220100", "62010000"},   {"2E010002", "6E0100"},
-      {"220100", "62010002"},     {"2E010000", "6E0100"},   {"220100", "62010000"},
+      {"220100", "62010002"},     {"228100", "62810000"},   {"2E810002", "7F2E31"},
+      {"2E800102", "7F2E31"},      {"228900", "7F2231"},     {"31010202", "71010202"},
+      {"220100", "62010000"},
       {"2E010004", "7F2E31"},     {"2E01000101", "7F2E13"}, {"2E090001", "7F2E31"},
       {"2E03000000", "7F2E31"},   {"2E000103", "7F2E31"},   {"2201", "7F2213"},
       {"31010909", "7F3131"},     {"31020201", "7F3131"},   {"1003", "7F1011"},
@@ -123,7 +125,7 @@ void announcements_are_fixed() {
     first[6] = 0b10;  // Sent before the fault was raised.
     return first;
   }());
-  expect({1, 1, 0, 3, 12, 0b101, 1, 200}, announced[200]);
+  expect({1, 1, 0, 3, 12, 0b1101, 1, 200}, announced[200]);
 }
 
 void the_counter_is_zero_only_after_a_start() {
@@ -244,6 +246,47 @@ void only_saved_settings_survive_a_restart() {
   TEST_ASSERT_EQUAL(Access::Modules, restarted.module.settings().access());
   restarted.ask(hex("31010202"));
   expect(hex("62010001"), restarted.ask(hex("220100")));
+}
+
+// The same requests and announcements as `every_real_change_moves_the_revision` in
+// crates/hub/src/simulated/module.rs.
+void every_real_change_moves_the_revision() {
+  Bench bench;
+  Settings settings(steering::definition);
+  settings.set_access(Access::Modules);
+  Settings::Record record;
+  settings.record(record);
+  bench.board.flash = data_of(record.bytes());
+  bench.start();
+  const auto expect_state = [&](const Data &request, uint8_t state) {
+    bench.ask(request);
+    expect({0x62, 0xf1, 0x00, 1, 2, 0, 1, 0, state, 0, 0}, bench.ask(hex("22F100")));
+  };
+  const Data save = hex("31010201"), revert = hex("31010202"), defaults = hex("31010203");
+  expect_state(hex("2E010000"), 0b00000'0'01);
+  expect_state(hex("2E010002"), 0b00001'1'01);
+  expect_state(hex("2E010002"), 0b00001'1'01);
+  expect_state(hex("2E010004"), 0b00001'1'01);
+  expect_state(save, 0b00010'0'01);
+  expect_state(save, 0b00010'0'01);
+  expect_state(defaults, 0b00011'1'01);
+  expect_state(revert, 0b00100'0'01);
+  expect_state(revert, 0b00100'0'01);
+  // Access counts like any other setting.
+  expect_state(hex("2E000102"), 0b00101'1'10);
+  expect_state(hex("2E000102"), 0b00101'1'10);
+  expect(hex("62800101"), bench.ask(hex("228001")));
+  expect_state(save, 0b00110'0'10);
+  expect(hex("62800102"), bench.ask(hex("228001")));
+  for (uint8_t count = 7; count < 32; ++count) {
+    expect_state({0x2e, 0x01, 0x00, uint8_t(count % 2)}, count << 3 | 0b1'10);
+  }
+  expect_state(hex("2E010000"), 0b00000'1'10);
+
+  Bench restarted;
+  restarted.board.flash = bench.board.flash;
+  restarted.start();
+  TEST_ASSERT_EQUAL(0, restarted.module.settings().revision());
 }
 
 void damaged_settings_are_never_used() {
@@ -369,6 +412,7 @@ int main() {
   RUN_TEST(going_silent_waits_for_the_answer);
   RUN_TEST(nothing_interrupts_a_busy_module);
   RUN_TEST(only_saved_settings_survive_a_restart);
+  RUN_TEST(every_real_change_moves_the_revision);
   RUN_TEST(damaged_settings_are_never_used);
   RUN_TEST(failing_to_save_is_reported);
   RUN_TEST(an_empty_bus_is_not_flooded_and_shows_a_fault);

@@ -642,6 +642,7 @@ mod tests {
             version: Version(0, 1, 0),
             access: Access::Modules,
             unsaved,
+            revision: 0,
             faults: 0,
             counter: 0,
         };
@@ -651,6 +652,8 @@ mod tests {
                 .then_some((0x0100, Value::Number(1.)))
                 .into_iter()
                 .collect(),
+            saved: BTreeMap::new(),
+            saved_access: None,
             readings: BTreeMap::new(),
             log: VecDeque::new(),
         }
