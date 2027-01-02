@@ -25,6 +25,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
+| Which step or id is being looked at, and what it did | The app's `Hunt` | Reads the recording as it grows and works everything out again. It writes nothing |
 | Where a practice car's controls are | The app's `Practice` | It also runs the car and its hub, inside the app. The car only reads them |
 | `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |

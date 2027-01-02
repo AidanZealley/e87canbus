@@ -68,7 +68,7 @@ pub struct Step {
     pub number: usize,
     /// The marker that says when. Quiet time has none.
     pub marker: Option<EntryNumber>,
-    /// `None` until it has happened.
+    /// `None` until it has happened and been recorded.
     pub when: Option<Try>,
     /// How many ids were still possible after it.
     pub left: usize,
@@ -267,6 +267,13 @@ impl InTry<'_> {
 /// Works out an investigation from everything recorded in it so far.
 pub fn narrow(history: &History, investigation: &Investigation) -> Narrowing {
     let mut steps = investigation.steps();
+    // Judging one before its last moment has been heard would rule out ids only to bring them back.
+    let heard = |when: &Try| {
+        investigation.info.ended_us.is_some() || history.last_us >= when.until_us + SLACK_US
+    };
+    for step in &mut steps {
+        step.when = step.when.filter(heard);
+    }
     let done = steps.iter().filter_map(|step| {
         let (expects, when) = (step.expects, step.when?);
         Some(Window { expects, when })

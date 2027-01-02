@@ -39,6 +39,14 @@ impl App<'_> {
         self.investigation().entry(number).unwrap().what.clone()
     }
 
+    /// Any id whose part in a step is on screen.
+    fn row_of_evidence(&mut self) -> Option<SharedString> {
+        let heard = self.engine.trace().borrow().clone();
+        let rows = heard.rows.keys();
+        let mut rows = rows.map(|(bus, id)| format!("row-{bus}-{id}").into());
+        rows.find(|row: &SharedString| self.shows(row.clone()))
+    }
+
     /// Lets the shortest time for a marker pass.
     fn pass_shortest(&mut self) {
         self.cx.executor().advance_clock(Duration::from_millis(600));
@@ -227,4 +235,60 @@ fn a_investigation_is_started_and_handed_to_an_agent(cx: &mut TestAppContext) {
     let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
     assert!(copied.contains("\"Fog lights\""));
     assert!(copied.contains("docs/sniffing.md"));
+}
+
+#[gpui_kit::test]
+fn a_test_without_an_agent_shows_what_it_ruled_out(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    app.click("new-test");
+    app.wait("the menu", |_| true);
+    // Leave everything alone, do it, and do something else.
+    for key in ["down", "down", "enter"] {
+        app.press(key);
+    }
+    app.wait("the request", |app| app.shows("waiting"));
+    app.hold("m");
+    app.pass_shortest();
+    std::thread::sleep(Duration::from_millis(600));
+    app.let_go("m");
+    app.wait("the marker to end", |app| {
+        matches!(app.markers()[..], [(Some(_), Some(_))])
+    });
+    let request = app.markers()[0].0.unwrap();
+    app.click(part("yes", request));
+    app.wait("the try", |app| app.shows(("step", 0_usize)));
+    app.wait("what each id did", |app| app.row_of_evidence().is_some());
+    let one = app.row_of_evidence().unwrap();
+
+    app.click(one.clone());
+    app.wait("that id from the start", |app| app.shows("open-chosen"));
+    app.click(("step", 0_usize));
+    app.wait("the try again", |app| !app.shows("open-chosen"));
+    app.click(one.clone());
+    app.wait("that id", |app| app.shows("open-chosen"));
+    app.click("latest");
+    app.wait("the latest", |app| !app.shows("latest"));
+    app.click(one.clone());
+    app.wait("that id", |app| app.shows("open-chosen"));
+    app.click("open-chosen");
+    app.wait("its traffic", |app| app.shows("detail"));
+}
+
+#[gpui_kit::test]
+fn enter_sends_a_message_to_the_agent(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    app.click("said");
+    app.type_text("It only works above 5 km/h");
+    app.press("enter");
+    app.wait("the note", |app| app.investigation().entries.len() > 1);
+    let What::Note { text, .. } = app.entry(2) else {
+        panic!("not a note");
+    };
+    assert_eq!(text, "It only works above 5 km/h");
+    // Nothing is left to send twice.
+    app.press("enter");
+    app.let_things_settle();
+    assert_eq!(app.investigation().entries.len(), 2);
 }

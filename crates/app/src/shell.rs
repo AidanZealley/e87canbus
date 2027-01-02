@@ -403,7 +403,8 @@ impl Shell {
             Place::Traffic => self.traffic.read(cx).summary(cx),
             Place::Investigations => {
                 let investigation = self.live.read(cx).state().investigation.as_ref();
-                investigation.map(|_| "Recording now".into())
+                let goal = investigation.map(|it| it.info.goal.clone());
+                goal.filter(|goal| !goal.is_empty()).map(SharedString::from)
             }
             Place::Module(address) => {
                 let page = self.module_page(address, cx);
@@ -416,7 +417,15 @@ impl Shell {
             Place::Module(address) => self.module_page(address, cx).cloned(),
             _ => None,
         };
-        let actions = page.and_then(|page| page.update(cx, |page, cx| page.render_actions(cx)));
+        let actions = match place {
+            Place::Investigations => self
+                .investigations
+                .update(cx, |page, cx| page.render_actions(cx)),
+            _ => page.and_then(|page| {
+                let actions = page.update(cx, |page, cx| page.render_actions(cx));
+                actions.map(IntoElement::into_any_element)
+            }),
+        };
         h_flex()
             .flex_none()
             .h(look::BAR)
@@ -427,14 +436,19 @@ impl Shell {
             .border_color(palette.line)
             .child(
                 div()
-                    .min_w_0()
+                    .flex_none()
+                    .max_w_1_2()
                     .truncate()
                     .font_semibold()
                     .child(self.title(place, cx)),
             )
-            .children(
-                detail.map(|detail| div().flex_none().text_color(palette.quiet).child(detail)),
-            )
+            .children(detail.map(|detail| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(palette.quiet)
+                    .child(detail)
+            }))
             .child(div().flex_1())
             .children(self.render_pretending(cx))
             .children(self.render_playing(cx))
