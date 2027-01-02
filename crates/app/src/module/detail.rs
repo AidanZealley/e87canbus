@@ -81,6 +81,7 @@ impl ModulePage {
                 };
                 section(title, palette).children(readings)
             }))
+            .children(self.render_chosen_point(definition, cx))
             .children(announced.map(|it| {
                 let saved = module.and_then(|module| module.saved_access);
                 self.render_access(definition, it.access, saved, ready, cx)
