@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::Node;
 use super::curve::Curve;
+use super::{Node, uds};
 use crate::action::{Action, Button, Sequence, Step, Trigger, decode_button, encode_button};
 use crate::can::Payload;
 
@@ -178,7 +178,7 @@ impl Definition {
                 self.key, pair[0].1, pair[1].1, pair[0].0
             ));
         }
-        if let Some((id, key)) = ids.iter().find(|(id, _)| !(0x0100..0xF000).contains(id)) {
+        if let Some((id, key)) = ids.iter().find(|(id, _)| !uds::DEFINED.contains(id)) {
             return Err(format!("{}: {key} uses reserved id {id:#06x}", self.key));
         }
         for setting in &self.settings {
@@ -343,5 +343,23 @@ impl Kind {
                 .map(Value::SteeringCurve)
                 .map_err(|error| ValueError::OutOfRange(error.to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_leave_room_for_saved_values() {
+        let pad = include_str!("../../../../modules/button-pad.toml");
+        let with = |id: &str| Definition::parse(&pad.replace("id = 0x0200", id));
+        // Sixteen buttons, so the last is fifteen later.
+        assert!(with("id = 0x6FF0").is_ok());
+        for id in ["id = 0x6FF1", "id = 0x7000", "id = 0x00F0"] {
+            let error = with(id).unwrap_err().to_string();
+            assert!(error.contains("reserved id"), "{error}");
+        }
+        const { assert!(uds::SAVED + uds::DEFINED.end <= uds::IDENTITY) };
     }
 }

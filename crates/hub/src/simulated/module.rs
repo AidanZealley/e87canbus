@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use e87_core::can::{Access, CanId, Payload};
 use e87_core::module::isotp::{Heard, IsoTp};
 use e87_core::module::uds::{self, Refusal, Request, Response, Routine};
-use e87_core::module::{Announcement, Definition, Encoding, Kind, Value, Version};
+use e87_core::module::{Announcement, Definition, Encoding, Kind, REVISIONS, Value, Version};
+
+const SAVED_ACCESS: u16 = uds::SAVED + uds::ACCESS;
 
 /// What the readings show. The simulated car decides it.
 #[derive(Debug, Clone, Copy, Default)]
@@ -26,6 +28,8 @@ pub struct SimulatedModule {
     definition: Definition,
     in_use: Settings,
     saved: Settings,
+    /// See [`Announcement::revision`]. Only [`Self::change`] and a restart write it.
+    revision: u8,
     conversation: IsoTp,
     counter: u8,
     started: f64,
@@ -43,6 +47,7 @@ impl SimulatedModule {
             definition,
             in_use: settings.clone(),
             saved: settings,
+            revision: 0,
             conversation: IsoTp::default(),
             counter: 0,
             started: 0.0,
@@ -99,15 +104,16 @@ impl SimulatedModule {
             Request::Read(id) => self.read(*id, around).map(|it| Response::Value(*id, it)),
             Request::Write(id, value) => self.write(*id, value).map(|()| Response::Written(*id)),
             Request::Start(routine) => {
-                match routine {
-                    Routine::Save => self.saved = self.in_use.clone(),
-                    Routine::Revert => self.in_use = self.saved.clone(),
-                    Routine::Defaults => self.in_use.values = defaults(&self.definition),
-                }
+                self.change(|it| match routine {
+                    Routine::Save => it.saved = it.in_use.clone(),
+                    Routine::Revert => it.in_use = it.saved.clone(),
+                    Routine::Defaults => it.in_use.values = defaults(&it.definition),
+                });
                 Ok(Response::Started(*routine))
             }
             Request::Restart => {
                 self.in_use = self.saved.clone();
+                self.revision = 0;
                 self.counter = 0;
                 self.started = around.seconds;
                 Ok(Response::Restarting)
@@ -116,8 +122,21 @@ impl SimulatedModule {
         answer.unwrap_or_else(Response::Refused).encode(&request)
     }
 
+    fn change(&mut self, edit: impl FnOnce(&mut Self)) {
+        let settings = |it: &Self| (it.in_use.clone(), it.saved.clone());
+        let before = settings(self);
+        edit(self);
+        if settings(self) != before {
+            self.revision = (self.revision + 1) % REVISIONS;
+        }
+    }
+
     fn read(&self, id: u16, around: Surroundings) -> Result<Vec<u8>, Refusal> {
         if let Some(value) = self.in_use.values.get(&id) {
+            return Ok(value.clone());
+        }
+        let saved = id.checked_sub(uds::SAVED);
+        if let Some(value) = saved.and_then(|id| self.saved.values.get(&id)) {
             return Ok(value.clone());
         }
         Ok(match id {
@@ -126,6 +145,7 @@ impl SimulatedModule {
             uds::SERIAL_NUMBER => b"SIMULATED".into(),
             uds::NODE => vec![self.definition.node.number()],
             uds::ACCESS => vec![self.in_use.access.code()],
+            SAVED_ACCESS => vec![self.saved.access.code()],
             _ => {
                 let reading = self.definition.reading(id).ok_or(Refusal::Range)?;
                 let value = match reading.key.as_str() {
@@ -152,7 +172,8 @@ impl SimulatedModule {
             let &[code] = bytes else {
                 return Err(Refusal::Length);
             };
-            self.in_use.access = Access::from_code(code).ok_or(Refusal::Range)?;
+            let access = Access::from_code(code).ok_or(Refusal::Range)?;
+            self.change(|it| it.in_use.access = access);
             return Ok(());
         }
         let setting = self.definition.setting(id).ok_or(Refusal::Range)?;
@@ -162,7 +183,9 @@ impl SimulatedModule {
         // Decoding checks the shape, and encoding the limits.
         let value = setting.kind.decode(bytes).map_err(|_| Refusal::Range)?;
         setting.kind.encode(&value).map_err(|_| Refusal::Range)?;
-        self.in_use.values.insert(id, bytes.into());
+        self.change(|it| {
+            it.in_use.values.insert(id, bytes.into());
+        });
         Ok(())
     }
 
@@ -186,6 +209,7 @@ impl SimulatedModule {
             version: Version(0, 1, 0),
             access: self.in_use.access,
             unsaved: self.in_use != self.saved,
+            revision: self.revision,
             faults: 0,
             counter: self.counter,
         }
@@ -233,11 +257,16 @@ mod tests {
     #[test]
     fn answers_are_fixed() {
         let mut module = steering();
-        let conversation: [(&[u8], &[u8]); 16] = [
+        let conversation: [(&[u8], &[u8]); 20] = [
             (&[0x22, 0xF1, 0x01], &[0x62, 0xF1, 0x01, 2]),
             (&[0x22, 0x01, 0x00], &[0x62, 0x01, 0x00, 0]),
             (&[0x2E, 0x01, 0x00, 2], &[0x6E, 0x01, 0x00]),
             (&[0x22, 0x01, 0x00], &[0x62, 0x01, 0x00, 2]),
+            // Saved values can be read but not written.
+            (&[0x22, 0x81, 0x00], &[0x62, 0x81, 0x00, 0]),
+            (&[0x2E, 0x81, 0x00, 2], &[0x7F, 0x2E, 0x31]),
+            (&[0x2E, 0x80, 0x01, 2], &[0x7F, 0x2E, 0x31]),
+            (&[0x22, 0x89, 0x00], &[0x7F, 0x22, 0x31]),
             (&[0x31, 0x01, 0x02, 0x02], &[0x71, 0x01, 0x02, 0x02]),
             (&[0x22, 0x01, 0x00], &[0x62, 0x01, 0x00, 0]),
             // Not an option, the wrong length, no such setting, and a reading.
@@ -259,6 +288,42 @@ mod tests {
         }
     }
 
+    /// The firmware's tests do the same and expect the same announcements. The state byte is five
+    /// bits of revision, one for unsaved and two of access.
+    #[test]
+    fn every_real_change_moves_the_revision() {
+        let mut module = steering();
+        let mut expect = |request: &[u8], state: u8| {
+            ask(&mut module, request);
+            let announced = [0x62, 0xF1, 0x00, 1, 2, 0, 1, 0, state, 0, 0];
+            let answer = ask(&mut module, &[0x22, 0xF1, 0x00]);
+            assert_eq!(answer, announced, "after {request:02X?}");
+        };
+        let (save, revert, defaults) = (
+            [0x31, 1, 0x02, 0x01],
+            [0x31, 1, 0x02, 0x02],
+            [0x31, 1, 0x02, 0x03],
+        );
+        expect(&[0x2E, 0x01, 0x00, 0], 0b0000_0001);
+        expect(&[0x2E, 0x01, 0x00, 2], 0b0000_1101);
+        expect(&[0x2E, 0x01, 0x00, 2], 0b0000_1101);
+        expect(&[0x2E, 0x01, 0x00, 4], 0b0000_1101);
+        expect(&save, 0b0001_0001);
+        expect(&save, 0b0001_0001);
+        expect(&defaults, 0b0001_1101);
+        expect(&revert, 0b0010_0001);
+        expect(&revert, 0b0010_0001);
+        // Access counts like any other setting.
+        expect(&[0x2E, 0x00, 0x01, 2], 0b0010_1110);
+        expect(&[0x2E, 0x00, 0x01, 2], 0b0010_1110);
+        expect(&save, 0b0011_0010);
+        for count in 7..32 {
+            expect(&[0x2E, 0x01, 0x00, count % 2], (count << 3) | 0b110);
+        }
+        expect(&[0x2E, 0x01, 0x00, 0], 0b0000_0110);
+        expect(&[0x11, 0x01], 0b0000_0010);
+    }
+
     #[test]
     fn only_saved_settings_survive_a_restart() {
         let mut module = steering();
@@ -270,6 +335,17 @@ mod tests {
         ask(&mut module, &[0x11, 0x01]);
         assert_eq!(ask(&mut module, &active), [0x62, 0x01, 0x00, 1]);
         assert!(!module.announcement().unsaved);
+    }
+
+    #[test]
+    fn saved_access_is_read_beside_the_one_in_use() {
+        let mut module = steering();
+        let saved = [0x22, 0x80, 0x01];
+        ask(&mut module, &[0x2E, 0x00, 0x01, 2]);
+        assert_eq!(ask(&mut module, &[0x22, 0x00, 0x01]), [0x62, 0x00, 0x01, 2]);
+        assert_eq!(ask(&mut module, &saved), [0x62, 0x80, 0x01, 1]);
+        ask(&mut module, &[0x31, 0x01, 0x02, 0x01]);
+        assert_eq!(ask(&mut module, &saved), [0x62, 0x80, 0x01, 2]);
     }
 
     #[test]
@@ -287,6 +363,7 @@ mod tests {
     fn a_button_can_choose_the_curve() {
         let mut module = steering();
         module.hear(CanId::new(0x732), &[1, 1], Surroundings::default());
+        assert_eq!(module.announcement().revision, 1);
         assert_eq!(ask(&mut module, &[0x22, 0x01, 0x00]), [0x62, 0x01, 0x00, 1]);
         assert_eq!(
             ask(&mut module, &[0x22, 0x03, 0x01]),

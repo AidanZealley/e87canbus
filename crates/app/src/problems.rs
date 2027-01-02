@@ -160,6 +160,8 @@ mod tests {
         let module = module.map(|status| Module {
             status,
             settings: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            saved_access: None,
             readings: BTreeMap::new(),
             log: VecDeque::new(),
         });
