@@ -1,25 +1,27 @@
 //! Beside the pad: what the chosen button does, and everything it could do.
 
 use cancraft_core::action::Style;
-use cancraft_core::catalogue::Confidence;
+use cancraft_core::catalogue::{CarAction, Confidence};
 use cancraft_core::profile::{Placed, Profile};
 use cancraft_engine::State;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div,
+    Anchor, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, Window, div,
 };
 
 use super::ProfilesPage;
-use crate::functions::{find, render_about};
+use crate::fields::label;
+use crate::functions::{self, Draft, find, render_about};
 use crate::inspector::{block, title};
-use crate::look::{self, Look as _};
+use crate::live::Live;
+use crate::look::{self, Look as _, button};
 use crate::pad::{COLOURS, Light, render_light};
-use crate::traffic::label;
 
 impl ProfilesPage {
     pub(super) fn render_chosen(
@@ -73,7 +75,12 @@ impl ProfilesPage {
         let car = state.actions.actions.iter().map(|it| {
             let sure = it.confidence == Confidence::Confirmed;
             let note = (!sure).then(|| label(it.confidence));
-            self.render_function(it.key(), &it.action.name, note, now, cx)
+            let row = self.render_function(it.key(), &it.action.name, note, now, cx);
+            h_flex()
+                .gap_0p5()
+                .child(row.flex_1().min_w_0())
+                .child(self.render_more(it, cx))
+                .into_any_element()
         });
         let car: Vec<_> = car.collect();
         let modules = state.definitions.iter().map(|definition| {
@@ -81,7 +88,8 @@ impl ProfilesPage {
                 // The heading says which module it is.
                 let name = action.name.strip_prefix(&format!("{}: ", definition.name));
                 let name = name.unwrap_or(&action.name);
-                self.render_function(&action.key, name, None, now, cx)
+                let row = self.render_function(&action.key, name, None, now, cx);
+                row.into_any_element()
             });
             (definition.name.clone(), rows.collect::<Vec<_>>())
         });
@@ -120,6 +128,39 @@ impl ProfilesPage {
                 .on_click(nothing),
             )
             .children(groups)
+            .child(
+                h_flex().child(
+                    button("new-function")
+                        .ghost()
+                        .icon(Icon::new(IconName::Plus))
+                        .label("New function…")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            functions::make(this.live.clone(), Draft::new(), window, cx);
+                        })),
+                ),
+            )
+    }
+
+    /// What can be done to a function itself, whatever button it is for.
+    fn render_more(&self, action: &CarAction, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let (live, action) = (self.live.clone(), action.clone());
+        button(SharedString::from(format!("more-{}", action.key())))
+            .ghost()
+            .text_color(palette.quiet)
+            .icon(Icon::new(IconName::Ellipsis))
+            .accessibility_label(format!("More about {}", action.action.name))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let item = |name, run: fn(Entity<Live>, CarAction, &mut Window, &mut App)| {
+                    let (live, action) = (live.clone(), action.clone());
+                    PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                        run(live.clone(), action.clone(), window, cx);
+                    })
+                };
+                menu.item(item("Edit…", functions::edit))
+                    .item(PopupMenuItem::separator())
+                    .item(item("Delete…", functions::confirm_delete))
+            })
     }
 
     fn render_function(

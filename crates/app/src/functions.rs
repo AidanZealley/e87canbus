@@ -1,5 +1,7 @@
 //! What a button can do, in words. The code calls these actions, and the app calls them functions.
 
+mod editor;
+
 use cancraft_core::action::{Action, Button as PadButton, Sequence};
 use cancraft_core::can::Access;
 use cancraft_core::catalogue::{CarAction, Confidence};
@@ -9,6 +11,8 @@ use gpui_kit::component::v_flex;
 use gpui_kit::{InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div};
 
 use crate::look::Palette;
+
+pub use editor::{Draft, confirm_delete, edit, lines_of, make};
 
 pub fn find(state: &State, key: &str) -> Option<Action> {
     state.button_actions().find(|it| it.key == key)

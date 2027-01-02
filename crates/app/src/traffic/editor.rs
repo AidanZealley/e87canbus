@@ -5,10 +5,10 @@ use cancraft_core::catalogue::{ByteOrder, Confidence, Message, Signal};
 use cancraft_engine::{Command, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::form::{Field, field, v_form};
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectItem, SelectState};
 use gpui_kit::component::{
@@ -22,6 +22,7 @@ use gpui_kit::{
 };
 
 use super::signal_text::{Part, SignalText};
+use crate::fields::{how_sure, lines, one_line};
 use crate::known::{Key, reading};
 use crate::live::{Live, sentence};
 use crate::look;
@@ -355,11 +356,6 @@ impl Render for Editor {
         let state = self.live.read(cx).state().clone();
         let changed = state.messages.get(self.key.0, self.key.1) != self.original.as_ref();
         let investigation = state.investigation.as_ref().map(|it| it.info.name.clone());
-        let levels = [
-            Confidence::Reported,
-            Confidence::Likely,
-            Confidence::Confirmed,
-        ];
         let signals: Vec<_> = (0..self.signals.len())
             .map(|index| self.render_signal(index, cx).into_any_element())
             .collect();
@@ -395,28 +391,11 @@ impl Render for Editor {
                         field()
                             .label("How sure")
                             .description(meaning(self.confidence))
-                            .child(
-                                ToggleGroup::new("confidence")
-                                    .segmented()
-                                    .single()
-                                    .small()
-                                    .accessibility_label("How sure")
-                                    .children(levels.map(|level| {
-                                        Toggle::new(SharedString::from(label(level)))
-                                            .label(label(level))
-                                            .checked(level == self.confidence)
-                                    }))
-                                    .on_click(cx.listener(
-                                        move |this, checked: &Vec<bool>, _, cx| {
-                                            let index = checked.iter().position(|it| *it);
-                                            // Clicking the chosen one again leaves it chosen.
-                                            if let Some(index) = index {
-                                                this.confidence = levels[index];
-                                            }
-                                            cx.notify();
-                                        },
-                                    )),
-                            ),
+                            .child(how_sure(
+                                self.confidence,
+                                |this: &mut Self, level| this.confidence = level,
+                                cx,
+                            )),
                     )
                     .child(
                         field().label("Sent by").child(
@@ -518,56 +497,6 @@ fn boxed(label: &'static str, wrong: Option<String>) -> Field {
     field()
         .label(label)
         .when_some(wrong, |field, wrong| field.error(wrong))
-}
-
-fn one_line(
-    text: &str,
-    placeholder: &'static str,
-    window: &mut Window,
-    cx: &mut Context<Editor>,
-) -> Entity<InputState> {
-    let input = cx.new(|cx| {
-        InputState::new(window, cx)
-            .placeholder(placeholder)
-            .default_value(text.to_owned())
-    });
-    // Mistakes and the preview follow every keystroke.
-    cx.subscribe(&input, |_, _, event, cx| {
-        if matches!(event, InputEvent::Change) {
-            cx.notify();
-        }
-    })
-    .detach();
-    input
-}
-
-fn lines(
-    text: &str,
-    placeholder: &'static str,
-    window: &mut Window,
-    cx: &mut Context<Editor>,
-) -> Entity<TextareaState> {
-    let input = cx.new(|cx| {
-        TextareaState::new(window, cx)
-            .auto_grow(1, 6)
-            .placeholder(placeholder)
-            .default_value(text.to_owned())
-    });
-    cx.subscribe(&input, |_, _, event, cx| {
-        if matches!(event, InputEvent::Change) {
-            cx.notify();
-        }
-    })
-    .detach();
-    input
-}
-
-pub fn label(confidence: Confidence) -> &'static str {
-    match confidence {
-        Confidence::Reported => "Reported",
-        Confidence::Likely => "Likely",
-        Confidence::Confirmed => "Confirmed",
-    }
 }
 
 fn meaning(confidence: Confidence) -> &'static str {

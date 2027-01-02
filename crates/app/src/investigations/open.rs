@@ -3,11 +3,12 @@
 
 use std::rc::Rc;
 
-use cancraft_core::can::Bus;
+use cancraft_core::can::{Bus, CanId};
+use cancraft_core::catalogue::Confidence;
 use cancraft_engine::narrow::Expects;
 use cancraft_engine::{
-    Agent, Approved, Author, Command, Countdown, Entry, EntryNumber, Investigation, Lasted, State,
-    What, now_us,
+    Agent, Approved, Author, Command, Countdown, Entry, EntryNumber, Investigation, Lasted,
+    SavedInvestigation, State, What, now_us,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -17,9 +18,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardItem, Context, Div, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px, rems,
+    Anchor, AnyElement, AppContext as _, ClipboardItem, Context, Div, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px, rems,
 };
 
 use super::evidence::name;
@@ -27,6 +28,7 @@ use super::flow::{self, FEW, Labels, Pointed, flow};
 use super::hunt::{Chosen, Found, looked_at};
 use super::words::Presence;
 use super::{Investigations, OpenId, countdown, text, words};
+use crate::functions::{self, Draft, lines_of};
 use crate::inspector::mono;
 use crate::known::Key;
 use crate::look::{self, Look as _, Palette, button};
@@ -514,7 +516,7 @@ impl Investigations {
             .collect();
         let findings = investigation.entries.iter().rev();
         let findings: Vec<AnyElement> = findings
-            .filter_map(|entry| self.render_finding(entry, cx))
+            .filter_map(|entry| self.render_finding(entry, state, investigation, cx))
             .collect();
         // A test of a request says no more than the request and its steps do.
         let is_request = |entry: &EntryNumber| {
@@ -749,7 +751,59 @@ impl Investigations {
         Some(buttons.into_any_element())
     }
 
-    fn render_finding(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Opens the form for a new function, with a press copied from the recording if there is one.
+    fn make_function(
+        &self,
+        ids: Vec<CanId>,
+        description: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(investigation) = &self.live.read(cx).state().investigation else {
+            return;
+        };
+        let (name, title) = (&investigation.info.name, investigation.info.title.clone());
+        let (name, project, live) = (name.clone(), self.project.clone(), self.live.clone());
+        let from = name.clone();
+        let copied = cx.background_spawn(async move {
+            let recording = SavedInvestigation::read(&project, &from);
+            let recording = recording.map_err(|error| error.to_string())?;
+            let copied: Vec<_> = ids.iter().map(|id| recording.press(*id)).collect();
+            let good = copied.iter().position(Result::is_ok).unwrap_or(0);
+            copied.into_iter().nth(good).expect("there is an id")
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let (steps, about) = match copied.await {
+                Ok(press) => {
+                    let about =
+                        format!("Copied from a press in {title:?}, shortened to fit a button.");
+                    (lines_of(&press.steps), about)
+                }
+                Err(why) => {
+                    let about = format!("Nothing was copied from {title:?}: {why}.");
+                    (String::new(), about)
+                }
+            };
+            let draft = Draft {
+                name: String::new(),
+                description,
+                confidence: Confidence::Likely,
+                evidence: vec![name],
+                steps,
+                about: Some(about),
+            };
+            let _ = cx.update(|window, cx| functions::make(live, draft, window, cx));
+        })
+        .detach();
+    }
+
+    fn render_finding(
+        &self,
+        entry: &Entry,
+        state: &State,
+        investigation: &Investigation,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let What::Finding { text, ids } = &entry.what else {
             return None;
         };
@@ -768,6 +822,22 @@ impl Investigations {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenId(key))))
         });
         let links: Vec<_> = links.collect();
+        // A pad is only on K-CAN, and a practice car says nothing about the real one.
+        let (kcan, text_of) = (
+            ids.iter().filter(|(bus, _)| *bus == Bus::Kcan),
+            text.clone(),
+        );
+        let kcan: Vec<CanId> = kcan.map(|(_, id)| *id).collect();
+        let allowed = state.is_practice() || !investigation.info.practice;
+        let make = (allowed && !kcan.is_empty()).then(|| {
+            button(SharedString::from(format!("make-function-{number}")))
+                .ghost()
+                .label("Make a function…")
+                .tooltip("Let a button on a pad do this")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.make_function(kcan.clone(), text_of.clone(), window, cx);
+                }))
+        });
         Some(
             v_flex()
                 .pb_3()
@@ -782,7 +852,8 @@ impl Investigations {
                         .child(text.clone()),
                 )
                 .when(!links.is_empty(), |this| {
-                    this.child(h_flex().flex_wrap().gap_2().children(links))
+                    let row = h_flex().flex_wrap().gap_2();
+                    this.child(row.children(links).children(make))
                 })
                 .into_any_element(),
         )

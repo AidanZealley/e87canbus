@@ -220,6 +220,19 @@ END
 | `likely` | It was seen on this car. Name the investigation as evidence |
 | `confirmed` | It was repeated on this car and the person agrees |
 
+### Making it something a button can do
+
+A finding about an id on K-CAN has **Make a function…** beside it. The form starts with one short press
+copied from the recording, and says why when there is none to copy. Check it and give it a name. It
+can then be chosen for a button on the Profiles page.
+
+It is `likely` at first: the car was seen doing this, and nobody has yet sent it from a button. Once a
+pad has done it on this car, choose **Edit…** beside it on the Profiles page and mark it `confirmed`.
+The car's own unit keeps sending its message too, so some copies may be ignored.
+
+**Check stability control first** makes the pad send nothing while stability control is intervening.
+Leave it on unless you are sure what the messages do. Some need it, and then it cannot be turned off.
+
 ### Sending
 
 Only a person can allow sending on a bus, on the app's Car page. An agent can send only the exact

@@ -26,12 +26,12 @@ use gpui_kit::{
     actions, canvas, div, fill, point, px, size,
 };
 
+use crate::fields::label;
 use crate::known::{Key, Known, known, reading};
 use crate::live::Live;
 use crate::look::{self, Look as _, button};
 use crate::shell::dot;
 use crate::shortcut;
-pub use editor::label;
 use editor::{Editor, EditorEvent};
 pub use history::History;
 use history::{BARS, bars_heard, changes_over_time};

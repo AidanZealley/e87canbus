@@ -2,6 +2,7 @@
 
 mod bench;
 mod curve;
+mod functions;
 mod investigations;
 mod module;
 mod practice;
@@ -48,6 +49,7 @@ fn project_folder() -> TempDir {
     // Whatever pads are laid out like now, tests start with none.
     let _ = fs::remove_file(copy.path().join("car/profiles.toml"));
     save_a_recording(&copy.path().join("investigations/drive"));
+    save_a_press(&copy.path().join("investigations/dtc"));
     fs::create_dir(copy.path().join("docs")).unwrap();
     fs::write(
         copy.path().join("docs/car.md"),
@@ -65,6 +67,52 @@ fn save_a_recording(folder: &Path) {
     fs::write(folder.join("investigation.toml"), about).unwrap();
     let times = (0..250).map(|n| (1_700_000_000 + n / 50, n % 50 * 20_000));
     let frames = times.map(|(s, us)| format!("({s}.{us:06}) kcan 5F0#01\n"));
+    fs::write(folder.join("frames.log"), frames.collect::<String>()).unwrap();
+}
+
+/// The DTC button, held for a second and said to be what was looked for.
+fn save_a_press(folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    let about = r#"
+frames = 50
+lost = 0
+[info]
+name = "dtc"
+title = "DTC button"
+started_us = 1600000000000000
+ended_us = 1600000005000000
+[[entry]]
+number = 1
+at_us = 1600000002000000
+by = "person"
+type = "marker"
+label = "Held"
+lasted = { until = 1600000003000000 }
+[[entry]]
+number = 2
+at_us = 1600000004000000
+by = "agent"
+type = "test"
+expects = "change"
+of = [1]
+[[entry]]
+number = 3
+at_us = 1600000004500000
+by = "agent"
+type = "finding"
+text = "Bit 0 is the DTC button"
+ids = [["kcan", "0x316"]]
+"#;
+    fs::write(folder.join("investigation.toml"), about).unwrap();
+    let frames = (0..50).map(|n| {
+        let data = if (20..30).contains(&n) {
+            "FDFF"
+        } else {
+            "FCFF"
+        };
+        let (s, us) = (1_600_000_000 + n / 10, n % 10 * 100_000);
+        format!("({s}.{us:06}) kcan 316#{data}\n")
+    });
     fs::write(folder.join("frames.log"), frames.collect::<String>()).unwrap();
 }
 

@@ -7,13 +7,15 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use cancraft_core::can::TimedFrame;
+use cancraft_core::action::Sequence;
+use cancraft_core::can::{CanId, TimedFrame};
 use cancraft_core::candump;
 use serde::Deserialize;
 
 use crate::clock::now_us;
 use crate::investigation::{Investigation, InvestigationInfo};
 use crate::narrow::History;
+use crate::press;
 use crate::project::{ProjectError, load, replace};
 
 const ABOUT: &str = "investigation.toml";
@@ -203,6 +205,13 @@ impl SavedInvestigation {
         })
     }
 
+    /// What a button would have to send to do what was tried here, as [`press::copy`] works it out.
+    pub fn press(&self, id: CanId) -> Result<Sequence, String> {
+        let frames = self.frames(0..=u64::MAX);
+        let frames = frames.map_err(|error| error.to_string())?;
+        press::copy(frames, &self.investigation, id)
+    }
+
     pub fn follow(&self) -> Result<Follower, ProjectError> {
         let path = self.folder.join(FRAMES);
         let file = File::open(&path).map_err(|error| ProjectError::new(&path, error))?;
@@ -296,7 +305,7 @@ fn seek_to(file: &mut (impl BufRead + Seek), from_us: u64) -> io::Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use cancraft_core::can::{Bus, CanId, Frame, Payload};
+    use cancraft_core::can::{Bus, Frame, Payload};
 
     #[test]
     fn frames_that_cannot_be_written_are_counted_as_lost() {
