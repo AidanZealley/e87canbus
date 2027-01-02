@@ -369,6 +369,14 @@ fn quitting_ends_the_open_session(cx: &mut TestAppContext) {
     });
     // This test still holds the engine, as the process does when a Mac quits an app.
     app.cx.quit();
-    let sessions = app.engine.state().borrow().sessions.clone();
-    assert!(sessions[0].ended_us.is_some());
+    // What is on disk is what counts. The engine only shows it once the disk has caught up.
+    let name = app.engine.state().borrow().sessions[0].name.clone();
+    let about = app
+        .folder
+        .path()
+        .join("sessions")
+        .join(name)
+        .join("session.toml");
+    let about: toml::Table = fs::read_to_string(about).unwrap().parse().unwrap();
+    assert!(about["info"].get("ended_us").is_some());
 }

@@ -18,13 +18,13 @@ use e87_core::hub::ToHub;
 use e87_core::module::uds::ModuleAddress;
 use e87_core::module::{Announcement, Definition, Node, Value};
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub(crate) use install::Firmware;
-pub(crate) use line::MaySend;
 use session::{Event, Job, Session};
 use usb::Ports;
 
+use crate::state::State;
 use crate::{CommandError, Reply};
 
 /// Log lines kept for each module.
@@ -181,7 +181,7 @@ pub type Modules = BTreeMap<ModuleAddress, Module>;
 /// The engine's side of every conversation. Each entry in the state has one session here, and
 /// both go together.
 pub(crate) struct Sessions {
-    may_send: MaySend,
+    state: watch::Receiver<Arc<State>>,
     definitions: Arc<[Definition]>,
     firmware: Firmware,
     open: BTreeMap<ModuleAddress, Session>,
@@ -196,9 +196,14 @@ pub(crate) enum Happened {
 }
 
 impl Sessions {
-    pub fn new(definitions: Arc<[Definition]>, firmware: Firmware, may_send: MaySend) -> Self {
+    /// `state` is the engine's own, so that each conversation knows when it may send.
+    pub fn new(
+        definitions: Arc<[Definition]>,
+        firmware: Firmware,
+        state: watch::Receiver<Arc<State>>,
+    ) -> Self {
         Self {
-            may_send,
+            state,
             definitions,
             firmware,
             open: BTreeMap::new(),
@@ -246,8 +251,8 @@ impl Sessions {
         let new = !self.open.contains_key(&address);
         if new {
             announced.filter(|_| Announcement::decode(frame.data.as_slice()).is_some())?;
-            let (may_send, definitions) = (self.may_send.clone(), self.definitions.clone());
-            let session = Session::over_can(node, hub.clone(), may_send, definitions);
+            let (state, definitions) = (self.state.clone(), self.definitions.clone());
+            let session = Session::over_can(node, hub.clone(), state, definitions);
             self.open.insert(address.clone(), session);
         }
         self.open[&address].hear(frame.id, frame.data);

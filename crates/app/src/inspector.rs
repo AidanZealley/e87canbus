@@ -5,6 +5,7 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{App, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div};
 
 use crate::look::{self, Palette};
+use crate::shell::dot;
 
 /// What is being looked at.
 pub fn title(name: impl IntoElement) -> Div {
@@ -45,6 +46,15 @@ pub fn fact(name: &'static str, palette: &Palette) -> Div {
             .text_color(palette.quiet)
             .child(name),
     )
+}
+
+/// What a restart would bring back, where that is not what is in use.
+pub fn saved_as(value: String, palette: &Palette) -> Div {
+    h_flex()
+        .gap_2()
+        .text_color(palette.quiet)
+        .child(dot(palette.quiet))
+        .child(div().min_w_0().child(format!("Saved: {value}")))
 }
 
 pub fn mono(cx: &App) -> Div {

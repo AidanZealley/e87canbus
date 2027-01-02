@@ -71,6 +71,7 @@ pub struct ModulePage {
     edits: BTreeMap<u16, Edit>,
     numbers: BTreeMap<u16, NumberField>,
     tries: Tries,
+    first_read: FirstRead,
     /// The button being looked at, by its setting id.
     chosen: Option<u16>,
     /// The pad is one stop for the Tab key, and the arrows go round it.
@@ -115,12 +116,23 @@ impl Tries {
     }
 }
 
+/// Reading the settings for the first time. The engine keeps them up to date from then on, so they
+/// are only asked for once. Asking again and again would repeat the same refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FirstRead {
+    NotYet,
+    Asked,
+    Failed(String),
+}
+
 /// Whether the module can be asked anything now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reach {
     Ready,
     /// The hub may not send on K-CAN, so neither can we.
     HubOnlyListens,
+    /// Another laptop on the same hub is the one that may.
+    HeldByAnother,
     /// It was here and has gone quiet.
     Quiet,
     /// It has not said what it is, or it is not there.
@@ -130,10 +142,12 @@ enum Reach {
 fn reach(state: &State, address: &ModuleAddress) -> Reach {
     match state.modules.get(address).map(|module| &module.status) {
         Some(ModuleStatus::Online { .. }) => match address {
+            ModuleAddress::Usb(_) => Reach::Ready,
+            ModuleAddress::Can(_) if state.reaches_modules() => Reach::Ready,
             ModuleAddress::Can(_) if state.access(Bus::Kcan) < Access::Modules => {
                 Reach::HubOnlyListens
             }
-            _ => Reach::Ready,
+            ModuleAddress::Can(_) => Reach::HeldByAnother,
         },
         Some(ModuleStatus::Offline { .. }) => Reach::Quiet,
         _ => Reach::Unknown,
@@ -191,6 +205,7 @@ impl ModulePage {
             edits: BTreeMap::new(),
             numbers: BTreeMap::new(),
             tries: Tries::Known { unsaved: false },
+            first_read: FirstRead::NotYet,
             chosen: None,
             pad: cx.focus_handle().tab_stop(true),
             project,
@@ -222,11 +237,28 @@ impl ModulePage {
             // The next board on this port may be another one.
             self.install = None;
         }
+        self.read_once(&state);
         if let Some(definition) = definition(&state, &self.address) {
             self.make_fields(definition, window, cx);
         }
         self.show_numbers(window, cx);
         cx.notify();
+    }
+
+    fn read_once(&mut self, state: &State) {
+        if definition(state, &self.address).is_none() {
+            // Whatever comes back is a new conversation for the engine too.
+            self.first_read = FirstRead::NotYet;
+        } else if self.first_read == FirstRead::NotYet
+            && reach(state, &self.address) == Reach::Ready
+        {
+            self.read_settings();
+        }
+    }
+
+    fn read_settings(&mut self) {
+        self.first_read = FirstRead::Asked;
+        self.ask(ModuleRequest::ReadSettings);
     }
 
     fn ask(&self, request: ModuleRequest) {
@@ -268,6 +300,10 @@ impl ModulePage {
                     };
                     self.follow(window, cx);
                 }
+            }
+            ModuleRequest::ReadSettings => {
+                self.first_read = problem.map_or(FirstRead::Asked, FirstRead::Failed);
+                self.follow(window, cx);
             }
             ModuleRequest::Install { module } => self.install_finished(&module, problem, cx),
             _ => {
@@ -318,8 +354,9 @@ impl ModulePage {
         let replace = move |request: ModuleRequest| {
             let page = page.clone();
             move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                let _ = page.update(cx, |this, cx| {
-                    this.replace_settings(request.clone(), window, cx);
+                let _ = page.update(cx, |this, cx| match this.may_go_silent(&request, cx) {
+                    Some(why) => this.confirm_silence(request.clone(), why, window, cx),
+                    None => this.replace_settings(request.clone(), window, cx),
                 });
             }
         };
@@ -394,6 +431,18 @@ impl ModulePage {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ChooseAccess)));
                 notices.push(notice("only-listening", text.into()).child(choose));
             }
+            Reach::HeldByAnother => {
+                let values = if read {
+                    " These are the last known values."
+                } else {
+                    ""
+                };
+                let text = format!(
+                    "Another computer on this hub is using K-CAN, so nothing can be read or \
+                     changed from here.{values}"
+                );
+                notices.push(notice("held-by-another", text));
+            }
             Reach::Quiet => {
                 let values = if read {
                     " These are its last known values."
@@ -403,11 +452,24 @@ impl ModulePage {
                 let text = format!("{} has gone quiet.{values}", definition.name);
                 notices.push(notice("gone-quiet", text));
             }
-            Reach::Ready if steers_the_car(state, definition) => {
-                let text = "Changing a value here changes how the car steers straight away.";
-                notices.push(notice("steers-the-car", text.into()));
-            }
-            Reach::Ready | Reach::Unknown => {}
+            Reach::Ready => match &self.first_read {
+                FirstRead::Failed(why) if !read => {
+                    let text = format!("The settings could not be read. {why}");
+                    let again = button("read-again")
+                        .label("Try again")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.read_settings();
+                            cx.notify();
+                        }));
+                    notices.push(notice("not-read", text).child(again));
+                }
+                _ if steers_the_car(state, definition) => {
+                    let text = "Changing a value here changes how the car steers straight away.";
+                    notices.push(notice("steers-the-car", text.into()));
+                }
+                _ => {}
+            },
+            Reach::Unknown => {}
         }
         if self.tries == Tries::Gone {
             let text = format!(
@@ -530,14 +592,8 @@ impl Reading {
 /// What to read next, if anything can be.
 fn wanted(state: &State, address: &ModuleAddress) -> Option<ModuleRequest> {
     let definition = definition(state, address)?;
-    if reach(state, address) != Reach::Ready {
-        return None;
-    }
-    // The engine keeps them up to date from then on, and empties them when they must be read again.
-    if state.modules.get(address)?.settings.is_empty() {
-        return Some(ModuleRequest::ReadSettings);
-    }
-    (!definition.readings.is_empty()).then_some(ModuleRequest::ReadReadings)
+    let ready = reach(state, address) == Reach::Ready;
+    (ready && !definition.readings.is_empty()).then_some(ModuleRequest::ReadReadings)
 }
 
 impl Focusable for ModulePage {

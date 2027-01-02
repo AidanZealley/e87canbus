@@ -89,6 +89,9 @@ async fn nothing_is_sent_without_the_right_access() {
     until(&engine, |state| bus(state, Bus::Kcan).unwrap().sent == 1).await;
 
     let second = connected(&address).await;
+    // Sending to modules is on, but not for everyone.
+    assert!(engine.state().borrow().reaches_modules());
+    assert!(!second.state().borrow().reaches_modules());
     let reason = refusal(&second, access(Bus::Kcan, Access::Car)).await;
     assert!(reason.contains("already in use"), "{reason}");
 

@@ -2,7 +2,7 @@
 
 use e87_core::module::uds::ModuleAddress;
 use e87_core::module::{Node, Value};
-use e87_engine::{Module, ModuleRequest};
+use e87_engine::{Module, ModuleRequest, State};
 use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point};
 
 use super::*;
@@ -70,6 +70,7 @@ fn a_typed_value_is_sent_once_it_is_finished(cx: &mut TestAppContext) {
     app.press("enter");
     app.wait("the module to use it", |app| app.brightness() == Some(90.));
     app.wait("the mark in the sidebar", |app| app.shows("unsaved-can:1"));
+    app.wait("the saved value", |app| app.shows("saved-256"));
 
     // A half-typed value that is given up on.
     app.type_brightness("1");
@@ -80,6 +81,7 @@ fn a_typed_value_is_sent_once_it_is_finished(cx: &mut TestAppContext) {
     app.click("revert-module");
     app.wait("the saved value", |app| app.brightness() == Some(64.));
     app.wait("the mark to go", |app| !app.shows("unsaved-can:1"));
+    app.wait("the saved value to go", |app| !app.shows("saved-256"));
 }
 
 #[gpui_kit::test]
@@ -198,6 +200,8 @@ fn a_button_is_pointed_at_something_and_lit(cx: &mut TestAppContext) {
     assert_eq!(button(&app, 6).unwrap().sequence, first.sequence);
     // It commands the car, which the pad may not.
     app.wait("the mark", |app| app.shows("held-back-6"));
+    assert!(app.shows("unsaved-button-6") && !app.shows("unsaved-button-1"));
+    assert!(app.shows("saved-button"));
 
     app.click("Blue");
     app.wait("the colour", |app| {
@@ -236,4 +240,105 @@ fn what_a_module_may_send_is_only_changed_once_confirmed(cx: &mut TestAppContext
     app.press("enter");
     app.let_things_settle();
     assert_eq!(access(&app), Access::Modules);
+}
+
+impl App<'_> {
+    /// Shows the button pad's page as if it had saved this access level, with nothing really there.
+    /// Only a USB cable could bring the simulated one to some of them.
+    fn pretend_saved_access(&mut self, saved_access: Option<Access>) {
+        self.wait("the button pad", |app| app.module(&PAD).is_some());
+        self.allow_sending(Bus::Kcan, Access::Modules);
+        let (address, request) = (PAD, ModuleRequest::ReadSettings);
+        self.run(Command::Module { address, request });
+        let mut state: State = self.engine.state().borrow().as_ref().clone();
+        self.run(Command::Disconnect);
+        self.wait("the hub to go", |app| app.buses().is_empty());
+        let pad = state.modules.get_mut(&PAD).unwrap();
+        pad.saved_access = saved_access;
+        if saved_access.is_none() {
+            pad.settings.clear();
+            pad.saved.clear();
+        }
+        self.live
+            .update(self.cx, |live, cx| live.pretend(state, cx));
+        self.wait("the pretend pad", |app| app.shows("module-can:1"));
+        self.click("module-can:1");
+        self.wait("its page", |app| app.shows("more-module"));
+    }
+
+    fn restart_from_the_menu(&mut self) {
+        self.click("more-module");
+        self.press("down");
+        self.press("down");
+        self.press("enter");
+    }
+}
+
+#[gpui_kit::test]
+fn going_back_to_a_saved_silence_is_warned_about(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.pretend_saved_access(Some(Access::Listen));
+    assert!(app.shows("saved-access"));
+    app.restart_from_the_menu();
+    app.wait("the warning", |app| app.shows("may-go-silent"));
+    // Cancel has the keyboard.
+    app.press("enter");
+    app.wait("it to close", |app| !app.shows("may-go-silent"));
+}
+
+#[gpui_kit::test]
+fn going_back_to_a_level_that_can_be_reached_is_not(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.pretend_saved_access(Some(Access::Modules));
+    assert!(!app.shows("saved-access"));
+    app.restart_from_the_menu();
+    app.let_things_settle();
+    assert!(!app.shows("may-go-silent"));
+}
+
+#[gpui_kit::test]
+fn settings_that_could_not_be_read_are_asked_for_again_by_hand(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.pretend_saved_access(None);
+    // The pad is only pretend, so reading it fails.
+    app.wait("the reason", |app| app.shows("not-read"));
+    app.click("read-again");
+    app.wait("the button to go", |app| !app.shows("read-again"));
+    app.wait("the reason again", |app| app.shows("not-read"));
+}
+
+#[gpui_kit::test]
+fn nothing_is_asked_while_another_laptop_has_kcan(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.wait("the button pad", |app| app.module(&PAD).is_some());
+    let Connection::Connected { address, .. } = app.engine.state().borrow().connection.clone()
+    else {
+        panic!("not connected");
+    };
+    let folder = project_folder();
+    let other = app
+        .runtime
+        .block_on(async { Engine::start(Project::open(folder.path()).unwrap()) });
+    let run = |app: &App, command| app.runtime.block_on(other.run(command)).unwrap();
+    run(&app, Command::Connect { address });
+    app.wait("the other laptop", |_| {
+        let state = other.state().borrow().clone();
+        matches!(state.connection, Connection::Connected { .. })
+    });
+    let (bus, access) = (Bus::Kcan, Access::Modules);
+    run(&app, Command::SetAccess { bus, access });
+    app.wait("the sending warning", |app| app.shows("sending-warning"));
+
+    app.click("module-can:1");
+    app.wait("the reason", |app| app.shows("held-by-another"));
+    app.let_things_settle();
+    assert_eq!(app.engine.state().borrow().refusal, None);
+    assert!(app.module(&PAD).unwrap().settings.is_empty());
+
+    // It is read by itself once this laptop may.
+    let access = Access::Listen;
+    run(&app, Command::SetAccess { bus, access });
+    app.wait_until_silent();
+    app.allow_sending(Bus::Kcan, Access::Modules);
+    app.wait("its settings", |app| app.shows("slider-256"));
 }

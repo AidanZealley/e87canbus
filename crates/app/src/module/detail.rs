@@ -15,8 +15,8 @@ use gpui_kit::{
 
 use super::{ModulePage, Reach, reach};
 use crate::car::{access_label, module_status};
-use crate::inspector::{block, fact, section};
-use crate::known::readable;
+use crate::inspector::{block, fact, saved_as, section};
+use crate::known::{module_name, readable};
 use crate::look::{Look as _, button};
 use crate::shell::dot;
 
@@ -81,7 +81,10 @@ impl ModulePage {
                 };
                 section(title, palette).children(readings)
             }))
-            .children(announced.map(|it| self.render_access(definition, it.access, ready, cx)))
+            .children(announced.map(|it| {
+                let saved = module.and_then(|module| module.saved_access);
+                self.render_access(definition, it.access, saved, ready, cx)
+            }))
     }
 
     pub(super) fn render_about(
@@ -115,11 +118,65 @@ impl ModulePage {
             .child(v_flex().gap_1p5().children(facts))
     }
 
+    /// Why this could leave the module out of reach. Going back to a saved `listen` silences it as
+    /// surely as choosing that.
+    pub(super) fn may_go_silent(&self, request: &ModuleRequest, cx: &App) -> Option<&'static str> {
+        let goes_back = matches!(request, ModuleRequest::Revert | ModuleRequest::Restart);
+        if !goes_back || matches!(self.address, ModuleAddress::Usb(_)) {
+            return None;
+        }
+        let module = self.live.read(cx).state().modules.get(&self.address)?;
+        match module.saved_access {
+            Some(Access::Listen) => Some("It is saved as listen only, so it goes silent at once."),
+            Some(Access::Modules | Access::Car) => None,
+            None => Some(
+                "What it may send once it has gone back is not known, as that has not been read. \
+                 If it is saved as listen only, it goes silent at once.",
+            ),
+        }
+    }
+
+    pub(super) fn confirm_silence(
+        &self,
+        request: ModuleRequest,
+        why: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = module_name(self.live.read(cx).state(), &self.address);
+        let (title, go) = match request {
+            ModuleRequest::Restart => (format!("Restart {name}?"), "Restart"),
+            _ => (format!("Revert {name}?"), "Revert"),
+        };
+        let page = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (page, request) = (page.clone(), request.clone());
+            dialog
+                .title(title.clone())
+                .description(
+                    div()
+                        .id("may-go-silent")
+                        .test_support()
+                        .child(format!("{why} {ONLY_USB}")),
+                )
+                .confirm()
+                .ok_text(go)
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    let _ = page.update(cx, |this, cx| {
+                        this.replace_settings(request.clone(), window, cx);
+                    });
+                    true
+                })
+        });
+    }
+
     /// Kept away from the settings, because it decides what reaches the car.
     fn render_access(
         &self,
         definition: &Definition,
         current: Access,
+        saved: Option<Access>,
         ready: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -151,6 +208,11 @@ impl ModulePage {
                         }),
                 ),
             )
+            .children(saved.filter(|it| *it != current).map(|it| {
+                saved_as(access_label(it).to_owned(), palette)
+                    .id("saved-access")
+                    .test_support()
+            }))
             .child(
                 div()
                     .text_color(palette.quiet)
@@ -158,6 +220,8 @@ impl ModulePage {
             )
     }
 }
+
+const ONLY_USB: &str = "K-CAN cannot reach it after that, and only a USB cable can change it back.";
 
 fn confirm(
     page: WeakEntity<ModulePage>,
@@ -215,7 +279,7 @@ fn confirm(
 }
 
 /// `13.8 V`. Long times are in hours and minutes.
-fn says(kind: &Kind, value: &Value) -> String {
+pub(super) fn says(kind: &Kind, value: &Value) -> String {
     match (kind, value) {
         (Kind::Number { unit, .. }, Value::Number(seconds)) if unit == "s" && *seconds >= 60. => {
             let minutes = (*seconds / 60.) as u64;

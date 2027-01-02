@@ -14,6 +14,8 @@ use crate::session::{Session, SessionInfo};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub connection: Connection,
+    /// What this engine calls itself to the hub, as [`BusStatus::held_by`] would show it.
+    pub client: String,
     /// The hub's most recent refusal, until the next command succeeds in reaching it.
     pub refusal: Option<String>,
     /// Modules heard since connecting, whether or not they are still there, and USB boards that
@@ -166,6 +168,14 @@ impl State {
     /// What the hub currently allows on a bus.
     pub fn access(&self, bus: Bus) -> Access {
         self.bus(bus).map_or(Access::Listen, |status| status.access)
+    }
+
+    /// Whether this engine is the one that may send to our modules on K-CAN, as the hub last said.
+    /// [`Self::access`] is the same whoever holds the bus.
+    pub fn reaches_modules(&self) -> bool {
+        self.bus(Bus::Kcan).is_some_and(|bus| {
+            bus.access >= Access::Modules && bus.held_by.as_ref() == Some(&self.client)
+        })
     }
 
     /// What the hub last said about a bus. `None` while there is no hub.
