@@ -8,6 +8,7 @@ use cancraft_engine::{Command, Connection, Module};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -26,7 +27,7 @@ use crate::problems::{frames, grouped};
 
 impl Shell {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let bench = is_bench(self.live.read(cx).state());
+        let bench = is_bench(self.shared.live.read(cx).state());
         v_flex()
             .flex_none()
             .w(look::SIDEBAR)
@@ -85,6 +86,7 @@ impl Shell {
     ) -> impl IntoElement + use<> {
         let palette = cx.palette();
         let here = *self.tabs.place() == place;
+        let ways = Self::ways_to_open(place.clone(), cx);
         Button::new(name)
             .ghost()
             .w_full()
@@ -98,11 +100,12 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go(place.clone(), window, cx);
             }))
+            .context_menu(ways)
     }
 
     /// Every module that could be on K-CAN, and every board plugged into this computer.
     pub(super) fn modules_listed(&self, cx: &App) -> Vec<ModuleAddress> {
-        let state = self.live.read(cx).state();
+        let state = self.shared.live.read(cx).state();
         let on_usb = state.modules.keys();
         let on_usb = on_usb.filter(|address| matches!(address, ModuleAddress::Usb(_)));
         modules(state)
@@ -114,7 +117,7 @@ impl Shell {
 
     fn render_modules(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
         let palette = cx.palette();
-        let state = self.live.read(cx).state().clone();
+        let state = self.shared.live.read(cx).state().clone();
         let listed = self.modules_listed(cx).into_iter();
         listed
             .map(|address| {
@@ -135,6 +138,7 @@ impl Shell {
                     (false, false) => palette.faint,
                 };
                 let id = SharedString::from(format!("module-{address}"));
+                let ways = Self::ways_to_open(place.clone(), cx);
                 Button::new(id)
                     .ghost()
                     .w_full()
@@ -161,6 +165,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.go(place.clone(), window, cx);
                     }))
+                    .context_menu(ways)
             })
             .collect()
     }
@@ -169,7 +174,7 @@ impl Shell {
     /// every board's port.
     fn render_usb(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = cx.palette();
-        let on = self.live.read(cx).state().usb;
+        let on = self.shared.live.read(cx).state().usb;
         let (name, about) = match on {
             false => (
                 "Look for USB boards",
@@ -190,7 +195,7 @@ impl Shell {
             .tooltip(about)
             .child(named(Icon::new(IconName::Usb).small(), name.into()))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.live.update(cx, |live, cx| {
+                this.shared.live.update(cx, |live, cx| {
                     live.attempt(Command::UseUsb { on: !on }, window, cx);
                 });
             }))
@@ -306,7 +311,7 @@ impl Shell {
     /// of another.
     fn render_hub(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = cx.palette();
-        let (name, about, colour) = match &self.live.read(cx).state().connection {
+        let (name, about, colour) = match &self.shared.live.read(cx).state().connection {
             Connection::Disconnected => (
                 "Not connected".into(),
                 "No hub chosen".into(),
@@ -339,7 +344,7 @@ impl Shell {
 
     fn render_flow(&self, bus: Bus, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let palette = cx.palette();
-        let live = self.live.read(cx);
+        let live = self.shared.live.read(cx);
         let status = live::status(live.state(), bus)?;
         let rate = grouped(live.rate(bus).round() as u64);
         Some(

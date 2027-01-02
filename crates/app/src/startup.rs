@@ -19,7 +19,7 @@ use tokio::runtime::Handle;
 
 use crate::live::{Live, sentence};
 use crate::preferences::Preferences;
-use crate::shell::Shell;
+use crate::shell::{Place, Shared, Shell};
 
 /// Everything in the window.
 pub struct Startup {
@@ -92,7 +92,8 @@ impl Startup {
                     live.attempt(Command::Connect { address }, window, cx);
                 });
                 let runtime = self.runtime.clone();
-                let shell = cx.new(|cx| Shell::new(live, runtime, folder, preferences, window, cx));
+                let shared = Shared::start(live, runtime, folder, preferences, cx);
+                let shell = cx.new(|cx| Shell::new(shared, Place::Car, window, cx));
                 self.stage = Stage::Running(shell);
             }
         }

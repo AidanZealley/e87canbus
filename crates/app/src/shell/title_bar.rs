@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -105,7 +105,7 @@ impl Shell {
         let palette = cx.palette();
         let active = index == self.tabs.active();
         let title = self.title(place, cx);
-        let recording = self.live.read(cx).state().investigation.is_some();
+        let recording = self.shared.live.read(cx).state().investigation.is_some();
         let mark = match place {
             Place::Investigations if recording => dot(palette.warning).into_any_element(),
             _ => Icon::new(icon(place)).small().into_any_element(),
@@ -116,7 +116,28 @@ impl Shell {
             cx.stop_propagation();
             this.change_tabs(|tabs| tabs.close(index), window, cx);
         });
+        let (shell, moves) = (cx.entity().downgrade(), place.clone());
+        let menu =
+            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                let (moving, closing, moves) = (shell.clone(), shell.clone(), moves.clone());
+                let name = match many {
+                    true => "Move to new window",
+                    // It has nothing else to show, so it keeps this too.
+                    false => "Open in new window",
+                };
+                menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                    let _ = moving.update(cx, |this, cx| this.move_out(moves.clone(), window, cx));
+                }))
+                .item(PopupMenuItem::new("Close tab").disabled(!many).on_click(
+                    move |_, window, cx| {
+                        let _ = closing.update(cx, |this, cx| {
+                            this.change_tabs(|tabs| tabs.close(index), window, cx);
+                        });
+                    },
+                ))
+            };
         div()
+            .id(("tab-around", index))
             .group(group.clone())
             .relative()
             .flex_shrink(1.)
@@ -171,12 +192,13 @@ impl Shell {
                         ),
                 )
             })
+            .context_menu(menu)
     }
 
     /// A tab can hold any page.
     fn render_new_tab(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.entity().downgrade();
-        let bench = is_bench(self.live.read(cx).state()).then_some(Place::Bench);
+        let bench = is_bench(self.shared.live.read(cx).state()).then_some(Place::Bench);
         let places = [Place::Car, Place::Traffic, Place::Investigations];
         let places = places.into_iter().chain(bench).chain([self.docs(cx)]);
         let modules = self.modules_listed(cx).into_iter().map(Place::Module);

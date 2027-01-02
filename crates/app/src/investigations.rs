@@ -25,7 +25,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, rems,
 };
 
-use hunt::{Arrived, Hunt};
+use hunt::Arrived;
+pub use hunt::Hunt;
 
 use crate::bench::is_bench;
 use crate::known::Key;
@@ -68,6 +69,7 @@ impl Investigations {
     pub fn new(
         live: Entity<Live>,
         marking: Entity<Marking>,
+        hunt: Entity<Hunt>,
         project: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -78,7 +80,6 @@ impl Investigations {
         let title = input("Name, such as DTC button");
         let goal = input("What you want to find out");
         let said = input("Write to the agent");
-        let hunt = Hunt::follow(&live, project.clone(), cx);
         let typed =
             |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<_>| {
                 if matches!(event, InputEvent::Change) {

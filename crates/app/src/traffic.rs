@@ -32,7 +32,8 @@ use crate::look::{self, Look as _, button};
 use crate::shell::dot;
 use crate::shortcut;
 use editor::{Editor, EditorEvent, label};
-use history::{BARS, History, bars_heard, changes_over_time};
+pub use history::History;
+use history::{BARS, bars_heard, changes_over_time};
 use rows::{Filter, Listed, Rows, Sort};
 
 actions!(traffic, [Pause, Find, IgnoreBusy]);
@@ -73,8 +74,12 @@ impl Focusable for Traffic {
 }
 
 impl Traffic {
-    pub fn new(live: Entity<Live>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let history = History::follow(&live, cx);
+    pub fn new(
+        live: Entity<Live>,
+        history: Entity<History>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let table = Table {
             rows: Rows::new(live.read(cx).state().clone()),
             history: history.clone(),
