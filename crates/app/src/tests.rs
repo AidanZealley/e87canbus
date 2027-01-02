@@ -453,3 +453,9 @@ fn quitting_waits_for_the_investigation_to_be_ended(cx: &mut TestAppContext) {
     let about: toml::Table = about.unwrap().parse().unwrap();
     assert!(about["info"].get("ended_us").is_some());
 }
+
+#[test]
+#[ignore = "temporary"]
+fn temporary_ports() {
+    cancraft_engine::temporary_ports();
+}

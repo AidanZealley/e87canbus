@@ -263,3 +263,21 @@ async fn ask(
         })
     })
 }
+
+/// Temporary: lists ports from many threads at once.
+#[doc(hidden)]
+pub fn temporary_ports() {
+    let threads: Vec<_> = (0..16)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..300 {
+                    let _ = tokio_serial::available_ports();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    println!("ports: {:?}", tokio_serial::available_ports());
+}
