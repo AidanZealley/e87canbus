@@ -197,12 +197,15 @@ fn a_button_is_pointed_at_something_and_lit(cx: &mut TestAppContext) {
     app.press("down");
     app.press("enter");
     app.wait("the button to do it", |app| button(app, 6).is_some());
-    let first = app.engine.state().borrow().actions[0].clone();
+    let first = app.engine.state().borrow().actions.actions[0]
+        .action
+        .clone();
     assert_eq!(button(&app, 6).unwrap().sequence, first.sequence);
     // It commands the car, which the pad may not.
     app.wait("the mark", |app| app.shows("held-back-6"));
     assert!(app.shows("unsaved-button-6") && !app.shows("unsaved-button-1"));
     assert!(app.shows("saved-button"));
+    assert!(app.shows("how-sure"));
 
     app.click("Blue");
     app.wait("the colour", |app| {

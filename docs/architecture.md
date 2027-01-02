@@ -22,7 +22,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 |---|---|---|
 | A module's settings | The module | The app reads them, edits a draft and writes it back. None are saved on the laptop |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
-| Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
+| Live traffic, known messages, what buttons can do, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | The countdown under way | The engine | Only which request and when it began. What to do now follows from that and the clock, so every window agrees |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
@@ -41,12 +41,13 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 4. A hub wired into the car never imitates the car's own units, by repeating frames or playing a
    recording.
 5. Steering assistance is off unless road speed is current and plausible.
-6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
+6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell. Nothing
+   that may weaken DSC is saved as a function or put on a pad without that check.
 7. Lost frames are counted and shown, never hidden.
 8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
    investigation, and only while access allows them. The engine enforces this.
 9. What is found in a practice car is never saved among what is known about the real one, and its
-   recordings say what they are.
+   recordings say what they are. They are not accepted as evidence about the real one either.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
@@ -128,6 +129,20 @@ The app's Bench page is how a person repeats frames. Only one of them speaks for
 A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
 recording ends every repeat of the car's ids, and none can start until it is over. Our modules' own
 ids are never played, so those can still be repeated.
+
+## What buttons do
+
+The pad stores the frames themselves, so a new function is a setting and never new firmware.
+`car/actions.toml` lists what a button can make the car do. The code calls these actions, and the app
+calls them functions. Each says where it came from and how sure we are that it works from a button,
+in the same three steps as a known message. Our own modules' commands come from `modules/*.toml`.
+
+`Sequence::validate` in `crates/core/src/action.rs` decides what a button may be given. Saving a
+function and writing to a pad both pass through it, so it is the one place that keeps rule 6. It
+errs towards needing the check: the DSC mode request, the DTC button and every diagnostic request need
+it, except for those known to be harmless. Something a pad already has can always be read and shown.
+
+Only a person changes what buttons can do.
 
 ## Module ids on K-CAN
 

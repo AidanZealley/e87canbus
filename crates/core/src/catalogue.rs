@@ -1,5 +1,7 @@
 //! What is known about the car: its messages, its control units and the actions built on them.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, ButtonError};
@@ -202,12 +204,24 @@ impl Units {
     }
 }
 
-/// `car/actions.toml`: things a button can make the car do.
+/// `car/actions.toml`: things a button can make the car do, called functions in the app. Edited
+/// there, so it holds its own evidence, as [`Messages`] does.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Actions {
     #[serde(default, rename = "action")]
-    pub actions: Vec<Action>,
+    pub actions: Vec<CarAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CarAction {
+    /// About what it does when a button sends it, and not about what the car itself was seen to do.
+    pub confidence: Confidence,
+    /// Links and investigation names that support this entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    #[serde(flatten)]
+    pub action: Action,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -216,18 +230,79 @@ pub enum ActionsError {
     Toml(#[from] toml::de::Error),
     #[error("{0}: {1}")]
     Action(String, ButtonError),
+    #[error("{0:?} is not a key: use lower-case letters, digits and hyphens")]
+    Key(String),
+    #[error("there are two actions called {0:?}")]
+    Twice(String),
+    #[error("an action needs a name")]
+    NoName,
 }
 
 impl Actions {
     pub fn parse(text: &str) -> Result<Self, ActionsError> {
         let actions: Self = toml::from_str(text)?;
+        let mut keys = BTreeSet::new();
         for action in &actions.actions {
-            action
-                .sequence
-                .validate()
-                .map_err(|error| ActionsError::Action(action.key.clone(), error))?;
+            action.validate()?;
+            if !keys.insert(action.key()) {
+                return Err(ActionsError::Twice(action.key().into()));
+            }
         }
         Ok(actions)
+    }
+
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        toml::to_string_pretty(self)
+    }
+
+    pub fn get(&self, key: &str) -> Option<&CarAction> {
+        self.actions.iter().find(|it| it.key() == key)
+    }
+
+    /// Adds the action, or replaces the one with the same key where it is.
+    pub fn upsert(&mut self, action: CarAction) {
+        match self.actions.iter_mut().find(|it| it.key() == action.key()) {
+            Some(same) => *same = action,
+            None => self.actions.push(action),
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        self.actions.retain(|it| it.key() != key);
+    }
+
+    /// A key for something new of this name, which nothing else has.
+    pub fn free_key(&self, name: &str) -> String {
+        let words = name.split(|c: char| !c.is_ascii_alphanumeric());
+        let words: Vec<_> = words.filter(|it| !it.is_empty()).collect();
+        let first = match words.as_slice() {
+            [] => "function".into(),
+            words => words.join("-").to_ascii_lowercase(),
+        };
+        let others = (2..).map(|number| format!("{first}-{number}"));
+        let mut keys = std::iter::once(first.clone()).chain(others);
+        keys.find(|key| self.get(key).is_none())
+            .expect("there is always another number")
+    }
+}
+
+impl CarAction {
+    pub fn key(&self) -> &str {
+        &self.action.key
+    }
+
+    pub fn validate(&self) -> Result<(), ActionsError> {
+        let key = self.key();
+        // A module's own have a dot in them.
+        let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        if key.is_empty() || !key.chars().all(allowed) {
+            return Err(ActionsError::Key(key.into()));
+        }
+        if self.action.name.trim().is_empty() {
+            return Err(ActionsError::NoName);
+        }
+        let sequence = self.action.sequence.validate();
+        sequence.map_err(|error| ActionsError::Action(key.into(), error))
     }
 }
 

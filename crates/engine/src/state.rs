@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cancraft_core::action::Action;
 use cancraft_core::can::{Access, Bus, CanId, TimedFrame};
-use cancraft_core::catalogue::{Messages, Units};
+use cancraft_core::catalogue::{Actions, Messages, Units};
 use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
 use cancraft_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize, Serializer};
@@ -29,8 +29,9 @@ pub struct State {
     /// as nothing and is forgotten when it is left.
     pub messages: Messages,
     pub units: Units,
-    /// Everything a button can be pointed at, including other modules' commands.
-    pub actions: Vec<Action>,
+    /// What a button can make the car do. A practice car has its own, like `messages`.
+    /// [`Self::button_actions`] adds what it can make our modules do.
+    pub actions: Actions,
     pub definitions: Vec<Definition>,
     /// Whether someone at the app can see and answer requests.
     pub attended: bool,
@@ -245,6 +246,13 @@ impl State {
             Connection::Connected { buses, .. } => buses.iter().find(|status| status.bus == bus),
             _ => None,
         }
+    }
+
+    /// Everything a button can be pointed at: the car's first, and then our modules' commands.
+    pub fn button_actions(&self) -> impl Iterator<Item = Action> {
+        let car = self.actions.actions.iter().map(|it| it.action.clone());
+        let modules = self.definitions.iter();
+        car.chain(modules.flat_map(Definition::button_actions))
     }
 
     pub fn definition(&self, module: &Announcement) -> Option<&Definition> {

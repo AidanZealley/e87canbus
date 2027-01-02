@@ -3,6 +3,7 @@
 mod bench;
 mod car;
 mod docs;
+mod functions;
 mod hub_dialog;
 mod inspector;
 mod investigations;

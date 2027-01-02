@@ -2,7 +2,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use cancraft_core::action::Action;
 use cancraft_core::catalogue::{Actions, Messages, Units};
 use cancraft_core::module::Definition;
 use thiserror::Error;
@@ -18,7 +17,7 @@ pub struct Project {
     pub(crate) claim: Claim,
     pub(crate) messages: Messages,
     pub(crate) units: Units,
-    pub(crate) actions: Vec<Action>,
+    pub(crate) actions: Actions,
     pub(crate) definitions: Vec<Definition>,
 }
 
@@ -44,9 +43,8 @@ impl Project {
         let claim = claim(&root.join("investigations"))?;
         let messages = load(&root.join("car/messages.toml"), Messages::parse)?;
         let units = load(&root.join("car/units.toml"), Units::parse)?;
-        let mut actions = load(&root.join("car/actions.toml"), Actions::parse)?.actions;
+        let actions = load(&root.join("car/actions.toml"), Actions::parse)?;
         let definitions = load_definitions(&root.join("modules"))?;
-        actions.extend(definitions.iter().flat_map(Definition::button_actions));
         Ok(Self {
             root,
             claim,
@@ -83,14 +81,21 @@ impl Project {
     }
 
     pub(crate) fn save_messages(&mut self, messages: Messages) -> Result<(), ProjectError> {
-        let path = self.root.join("car/messages.toml");
-        let text = messages
-            .to_toml()
-            .map_err(|error| ProjectError::new(&path, error))?;
-        replace(&path, &text).map_err(|error| ProjectError::new(&path, error))?;
+        save(&self.root.join("car/messages.toml"), messages.to_toml())?;
         self.messages = messages;
         Ok(())
     }
+
+    pub(crate) fn save_actions(&mut self, actions: Actions) -> Result<(), ProjectError> {
+        save(&self.root.join("car/actions.toml"), actions.to_toml())?;
+        self.actions = actions;
+        Ok(())
+    }
+}
+
+fn save(path: &Path, text: Result<String, impl ToString>) -> Result<(), ProjectError> {
+    let text = text.map_err(|error| ProjectError::new(path, error))?;
+    replace(path, &text).map_err(|error| ProjectError::new(path, error))
 }
 
 fn claim(investigations: &Path) -> Result<Claim, ProjectError> {
