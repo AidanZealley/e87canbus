@@ -28,7 +28,7 @@ use super::flow::{self, FEW, Labels, Pointed, flow};
 use super::hunt::{Chosen, Found, looked_at};
 use super::words::Presence;
 use super::{Investigations, OpenId, countdown, text, words};
-use crate::functions::{self, Draft, lines_of};
+use crate::functions::{self, Draft, lines_of, render_proposed};
 use crate::inspector::mono;
 use crate::known::Key;
 use crate::look::{self, Look as _, Palette, button};
@@ -559,6 +559,7 @@ impl Investigations {
         let What::Ask {
             text,
             frames: asked,
+            action,
             countdown,
             ..
         } = &entry.what
@@ -569,10 +570,11 @@ impl Investigations {
         let number = entry.number;
         let id = |part: &str| SharedString::from(format!("{part}-{number}"));
         let permission = !asked.is_empty();
-        let (yes, no) = if permission {
-            ("Allow", "Refuse")
-        } else {
-            ("Done", "Could not")
+        let to_do = entry.what.is_to_do();
+        let (yes, no) = match action {
+            Some(_) => ("Save", "Do not save"),
+            None if permission => ("Allow", "Refuse"),
+            None => ("Done", "Could not"),
         };
         let tries = investigation.tries_at(number).count();
         let test = investigation.test_of(number);
@@ -618,6 +620,7 @@ impl Investigations {
             )
             .children(why)
             .children(frames)
+            .children(action.as_ref().map(|it| render_proposed(it, cx)))
             .when(permission, |this| {
                 this.child(div().text_color(palette.quiet).child(
                     "Allowing lets the agent send exactly this until the investigation ends, and \
@@ -626,7 +629,7 @@ impl Investigations {
                 .children(words::why_not_sent(state, asked).map(|why| div().child(why)))
             })
             .children(plan)
-            .when(!permission && !nothing_to_mark && led.is_none(), |this| {
+            .when(to_do && !nothing_to_mark && led.is_none(), |this| {
                 this.child(
                     h_flex()
                         .gap_2()

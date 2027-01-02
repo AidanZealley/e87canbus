@@ -1,6 +1,7 @@
 //! One sitting with the car: what was tried, when, and what was learned.
 
 use cancraft_core::can::{Bus, CanId, Frame};
+use cancraft_core::catalogue::CarAction;
 use cancraft_core::hub::RepeatingFrame;
 use serde::{Deserialize, Serialize};
 
@@ -125,6 +126,9 @@ pub enum What {
         /// When present, the question is whether the agent may send these. Yes approves them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         frames: Vec<Frame>,
+        /// When present, the question is whether a button may be given this. Yes saves it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<Box<CarAction>>,
         /// How the app can lead the person through it, instead of them marking it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         countdown: Option<Countdown>,
@@ -356,6 +360,18 @@ impl Investigation {
         }
     }
 
+    /// What a request that is waiting would let a button do.
+    pub(crate) fn proposed(&self, request: EntryNumber) -> Option<&CarAction> {
+        match &self.entry(request)?.what {
+            What::Ask {
+                action,
+                answer: None,
+                ..
+            } => action.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Marks every try of a countdown that ran to its end, and answers its request.
     pub(crate) fn finish(&mut self, counting: Counting) -> Result<(), String> {
         let Counting { ask, started_us } = counting;
@@ -392,6 +408,7 @@ impl Investigation {
             Some(What::Ask {
                 text,
                 frames,
+                action: None,
                 countdown,
                 answer: Some(answer),
             }) if frames.is_empty() => {
@@ -403,6 +420,7 @@ impl Investigation {
                 What::Ask {
                     text: text.clone(),
                     frames: Vec::new(),
+                    action: None,
                     countdown: countdown.clone(),
                     answer: None,
                 }
@@ -430,7 +448,7 @@ impl Investigation {
         for &number in &of {
             match self.entry(number).map(|entry| &entry.what) {
                 Some(What::Marker { .. }) => {}
-                Some(What::Ask { frames, .. }) if frames.is_empty() => {}
+                Some(what) if what.is_to_do() => {}
                 _ => return Err(format!("entry {number} is not something that was tried")),
             }
             if expects == Expects::Follow && self.led_by(number).is_none() {
@@ -553,6 +571,13 @@ impl Investigation {
     fn what_mut(&mut self, number: EntryNumber) -> Option<&mut What> {
         let entry = self.entries.get_mut(index(number)?)?;
         Some(&mut entry.what)
+    }
+}
+
+impl What {
+    /// Whether it asks for something to be done in the car, and not only for a decision.
+    pub fn is_to_do(&self) -> bool {
+        matches!(self, Self::Ask { frames, action: None, .. } if frames.is_empty())
     }
 }
 

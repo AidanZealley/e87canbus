@@ -173,6 +173,11 @@ pub enum Command {
         #[serde(default)]
         countdown: Option<Countdown>,
     },
+    /// Ask the person whether a button may be given this, which is how an agent adds a function.
+    Propose {
+        text: String,
+        action: CarAction,
+    },
     /// Begin a request's countdown. At its end every try is marked and the request is answered.
     /// Only for people.
     StartCountdown {
@@ -191,7 +196,8 @@ pub enum Command {
         of: Vec<EntryNumber>,
         why: String,
     },
-    /// Answer an `Ask`. Saying yes to its frames approves them. Only for people.
+    /// Answer an `Ask`. Saying yes to its frames approves them, and to a proposal saves it. Only for
+    /// people.
     Answer {
         entry: EntryNumber,
         yes: bool,

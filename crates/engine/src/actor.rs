@@ -3,8 +3,9 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cancraft_core::action::WHILE_STABILITY_CONTROL_WORKS;
 use cancraft_core::can::{Access, Frame, TimedFrame};
-use cancraft_core::catalogue::{Actions, ActionsError, Messages};
+use cancraft_core::catalogue::{Actions, ActionsError, CarAction, Confidence, Messages};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::module::{Value, is_module_id};
@@ -202,12 +203,7 @@ impl Actor {
             Command::RemoveMessage { bus, id } => {
                 self.edit_messages(|messages| messages.remove(bus, id))
             }
-            Command::SaveAction { action } => {
-                let refuse = |error: ActionsError| CommandError::Failed(error.to_string());
-                action.validate().map_err(refuse)?;
-                self.check_evidence(&action.evidence)?;
-                self.edit_actions(|actions| actions.upsert(action))
-            }
+            Command::SaveAction { action } => self.save_action(action),
             Command::RemoveAction { key } => {
                 let using = self.state.borrow().profiles.using(&key).join(", ");
                 if !using.is_empty() {
@@ -316,6 +312,7 @@ impl Actor {
                 let ask = What::Ask {
                     text,
                     frames,
+                    action: None,
                     countdown,
                     answer: None,
                 };
@@ -330,6 +327,17 @@ impl Actor {
                     Ok(Done::Added(of))
                 })
             }
+            Command::Propose { text, action } => {
+                self.check_proposal(&action)?;
+                let ask = What::Ask {
+                    text,
+                    frames: Vec::new(),
+                    action: Some(Box::new(action)),
+                    countdown: None,
+                    answer: None,
+                };
+                self.add_entry(at_us, by, ask)
+            }
             Command::StartCountdown { entry } => self.start_countdown(entry, at_us),
             Command::StopCountdown => {
                 self.change(|state| state.counting = None);
@@ -342,10 +350,19 @@ impl Actor {
                 let number = investigation.test(at_us, by, expects, of, why)?;
                 Ok(Done::Added(number))
             }),
-            Command::Answer { entry, yes, text } => self.in_investigation(|investigation| {
-                investigation.answer(entry, Answer { at_us, yes, text })?;
-                Ok(Done::Done)
-            }),
+            Command::Answer { entry, yes, text } => {
+                let open = self.recording.as_ref().map(Recording::investigation);
+                let proposed = open.and_then(|it| it.proposed(entry)).filter(|_| yes);
+                // Saved first, so that one that cannot be is still waiting to be answered.
+                if let Some(action) = proposed.cloned() {
+                    self.check_is_new(&action)?;
+                    self.save_action(action)?;
+                }
+                self.in_investigation(|investigation| {
+                    investigation.answer(entry, Answer { at_us, yes, text })?;
+                    Ok(Done::Done)
+                })
+            }
             Command::Approve { frames } => {
                 check_sendable(&frames)?;
                 self.while_recording(|investigation| {
@@ -466,6 +483,7 @@ impl Actor {
             | Command::Note { .. }
             | Command::Finding { .. }
             | Command::Ask { .. }
+            | Command::Propose { .. }
             | Command::StopCountdown
             | Command::Test { .. }
             | Command::Highlight { .. } => return Ok(()),
@@ -850,6 +868,48 @@ impl Actor {
         }
         self.change(|state| state.messages = messages);
         Ok(Done::Done)
+    }
+
+    fn save_action(&mut self, action: CarAction) -> Result<Done, CommandError> {
+        let refuse = |error: ActionsError| CommandError::Failed(error.to_string());
+        action.validate().map_err(refuse)?;
+        self.check_evidence(&action.evidence)?;
+        self.edit_actions(|actions| actions.upsert(action))
+    }
+
+    /// Refuses at once what could not be saved later, or what is not an agent's to decide.
+    fn check_proposal(&self, action: &CarAction) -> Result<(), CommandError> {
+        let refuse = |reason: String| Err(CommandError::Failed(reason));
+        if let Err(error) = action.validate() {
+            return refuse(error.to_string());
+        }
+        if action.confidence == Confidence::Confirmed {
+            return refuse("only a person can say that it works from a button".into());
+        }
+        if action.action.sequence.blocked_when != Some(WHILE_STABILITY_CONTROL_WORKS) {
+            return refuse(
+                "it has to check stability control first, which only a person can leave out".into(),
+            );
+        }
+        self.check_is_new(action)?;
+        self.check_evidence(&action.evidence)?;
+        self.is_about_the_car()?;
+        match self.state.borrow().attended {
+            true => Ok(()),
+            false => Err(CommandError::NoOneThere),
+        }
+    }
+
+    /// A proposal never replaces what a button can already do.
+    fn check_is_new(&self, action: &CarAction) -> Result<(), CommandError> {
+        match self.state.borrow().actions.get(action.key()) {
+            Some(other) if other != action => Err(CommandError::Failed(format!(
+                "{:?} is already the key of {:?}",
+                action.key(),
+                other.action.name
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// Saves first, and apart from a practice car's, as for messages.

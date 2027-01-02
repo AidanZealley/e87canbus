@@ -35,6 +35,8 @@ How to find what a button does:
   cancraft highlight kcan:0x316                   show the person which one you mean
   cancraft finding \"Bit 0 of byte 0 is the DTC button\" --id kcan:0x316
   cancraft message save < message.toml            add it to the known messages
+  cancraft function copy kcan:0x316 > dtc.toml    what a button on a pad would send to do the same
+  cancraft function propose \"Press DTC from the pad\" < dtc.toml
   cancraft end
 
 Something that turns or moves, such as the steering wheel, is found by what follows it:
@@ -238,6 +240,11 @@ pub enum Action {
         #[command(subcommand)]
         action: MessageAction,
     },
+    /// List what buttons on a pad can do, or propose something new.
+    Function {
+        #[command(subcommand)]
+        action: FunctionAction,
+    },
 
     /// Send approved frames once.
     Send {
@@ -302,6 +309,30 @@ pub enum MessageAction {
     Save,
     Remove {
         id: IdArg,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum FunctionAction {
+    List,
+    /// Copy a short press from a recording, in the form that `propose` reads. Only from K-CAN, as a
+    /// pad is on no other bus.
+    Copy {
+        id: IdArg,
+        /// What the button would do. What the id is called by default.
+        #[arg(long)]
+        name: Option<String>,
+        /// The latest by default.
+        #[arg(long)]
+        investigation: Option<String>,
+    },
+    /// Read one [[action]] table in TOML from stdin, and ask the person whether to save it. Returns
+    /// when they answer.
+    Propose {
+        /// Why, for them to decide on.
+        text: String,
+        #[arg(long, default_value_t = PATIENCE)]
+        timeout: u64,
     },
 }
 

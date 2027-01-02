@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
-use cancraft_core::catalogue::{ByteOrder, Message, Messages};
+use cancraft_core::catalogue::{Actions, ByteOrder, Message, Messages};
 use cancraft_engine::compare::{Change, Comparison, Step, Try};
 use cancraft_engine::narrow::{self, Expects, Narrowing};
 use cancraft_engine::{
@@ -178,6 +178,13 @@ pub fn messages(messages: &Messages) {
     }
 }
 
+pub fn functions(actions: &Actions) {
+    for it in &actions.actions {
+        let confidence = format!("{:?}", it.confidence).to_lowercase();
+        println!("{} {confidence} {:?}", it.key(), it.action.name);
+    }
+}
+
 pub fn investigations(investigations: &[InvestigationInfo], as_json: bool) -> anyhow::Result<()> {
     if as_json {
         return json(&investigations);
@@ -256,10 +263,15 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
         What::Ask {
             text,
             frames,
+            action,
             countdown,
             answer,
         } => {
             let countdown = countdown.as_ref().map(led).unwrap_or_default();
+            let action = action
+                .as_ref()
+                .map(|it| format!(" (may a button do {:?}?)", it.action.name));
+            let action = action.unwrap_or_default();
             let frames: String = frames
                 .iter()
                 .map(|it| format!(" {}:{}#{}", it.bus, it.id, it.data))
@@ -271,7 +283,10 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
                     format!("{yes} {}", answer.text)
                 }
             };
-            format!("asked: {text}{countdown}{frames} -> {}", answer.trim_end())
+            format!(
+                "asked: {text}{countdown}{frames}{action} -> {}",
+                answer.trim_end()
+            )
         }
     };
     let at = when(entry.at_us, investigation);

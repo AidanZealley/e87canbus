@@ -230,6 +230,15 @@ It is `likely` at first: the car was seen doing this, and nobody has yet sent it
 pad has done it on this car, choose **Edit…** beside it on the Profiles page and mark it `confirmed`.
 The car's own unit keeps sending its message too, so some copies may be ignored.
 
+An agent does the same by proposing it. The person sees what would be sent, and saves it or does not:
+
+```sh
+cancraft function copy kcan:0x316 > dtc.toml
+cancraft function propose "Press DTC from the pad" < dtc.toml
+```
+
+Read what was copied before proposing it, and add a `description` of what it does.
+
 **Check stability control first** makes the pad send nothing while stability control is intervening.
 Leave it on unless you are sure what the messages do. Some need it, and then it cannot be turned off.
 
