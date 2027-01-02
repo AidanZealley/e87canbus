@@ -178,9 +178,8 @@ quiet, including while it starts. That is what makes it safe to connect to the c
 
 ## Not possible yet
 
-The hub program only simulates traffic, so a module cannot be reached through a real hub. `e87`
-has no command for a module on USB. The app has a page for one, but it has not been tried on a real
-board, so this guide uses pasted lines.
+`e87` has no command for a module on USB. The app has a page for one, but it has not been tried on a
+real board, so this guide uses pasted lines. Nor has a module been reached through a real hub yet.
 
 ## Test the firmware without a board
 

@@ -18,6 +18,7 @@ fn steering() -> ModuleStatus {
             version: Version(0, 1, 0),
             access: Access::Listen,
             unsaved: false,
+            revision: 0,
             faults: 0,
             counter: 1,
         },
@@ -35,6 +36,8 @@ impl App<'_> {
         let module = Module {
             status,
             settings: BTreeMap::new(),
+            saved: BTreeMap::new(),
+            saved_access: None,
             readings: BTreeMap::new(),
             log: log.iter().cloned().collect::<VecDeque<_>>(),
         };
