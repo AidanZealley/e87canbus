@@ -24,7 +24,8 @@ pub use clock::now_us;
 pub use countdown::{Countdown, Counting, Cue, Doing};
 pub use follow::Dial;
 pub use investigation::{
-    Answer, Approved, Author, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
+    Answer, Approved, Author, CarKind, Entry, EntryNumber, Investigation, InvestigationInfo,
+    Lasted, What,
 };
 pub use modules::{Build, Firmware, LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};

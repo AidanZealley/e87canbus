@@ -438,7 +438,7 @@ mod tests {
                 goal: "Which button dims them".into(),
                 started_us: 0,
                 ended_us: None,
-                practice: false,
+                car: cancraft_engine::CarKind::Real,
             }],
             ..State::default()
         };

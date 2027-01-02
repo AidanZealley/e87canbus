@@ -825,13 +825,13 @@ impl Investigations {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenId(key))))
         });
         let links: Vec<_> = links.collect();
-        // A pad is only on K-CAN, and a practice car says nothing about the real one.
+        // A pad is only on K-CAN, and a fake car says nothing about the real one.
         let (kcan, text_of) = (
             ids.iter().filter(|(bus, _)| *bus == Bus::Kcan),
             text.clone(),
         );
         let kcan: Vec<CanId> = kcan.map(|(_, id)| *id).collect();
-        let allowed = state.is_practice() || !investigation.info.practice;
+        let allowed = !state.car().is_real() || investigation.info.car.is_real();
         let make = (allowed && !kcan.is_empty()).then(|| {
             button(SharedString::from(format!("make-function-{number}")))
                 .ghost()

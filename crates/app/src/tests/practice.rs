@@ -1,5 +1,6 @@
 //! Learning on a pretend car, with nothing plugged in.
 
+use cancraft_core::fake_car::Control;
 use gpui_kit::{Modifiers, MouseButton};
 
 use super::*;
@@ -37,9 +38,11 @@ fn a_button_is_held_for_as_long_as_the_mouse_is(cx: &mut TestAppContext) {
         let practice = app
             .shell
             .read_with(app.cx, |shell, _| shell.practice().clone());
-        practice.read_with(app.cx, |practice, _| practice.positions().unwrap()[0])
+        practice.read_with(app.cx, |practice, _| {
+            practice.controls().unwrap().get(Control::Lock)
+        })
     };
-    let at = app.middle_of(("practice-button", 0_usize));
+    let at = app.middle_of(("practice-button", Control::Lock as usize));
     let none = Modifiers::default();
     app.cx.simulate_mouse_down(at, MouseButton::Left, none);
     app.let_things_settle();

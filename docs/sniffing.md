@@ -18,7 +18,13 @@ To learn without a car, choose **Use the practice car** when no hub is connected
 name at the top left. It is a parked car with buttons, a steering wheel, an accelerator and a fan
 along the bottom of the app. Each is hidden in ids that are different every time, so neither you nor
 the agent can know them beforehand. **Practice car**, beside the controls, can show the answers.
-Names you save there are never mixed with your real car's.
+Names you save there are never mixed with your real car's. It is [the fake car](fake-car.md) with its
+ids hidden, so it behaves as a real one is thought to.
+
+Leave at least four seconds between tries, in any car, and not the same time after each. Some
+messages, such as the key's, are only sent while you press something, and it takes three seconds
+without one to be sure that it had stopped. Others count all the time, and an even beat can fall in
+step with them.
 
 Without the app, leave `cancraft serve` running instead. Nobody can answer requests then, so the
 agent asks in the conversation, uses `cancraft mark "held DTC" --seconds 3` while you do it, and then

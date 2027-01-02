@@ -1,16 +1,17 @@
 //! Invented traffic and modules, so the app and the command-line tool can be developed without a
-//! car.
+//! car. The car is the one in [`cancraft_core::fake_car`].
 
 pub mod module;
-pub mod practice;
 
+use std::f32::consts::TAU;
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
+use cancraft_core::fake_car::{Answer, Car, Control, Controls, Looks, Pace, STEP_MS};
 use cancraft_core::hub::Link;
 use cancraft_core::module::Definition;
-use cancraft_core::pretend::{self, Dsc};
-use tokio::sync::mpsc;
+use cancraft_core::pretend;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::buses::{Buses, Health, Received};
@@ -23,54 +24,82 @@ const MODULES: [&str; 2] = [
 ];
 /// Longer than a frame takes at 100 kbit/s, and about how soon the firmware answers.
 const ANSWER_AFTER: Duration = Duration::from_millis(2);
+/// As long as the firmware believes a road speed.
+const SPEED_LASTS: Duration = Duration::from_millis(200);
 
 pub struct Simulated {
     frames: mpsc::Sender<TimedFrame>,
-    /// Frames the hub sent, for the modules to hear.
+    /// Frames the hub sent, for the car and the modules to hear.
     sent: mpsc::Sender<Frame>,
 }
 
-/// As long as the firmware believes it.
-const SPEED_LASTS: Duration = Duration::from_millis(200);
-
-/// Who the modules hear the road speed from.
-enum Car {
-    /// Invented here, with the rest of a car's traffic.
-    Lap,
-    /// Whoever pretends to be the car, as on a real bench. Believed however fast it changes, which
-    /// the firmware does not.
-    Absent { heard: Option<(f64, Instant)> },
+/// The person's side of a car that they drive.
+pub struct Cockpit {
+    /// Theirs to work, and the car only reads it.
+    pub controls: watch::Sender<Controls>,
+    /// The car's to write.
+    pub looks: watch::Receiver<Looks>,
+    /// For checking a finding, so nobody should see it until they ask.
+    pub answers: Vec<Answer>,
 }
 
-impl Car {
-    fn kph(&self, step: u64) -> Option<f64> {
-        match self {
-            Self::Lap => Some(kph(step)),
-            Self::Absent { heard } => heard
-                .filter(|(_, at)| at.elapsed() < SPEED_LASTS)
-                .map(|(kph, _)| kph),
-        }
-    }
+struct Driven {
+    car: Car,
+    by: Driver,
+}
+
+enum Driver {
+    /// The same gentle lap again and again.
+    Lap,
+    Person {
+        controls: watch::Receiver<Controls>,
+        looks: watch::Sender<Looks>,
+    },
 }
 
 /// Each must be started inside a Tokio runtime.
 impl Simulated {
     /// A car driving a gentle lap, with our modules in it.
     pub fn start() -> (Self, Received) {
-        Self::with(Car::Lap)
+        let (car, by) = (Car::new(), Driver::Lap);
+        Self::with(Some(Driven { car, by }), our_modules())
     }
 
     /// Our modules on a bench. Nothing else says anything until someone pretends to be the car.
     pub fn bench() -> (Self, Received) {
-        Self::with(Car::Absent { heard: None })
+        Self::with(None, our_modules())
     }
 
-    fn with(car: Car) -> (Self, Received) {
+    /// A parked car for someone to drive, whose ids are hidden where the seed says. Our modules
+    /// would not know it, so it has none.
+    pub fn practice(seed: u64) -> (Cockpit, Self, Received) {
+        let car = Car::shuffled(seed);
+        let (controls, worked) = watch::channel(Controls::default());
+        let (looks, seen) = watch::channel(car.looks().clone());
+        let cockpit = Cockpit {
+            controls,
+            looks: seen,
+            answers: car.answers(),
+        };
+        let by = Driver::Person {
+            controls: worked,
+            looks,
+        };
+        let (simulated, received) = Self::with(Some(Driven { car, by }), Vec::new());
+        (cockpit, simulated, received)
+    }
+
+    fn with(car: Option<Driven>, modules: Vec<SimulatedModule>) -> (Self, Received) {
         let (frames, received) = mpsc::channel(4096);
         let (sent, heard) = mpsc::channel(4096);
-        tokio::spawn(drive(car, frames.clone(), heard));
+        tokio::spawn(run(car, modules, frames.clone(), heard));
         (Self { frames, sent }, received)
     }
+}
+
+fn our_modules() -> Vec<SimulatedModule> {
+    let definitions = MODULES.map(|text| Definition::parse(text).expect("they are tested"));
+    definitions.map(SimulatedModule::new).into()
 }
 
 impl Buses for Simulated {
@@ -96,25 +125,54 @@ impl Buses for Simulated {
     }
 }
 
-async fn drive(mut car: Car, frames: mpsc::Sender<TimedFrame>, mut sent: mpsc::Receiver<Frame>) {
-    let mut modules = MODULES.map(|text| {
-        SimulatedModule::new(Definition::parse(text).expect("definition files are tested"))
-    });
-    let mut tick = tokio::time::interval(Duration::from_millis(10));
+impl Driven {
+    fn step(&mut self, step: u64) -> Vec<Frame> {
+        match &self.by {
+            Driver::Lap => self.car.step(&lap(step)),
+            Driver::Person { controls, looks } => {
+                let controls = *controls.borrow();
+                let frames = self.car.step(&controls);
+                looks.send_replace(self.car.looks().clone());
+                frames
+            }
+        }
+    }
+}
+
+/// From standing still to 160 km/h and back every 40 seconds, weaving a little.
+fn lap(step: u64) -> Controls {
+    let seconds = (step * u64::from(STEP_MS)) as f32 / 1000.0;
+    let mut controls = Controls::default();
+    controls.set(Control::Handbrake, 0.0);
+    controls.set(Control::Steering, 0.5 + 0.02 * seconds.sin());
+    controls.pace = Pace::Toward(80.0 - 80.0 * (seconds * TAU / 40.0).cos());
+    controls
+}
+
+async fn run(
+    mut car: Option<Driven>,
+    mut modules: Vec<SimulatedModule>,
+    frames: mpsc::Sender<TimedFrame>,
+    mut sent: mpsc::Receiver<Frame>,
+) {
+    let mut tick = tokio::time::interval(Duration::from_millis(STEP_MS.into()));
     let mut step = 0_u64;
+    // What the modules last heard, from this car or whoever pretends to be it. Believed however
+    // fast it changes, which the firmware does not.
+    let mut speed: Option<(f64, Instant)> = None;
     loop {
-        let around = |car: &Car| Surroundings {
-            kph: car.kph(step),
-            seconds: step as f64 / 100.0,
+        let around = |speed: Option<(f64, Instant)>| Surroundings {
+            kph: speed
+                .filter(|(_, at)| at.elapsed() < SPEED_LASTS)
+                .map(|(kph, _)| kph),
+            seconds: (step * u64::from(STEP_MS)) as f64 / 1000.0,
         };
-        let replies = tokio::select! {
+        let said = tokio::select! {
             _ = tick.tick() => {
-                let mut due = match car {
-                    Car::Lap => traffic(step),
-                    Car::Absent { .. } => Vec::new(),
-                };
+                let mut due = car.as_mut().map_or_else(Vec::new, |car| car.step(step));
+                speed = due.iter().find_map(road_speed).or(speed);
                 if step.is_multiple_of(100) {
-                    let around = around(&car);
+                    let around = around(speed);
                     let announced = modules.iter_mut().filter_map(|it| it.announce(around));
                     due.extend(announced.map(on_kcan));
                 }
@@ -123,12 +181,11 @@ async fn drive(mut car: Car, frames: mpsc::Sender<TimedFrame>, mut sent: mpsc::R
             }
             frame = sent.recv() => {
                 let Some(frame) = frame else { return };
-                if let (Car::Absent { heard }, pretend::ROAD_SPEED) = (&mut car, frame.id)
-                    && let Some(kph) = pretend::kph(&frame.data)
-                {
-                    *heard = Some((kph, Instant::now()));
+                speed = road_speed(&frame).or(speed);
+                if let Some(driven) = &mut car {
+                    driven.car.hear(&frame);
                 }
-                let around = around(&car);
+                let around = around(speed);
                 let heard = modules
                     .iter_mut()
                     .flat_map(|module| module.hear(frame.id, frame.data.as_slice(), around));
@@ -139,12 +196,18 @@ async fn drive(mut car: Car, frames: mpsc::Sender<TimedFrame>, mut sent: mpsc::R
                 replies
             }
         };
-        for frame in replies {
+        for frame in said {
             if frames.send(timed(frame, false)).await.is_err() {
                 return;
             }
         }
     }
+}
+
+fn road_speed(frame: &Frame) -> Option<(f64, Instant)> {
+    let says = (frame.bus, frame.id) == (Bus::Kcan, pretend::ROAD_SPEED);
+    let kph = says.then(|| pretend::kph(&frame.data)).flatten()?;
+    Some((kph, Instant::now()))
 }
 
 fn on_kcan((id, data): (CanId, Payload)) -> Frame {
@@ -153,63 +216,4 @@ fn on_kcan((id, data): (CanId, Payload)) -> Frame {
         id,
         data,
     }
-}
-
-/// Speed and engine speed rise and fall together every 40 seconds, from standing still to 160 km/h
-/// and back.
-fn effort(step: u64) -> f64 {
-    0.5 - 0.5 * (step as f64 / 100.0 * std::f64::consts::TAU / 40.0).cos()
-}
-
-fn kph(step: u64) -> f64 {
-    effort(step) * 160.0
-}
-
-fn traffic(step: u64) -> Vec<Frame> {
-    let due = |every_ms: u64| step.is_multiple_of(every_ms / 10);
-    let seconds = step as f64 / 100.0;
-    let effort = effort(step);
-    let counter = (step / 2 % 15) as u8;
-    let mut frames = Vec::new();
-    let mut add = |bus, id, data: &[u8]| {
-        frames.push(Frame {
-            bus,
-            id: CanId::new(id),
-            data: Payload::new(data).expect("simulated frames are short"),
-        });
-    };
-
-    if due(20) {
-        let speed = pretend::road_speed(kph(step), counter);
-        add(Bus::Kcan, 0x1A0, speed.as_slice());
-        add(Bus::Ptcan, 0x1A0, speed.as_slice());
-    }
-    if due(100) {
-        let rpm = pretend::engine_speed(900.0 + effort * 5600.0, counter);
-        add(Bus::Kcan, 0x0AA, rpm.as_slice());
-        add(Bus::Kcan, 0x130, &[0x45, 0x41, 0x21, 0x8F, counter]);
-        add(Bus::Kcan, 0x316, &[0xFC, 0xFF]);
-    }
-    if due(10) {
-        let [low, high] = ((seconds.sin() * 400.0) as i16).to_le_bytes();
-        add(Bus::Fcan, 0x0C4, &[low, high, 0, 0, 0xFC, counter, 0xFF]);
-        add(
-            Bus::Ptcan,
-            0x0A8,
-            &[counter, 0xA2, 0x4A, (effort * 255.0) as u8, 0, 0xF0, 0, 0],
-        );
-    }
-    if due(200) {
-        add(Bus::Kcan, 0x19E, pretend::dsc_status(Dsc::On).as_slice());
-    }
-    if due(1000) {
-        for address in [0x00, 0x01, 0x40, 0x60, 0x72] {
-            add(
-                Bus::Kcan,
-                0x480 + address,
-                &[0x00, 0x42, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
-            );
-        }
-    }
-    frames
 }

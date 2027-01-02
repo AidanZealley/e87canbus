@@ -133,7 +133,7 @@ fn a_practice_car_has_profiles_of_its_own(cx: &mut TestAppContext) {
     app.press("secondary-1");
     app.use_practice_car();
     app.press("secondary-6");
-    app.wait("the notice", |app| app.shows("practice-profiles"));
+    app.wait("the notice", |app| app.shows("fake-profiles"));
     assert!(!app.shows("profile-1"));
     app.make_profile("first-profile", "Practice");
     app.wait("it", |app| app.is_listed(&["Practice"]));

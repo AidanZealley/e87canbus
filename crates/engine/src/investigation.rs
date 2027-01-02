@@ -3,7 +3,7 @@
 use cancraft_core::can::{Bus, CanId, Frame};
 use cancraft_core::catalogue::CarAction;
 use cancraft_core::hub::RepeatingFrame;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::compare::Try;
 use crate::countdown::{Countdown, Counting};
@@ -41,9 +41,49 @@ pub struct InvestigationInfo {
     /// `None` while it is open, or when a crash cut it short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_us: Option<u64>,
-    /// Some of it came from a practice car, so none of it is evidence about the real one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub practice: bool,
+    /// The least real one that any of it came from.
+    #[serde(
+        default,
+        alias = "practice",
+        skip_serializing_if = "CarKind::is_real",
+        deserialize_with = "car_kind"
+    )]
+    pub car: CarKind,
+}
+
+/// Where traffic came from. Nothing but the first is evidence about the real car. From most to least
+/// real.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CarKind {
+    /// The car, or a bench with only our modules on it.
+    #[default]
+    Real,
+    /// Made up, with the ids that the real one is thought to have.
+    Fake,
+    /// The same with every id hidden, so nothing known about the real one is right about it.
+    Practice,
+}
+
+impl CarKind {
+    pub fn is_real(&self) -> bool {
+        *self == Self::Real
+    }
+}
+
+/// Before there were other fake cars, this only said whether it was a practice car.
+fn car_kind<'de, D: Deserializer<'de>>(read: D) -> Result<CarKind, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Kind(CarKind),
+        IsPractice(bool),
+    }
+    Ok(match Written::deserialize(read)? {
+        Written::Kind(kind) => kind,
+        Written::IsPractice(true) => CarKind::Practice,
+        Written::IsPractice(false) => CarKind::Real,
+    })
 }
 
 /// One exact frame an agent may send. Repeating it is part of the approval, so that taking the

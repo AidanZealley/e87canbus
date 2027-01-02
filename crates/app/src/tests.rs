@@ -380,8 +380,8 @@ fn a_folder_that_is_already_open_can_be_tried_again(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
-    app.look_at("0C4");
+    let mut app = App::open_on(HubRole::Car, cx);
+    app.look_at("0CD");
     app.click("edit-message");
     app.wait("the editor", |app| app.shows("message-editor"));
     // The name has the keyboard. Its space must not pause the traffic page.
@@ -392,7 +392,7 @@ fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
     app.wait("the editor to close", |app| !app.shows("message-editor"));
 
     let state = app.engine.state().borrow().clone();
-    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4)).unwrap();
+    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0CD)).unwrap();
     assert_eq!(saved.name, "Wheel speeds");
     assert_eq!(saved.confidence, Confidence::Reported);
     let file = fs::read_to_string(app.folder.path().join("car/messages.toml")).unwrap();
@@ -402,18 +402,18 @@ fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn looking_at_another_id_keeps_an_unsaved_edit(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.look_at("0C4");
+    app.look_at("0CD");
     app.click("edit-message");
     app.wait("the editor", |app| app.shows("message-editor"));
     app.type_text("Half a name");
-    app.look_at("0AA");
+    app.look_at("1D6");
     assert!(!app.shows("message-editor"));
-    app.look_at("0C4");
+    app.look_at("0CD");
     app.wait("the draft", |app| app.shows("message-editor"));
     app.click("save-message");
     app.wait("the editor to close", |app| !app.shows("message-editor"));
     let state = app.engine.state().borrow().clone();
-    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4));
+    let saved = state.messages.get(Bus::Fcan, CanId::new(0x0CD));
     assert_eq!(saved.unwrap().name, "Half a name");
 }
 
@@ -466,12 +466,12 @@ fn a_unit_is_found_on_the_diagram(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.press("secondary-2");
     app.press("secondary-k");
-    app.type_text("junction");
+    app.type_text("car access");
     app.wait("its messages and then the unit", |app| {
         app.shows(IndexPath::new(0).section(1))
     });
     app.click(IndexPath::new(0).section(1));
-    app.wait("what it sends", |app| app.shows("sent-kcan-0x316"));
+    app.wait("what it sends", |app| app.shows("sent-kcan-0x130"));
 }
 
 impl App<'_> {

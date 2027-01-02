@@ -46,8 +46,9 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 7. Lost frames are counted and shown, never hidden.
 8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
    investigation, and only while access allows them. The engine enforces this.
-9. What is found in a practice car is never saved among what is known about the real one, and its
-   recordings say what they are. They are not accepted as evidence about the real one either.
+9. What is found in a fake car is never saved among what is known about the real one, and its
+   recordings say what they are. They are not accepted as evidence about the real one either, and
+   nothing found there goes on a real pad. That includes a practice car and a simulated hub.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own

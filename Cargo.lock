@@ -967,6 +967,7 @@ dependencies = [
  "cancraft-hub",
  "clap",
  "dirs 6.0.0",
+ "fastrand",
  "gpui-kit",
  "serde",
  "tempfile",

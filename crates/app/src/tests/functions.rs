@@ -32,7 +32,7 @@ impl App<'_> {
 
 #[gpui_kit::test]
 fn a_finding_becomes_something_a_button_can_do(cx: &mut TestAppContext) {
-    let mut app = App::open(cx);
+    let mut app = App::open_on(HubRole::Car, cx);
     app.run(Command::Reopen {
         investigation: "dtc".into(),
     });

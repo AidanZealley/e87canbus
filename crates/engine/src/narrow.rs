@@ -593,7 +593,7 @@ fn bits(data: Payload) -> u64 {
 mod tests {
     use super::*;
     use crate::countdown::Counting;
-    use crate::investigation::{Answer, Author, InvestigationInfo, Lasted, What};
+    use crate::investigation::{Answer, Author, CarKind, InvestigationInfo, Lasted, What};
     use cancraft_core::can::Frame;
     use cancraft_core::catalogue::ByteOrder;
 
@@ -607,7 +607,7 @@ mod tests {
                 goal: String::new(),
                 started_us: 0,
                 ended_us: None,
-                practice: false,
+                car: CarKind::Real,
             },
             frames: 0,
             lost: 0,

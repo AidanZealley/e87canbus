@@ -123,7 +123,7 @@ fn press(heard: &[(u64, Payload)], when: Try) -> Result<Press, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::investigation::{Author, InvestigationInfo, Lasted, What};
+    use crate::investigation::{Author, CarKind, InvestigationInfo, Lasted, What};
     use cancraft_core::can::Frame;
 
     const SECOND: u64 = 1_000_000;
@@ -138,7 +138,7 @@ mod tests {
                 goal: String::new(),
                 started_us: 0,
                 ended_us: None,
-                practice: false,
+                car: CarKind::Real,
             },
             frames: 0,
             lost: 0,
