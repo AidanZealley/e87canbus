@@ -223,6 +223,7 @@ mod tests {
             goal: String::new(),
             started_us: 1,
             ended_us: None,
+            practice: false,
         };
         let mut recording = Recording::start(&investigations, info).unwrap();
         let frame = TimedFrame {

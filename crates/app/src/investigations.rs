@@ -320,6 +320,11 @@ impl Investigations {
                     )
                     .child(about.text_color(palette.quiet)),
             )
+            .children(
+                investigation
+                    .practice
+                    .then(|| div().text_color(palette.quiet).child("Practice car")),
+            )
             .child(
                 div()
                     .w_24()

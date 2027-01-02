@@ -82,12 +82,14 @@ impl Project {
         self.root.join("investigations")
     }
 
-    pub(crate) fn save_messages(&self, messages: &Messages) -> Result<(), ProjectError> {
+    pub(crate) fn save_messages(&mut self, messages: Messages) -> Result<(), ProjectError> {
         let path = self.root.join("car/messages.toml");
         let text = messages
             .to_toml()
             .map_err(|error| ProjectError::new(&path, error))?;
-        replace(&path, &text).map_err(|error| ProjectError::new(&path, error))
+        replace(&path, &text).map_err(|error| ProjectError::new(&path, error))?;
+        self.messages = messages;
+        Ok(())
     }
 }
 

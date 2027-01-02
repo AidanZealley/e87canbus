@@ -26,6 +26,8 @@ use gpui_kit::{
     Styled, Subscription, Window, actions, div, px,
 };
 
+use tokio::runtime::Handle;
+
 use crate::bench::{Bench, BenchPage, is_bench};
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
@@ -36,6 +38,7 @@ use crate::live::{self, Live};
 use crate::look::{self, Look as _, button};
 use crate::marking::{HeldBy, Marking};
 use crate::module::{ChooseAccess, ModulePage};
+use crate::practice::{Practice, practice_button};
 use crate::preferences::Preferences;
 use crate::search::{Chosen, Search, Target};
 use crate::shortcut;
@@ -106,6 +109,7 @@ pub struct Shell {
     docs: Entity<Docs>,
     bench: Entity<Bench>,
     bench_page: Entity<BenchPage>,
+    practice: Entity<Practice>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
     search: Entity<Search>,
@@ -118,6 +122,7 @@ pub struct Shell {
 impl Shell {
     pub fn new(
         live: Entity<Live>,
+        runtime: Handle,
         project: PathBuf,
         preferences: Preferences,
         window: &mut Window,
@@ -133,6 +138,7 @@ impl Shell {
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
         let bench = cx.new(|_| Bench::new(live.clone()));
         let bench_page = cx.new(|cx| BenchPage::new(live.clone(), bench.clone(), window, cx));
+        let practice = cx.new(|cx| Practice::new(live.clone(), runtime, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -216,6 +222,7 @@ impl Shell {
             docs,
             bench,
             bench_page,
+            practice,
             modules: BTreeMap::new(),
             search,
             marking,
@@ -339,10 +346,12 @@ impl Shell {
 
     fn change_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match &self.live.read(cx).state().connection {
-            Connection::Connecting { address, .. } | Connection::Connected { address, .. } => {
+            Connection::Connecting { address, .. } | Connection::Connected { address, .. }
+                if !self.live.read(cx).state().is_practice() =>
+            {
                 address.clone()
             }
-            Connection::Disconnected => self.preferences.hub.clone(),
+            _ => self.preferences.hub.clone(),
         };
         let shell = cx.entity().downgrade();
         let connect = move |address, window: &mut Window, cx: &mut App| {
@@ -352,10 +361,22 @@ impl Shell {
                 this.connect(window, cx);
             });
         };
-        hub_dialog::open(&current, connect, window, cx);
+        let practice = self.start_practice();
+        hub_dialog::open(&current, connect, practice, window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn practice(&self) -> &Entity<Practice> {
+        &self.practice
+    }
+
+    fn start_practice(&self) -> impl Fn(&mut Window, &mut App) + use<> {
+        let practice = self.practice.clone();
+        move |window, cx| practice.update(cx, |practice, cx| practice.start(window, cx))
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.practice.update(cx, |practice, cx| practice.leave(cx));
         let address = self.preferences.hub.clone();
         self.live.update(cx, |live, cx| {
             live.attempt(Command::Connect { address }, window, cx);
@@ -543,6 +564,7 @@ impl Shell {
                                         this.change_hub(window, cx);
                                     })),
                             )
+                            .child(practice_button(self.start_practice()))
                             .child(
                                 Button::new("stop-trying")
                                     .ghost()
@@ -575,7 +597,8 @@ impl Shell {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.change_hub(window, cx);
                             })),
-                    ),
+                    )
+                    .child(practice_button(self.start_practice())),
             )
             .into_any_element(),
         }
@@ -709,7 +732,8 @@ impl Render for Shell {
                             .border_color(palette.line)
                             .rounded(px(8.))
                             .child(self.render_heading(cx))
-                            .child(div().flex_1().min_h_0().child(self.render_page(cx))),
+                            .child(div().flex_1().min_h_0().child(self.render_page(cx)))
+                            .child(self.practice.clone()),
                     ),
             )
             .child(self.render_footer(cx))

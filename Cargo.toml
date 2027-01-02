@@ -17,6 +17,7 @@ cancraft-core = { path = "crates/core" }
 cancraft-engine = { path = "crates/engine" }
 cancraft-hub = { path = "crates/hub" }
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
+fastrand = "2"
 jiff = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

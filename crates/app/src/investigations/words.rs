@@ -13,8 +13,13 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
         "" => "Ask me what I want to find out.".to_owned(),
         goal => format!("What I want to find out: {goal}"),
     };
+    let place = if investigation.practice {
+        "at a practice car, a pretend one in the app with hidden controls to find,"
+    } else {
+        "in the car with the app open,"
+    };
     format!(
-        "I am in the car with the app open, and the investigation \"{}\" is recording. Join \
+        "I am {place} and the investigation \"{}\" is recording. Join \
          it and help me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `cancraft help` and \
          `cancraft status`. I see your requests on my screen and answer there.",
         investigation.title
@@ -255,6 +260,7 @@ mod tests {
             goal: String::new(),
             started_us: 1_000_000,
             ended_us: None,
+            practice: false,
         };
         assert_eq!(clock(1_000_000, &investigation), "0:00.0");
         assert_eq!(clock(66_250_000, &investigation), "1:05.2");

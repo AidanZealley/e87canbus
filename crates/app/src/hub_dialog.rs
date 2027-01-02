@@ -1,16 +1,21 @@
 //! Choosing which hub to talk to.
 
+use std::rc::Rc;
+
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::form::{field, v_form};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::{App, AppContext as _, ParentElement as _, Styled as _, Window, rems};
+use gpui_kit::{App, AppContext as _, ParentElement as _, Styled as _, Window, div, rems};
+
+use crate::practice::practice_button;
 
 /// Asks for an address, starting from the current one.
 pub fn open(
     current: &str,
     connect: impl Fn(String, &mut Window, &mut App) + 'static,
+    practice: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -20,9 +25,10 @@ pub fn open(
             .default_value(current.to_owned())
     });
     address.update(cx, |address, cx| address.focus(window, cx));
-    let connect = std::rc::Rc::new(connect);
+    let (connect, practice) = (Rc::new(connect), Rc::new(practice));
     window.open_dialog(cx, move |dialog, window, _| {
         let (input, connect) = (address.clone(), connect.clone());
+        let practice = practice.clone();
         dialog
             .w(rems(26.).to_pixels(window.rem_size()))
             .title("Connect to a hub")
@@ -45,6 +51,11 @@ pub fn open(
             .footer(
                 DialogFooter::new()
                     .gap_2()
+                    .child(practice_button(move |window, cx| {
+                        window.close_dialog(cx);
+                        practice(window, cx);
+                    }))
+                    .child(div().flex_1())
                     .child(
                         DialogClose::new().child(Button::new("cancel").outline().label("Cancel")),
                     )

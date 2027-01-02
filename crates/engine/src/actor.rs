@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Frame, TimedFrame};
+use cancraft_core::catalogue::Messages;
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
@@ -505,6 +506,7 @@ impl Actor {
             goal,
             started_us: at_us,
             ended_us: None,
+            practice: self.state.borrow().is_practice(),
         };
         let mut attempt = 1;
         let recording = loop {
@@ -563,6 +565,19 @@ impl Actor {
         self.change(|state| state.investigation = investigation);
     }
 
+    /// The open investigation is recording a practice car from now on.
+    fn now_practice(&mut self) {
+        let marked = self.in_investigation(|investigation| {
+            investigation.info.practice = true;
+            Ok(investigation.info.clone())
+        });
+        match marked {
+            Ok(info) => self.change(|state| state.investigations[0] = info),
+            Err(CommandError::NoInvestigation) => {}
+            Err(error) => eprintln!("could not say that this is practice: {error}"),
+        }
+    }
+
     /// Notes something the engine noticed, when an investigation is open to note it in.
     fn note(&mut self, text: String) {
         match self.add_entry(now_us(), Author::Engine, What::Note { text }) {
@@ -582,15 +597,15 @@ impl Actor {
     }
 
     /// Saves first, so what is shown is always what is on disk.
-    fn edit_messages(
-        &mut self,
-        edit: impl FnOnce(&mut cancraft_core::catalogue::Messages),
-    ) -> Result<Done, CommandError> {
+    fn edit_messages(&mut self, edit: impl FnOnce(&mut Messages)) -> Result<Done, CommandError> {
         let mut messages = self.state.borrow().messages.clone();
         edit(&mut messages);
-        self.project
-            .save_messages(&messages)
-            .map_err(|error| CommandError::Failed(error.to_string()))?;
+        // What is found in a practice car must never end up among what is known about the real one.
+        if !self.state.borrow().is_practice() {
+            self.project
+                .save_messages(messages.clone())
+                .map_err(|error| CommandError::Failed(error.to_string()))?;
+        }
         self.change(|state| state.messages = messages);
         Ok(Done::Done)
     }
@@ -622,7 +637,14 @@ impl Actor {
                     role,
                 };
                 self.note(format!("Recording from {hub}"));
+                let practice = role == HubRole::Practice;
+                if practice {
+                    self.now_practice();
+                }
                 self.change(|state| {
+                    if practice {
+                        (state.messages, state.units) = Default::default();
+                    }
                     if let Connection::Connecting { address, .. } = &state.connection {
                         state.connection = Connection::Connected {
                             address: address.clone(),
@@ -714,6 +736,8 @@ impl Actor {
         self.change(|state| {
             state.modules.retain(|address, _| !is_can(address));
             state.refusal = None;
+            state.messages = self.project.messages.clone();
+            state.units = self.project.units.clone();
         });
     }
 

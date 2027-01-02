@@ -24,6 +24,8 @@ pub struct State {
     pub modules: Modules,
     /// Whether boards plugged in by USB are being looked for.
     pub usb: bool,
+    /// What is known about the real car, or about a practice car while one is connected. That starts
+    /// as nothing and is forgotten when it is left.
     pub messages: Messages,
     pub units: Units,
     /// Everything a button can be pointed at, including other modules' commands.
@@ -79,6 +81,7 @@ impl std::fmt::Display for HubInfo {
             HubRole::Car => "in the car",
             HubRole::Bench => "on the bench",
             HubRole::Simulated => "invented traffic",
+            HubRole::Practice => "a pretend car",
         };
         write!(f, "{} ({role})", self.name)
     }
@@ -172,6 +175,11 @@ impl State {
     pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
         let agents = self.investigation.iter().flat_map(Investigation::repeats);
         self.repeating.iter().copied().chain(agents).collect()
+    }
+
+    /// Whether this is a pretend car, which has messages of its own.
+    pub fn is_practice(&self) -> bool {
+        matches!(&self.connection, Connection::Connected { hub, .. } if hub.role == HubRole::Practice)
     }
 
     /// What the hub currently allows on a bus.

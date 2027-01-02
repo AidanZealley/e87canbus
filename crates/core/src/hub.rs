@@ -77,6 +77,8 @@ pub enum HubRole {
     Bench,
     /// No CAN hardware at all: invented traffic for developing the app.
     Simulated,
+    /// A pretend car to learn on. Nothing found in it is true of the real one.
+    Practice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
