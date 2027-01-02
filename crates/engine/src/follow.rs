@@ -37,7 +37,7 @@ pub struct Dial {
     /// How far apart its lowest and highest values were.
     #[serde(skip)]
     pub(crate) span: f64,
-    /// Its bits, as [`crate::narrow::History`] has them.
+    /// Its bits, as [`crate::history::History`] has them.
     #[serde(skip)]
     pub mask: u64,
 }

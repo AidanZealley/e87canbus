@@ -13,8 +13,8 @@ use cancraft_core::candump;
 use serde::Deserialize;
 
 use crate::clock::now_us;
+use crate::history::History;
 use crate::investigation::{Investigation, InvestigationInfo};
-use crate::narrow::History;
 use crate::press;
 use crate::project::{ProjectError, load, replace};
 

@@ -7,7 +7,8 @@
 use cancraft_core::can::{Bus, CanId, TimedFrame};
 use serde::{Deserialize, Serialize};
 
-use crate::narrow::{Expects, History, Window, judge};
+use crate::history::History;
+use crate::narrow::{Expects, Window, judge};
 
 /// From when to when something was happening, by frame time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

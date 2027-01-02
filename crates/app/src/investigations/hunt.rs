@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cancraft_engine::compare::Try;
-use cancraft_engine::narrow::{Expects, History, Narrowed, Narrowing, Step, narrow};
-use cancraft_engine::{EntryNumber, Follower, Investigation, SavedInvestigation, State};
+use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Step, narrow};
+use cancraft_engine::{EntryNumber, Follower, History, Investigation, SavedInvestigation, State};
 use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, WeakEntity};
 use tokio::sync::watch;
 
