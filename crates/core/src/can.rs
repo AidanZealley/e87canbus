@@ -266,7 +266,7 @@ pub(crate) fn parse_hex(text: &str) -> Result<Vec<u8>, CanError> {
         .map(|c| c.to_digit(16).map(|digit| digit as u8))
         .collect::<Option<_>>()
         .ok_or_else(invalid)?;
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         return Err(invalid());
     }
     Ok(digits
