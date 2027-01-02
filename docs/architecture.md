@@ -24,6 +24,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
 | Live traffic, known messages, what buttons can do, profiles for a pad, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | The countdown under way | The engine | Only which request and when it began. What to do now follows from that and the clock, so every window agrees |
+| The fake car on a bench | The engine | The app sends it where the controls are. What the car looks like is the car's own, on `Engine::looks` |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
 | Which step or id is being looked at, and what it did | The app's `Hunt` | Reads the recording as it grows and works everything out again. It writes nothing |
@@ -38,8 +39,8 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
    saved settings are damaged. Only its own saved setting lets a module start any higher.
 2. F-CAN is never above `listen`.
 3. A hub returns to `listen` when the client that asked for more goes away, for any reason.
-4. A hub wired into the car never imitates the car's own units, by repeating frames or playing a
-   recording.
+4. A hub wired into the car never imitates the car's own units, by repeating frames, playing a
+   recording or running the fake car.
 5. Steering assistance is off unless road speed is current and plausible.
 6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell. Nothing
    that may weaken DSC is saved as a function or put on a pad without that check.
@@ -48,7 +49,8 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
    investigation, and only while access allows them. The engine enforces this.
 9. What is found in a fake car is never saved among what is known about the real one, and its
    recordings say what they are. They are not accepted as evidence about the real one either, and
-   nothing found there goes on a real pad. That includes a practice car and a simulated hub.
+   nothing found there goes on a real pad. That includes a practice car, a simulated hub and the
+   fake car on a bench.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
@@ -108,6 +110,16 @@ Frames that the hub sent at the time are left out, and so are our modules' own i
 modules are on the bench. Playing ends with the recording, the access or the connection, and never
 resumes.
 
+### The fake car on a bench
+
+A person can also have [the fake car](fake-car.md) speak for the real one, so modules can be tried
+while the car does something. The engine runs it. It hears everything on the bench, so a button pad
+that turns DSC off turns it off in the fake car, which then says so.
+
+Its rules are a recording's: only through a bench hub, only on buses at `car`, and it stops with its
+access or connection and never resumes. Either one replaces the other, and `State::stand_in` says
+which is speaking.
+
 ### Sharing one engine
 
 One process owns these files at a time: the app or, without a screen, `cancraft serve`. It holds a
@@ -128,8 +140,8 @@ investigation or access always ends the repeat. So does another computer taking 
 
 The app's Bench page is how a person repeats frames. Only one of them speaks for the car at a time.
 A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
-recording ends every repeat of the car's ids, and none can start until it is over. Our modules' own
-ids are never played, so those can still be repeated.
+recording or starting the fake car ends every repeat of the car's ids, and none can start until it
+is over. Our modules' own ids are never played, so those can still be repeated.
 
 ## What buttons do
 
@@ -159,7 +171,11 @@ conversation. It writes the buttons that differ, reads them back and then saves 
 wrong before that leaves the pad with what it had. It is refused while the pad has unsaved changes,
 because those would be saved too.
 
-What was found in a practice car cannot go on a pad plugged in by USB, because that pad is a real one.
+What was found in a fake car cannot go on a real pad, which is one plugged in by USB or on a bench. A
+function that is saved about the real car can, so a pad can be changed while the fake car runs on the
+bench to answer it. That is not so while practising, where the real one's ids mean something else.
+Profiles are the real ones with any fake car but a practice car, so they cannot use what was found
+there.
 
 Only a person changes what buttons can do, or a profile, or a pad. An agent proposes a function as a
 request in the open investigation, and the person's yes saves it as it was shown. A proposal always

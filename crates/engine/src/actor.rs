@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cancraft_core::action::{Sequence, WHILE_STABILITY_CONTROL_WORKS};
-use cancraft_core::can::{Access, Frame, TimedFrame};
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
 use cancraft_core::catalogue::{Actions, ActionsError, CarAction, Confidence, Messages};
+use cancraft_core::fake_car::{Controls, Looks};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::module::{Value, is_module_id};
@@ -15,6 +17,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
 use crate::countdown::Counting;
+use crate::fake_car::FakeCar;
 use crate::investigation::{
     Answer, Author, CarKind, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
     folder_name,
@@ -24,7 +27,7 @@ use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatu
 use crate::playback::Playback;
 use crate::project::Project;
 use crate::recording::{self, Recording, SavedInvestigation};
-use crate::state::{Agent, Connection, HubInfo, Playing, State, Trace};
+use crate::state::{Agent, Connection, HubInfo, Playing, StandIn, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
 const NOT_RECORDING: &str = "this investigation has ended, so nothing more can be tried";
@@ -49,12 +52,14 @@ pub fn start(project: Project, attended: bool) -> Engine {
     }));
     let (trace, trace_view) = watch::channel(Arc::default());
     let (frames, _) = broadcast::channel(1024);
+    let (looks, looks_view) = watch::channel(None);
     let engine = Engine {
         speaker: Author::Person,
         requests,
         state: state_view,
         trace: trace_view,
         frames: Some(frames.downgrade()),
+        looks: Some(looks_view),
     };
     let agent = project.claim.serve(&engine).unwrap_or_else(|error| {
         eprintln!("cancraft cannot join: {error}");
@@ -70,10 +75,11 @@ pub fn start(project: Project, attended: bool) -> Engine {
         latest: Trace::default(),
         trace_changed: false,
         hub_repeats: Vec::new(),
-        playback: None,
+        voice: Voice::Nobody,
         state,
         trace,
         frames,
+        looks,
     };
     tokio::spawn(actor.run(inbox));
     engine
@@ -94,10 +100,10 @@ fn why_not(state: &State, frame: &Frame) -> Option<String> {
     }
 }
 
-/// Whether a recording being played is already speaking for the car. Our modules' own ids are never
-/// played, so those can still be repeated.
+/// Whether something else is already speaking for the car. It never uses our modules' own ids, so
+/// those can still be repeated.
 fn is_played_over(state: &State, frame: &Frame) -> bool {
-    state.playing.is_some() && !is_module_id(frame.id)
+    state.stand_in != StandIn::Nobody && !is_module_id(frame.id)
 }
 
 /// Different for every engine, so each can tell whether the hub means it or another laptop.
@@ -117,11 +123,52 @@ struct Actor {
     trace_changed: bool,
     /// What the hub was last told to repeat. Empty for a new connection.
     hub_repeats: Vec<RepeatingFrame>,
-    /// [`State`] says which investigation this is, and how far it has got.
-    playback: Option<Playback>,
+    /// [`State`] says the same for others to read.
+    voice: Voice,
     state: watch::Sender<Arc<State>>,
     trace: watch::Sender<Arc<Trace>>,
     frames: broadcast::Sender<Arc<[TimedFrame]>>,
+    looks: watch::Sender<Option<Looks>>,
+}
+
+/// What speaks for the car. Dropping it stops it.
+enum Voice {
+    Nobody,
+    Recording(Playback),
+    FakeCar(Box<FakeCar>),
+}
+
+/// How what speaks for the car is getting on.
+enum Spoke {
+    /// How far into the recording it is, in microseconds.
+    Recording(u64),
+    FakeCar(Box<Looks>),
+    Ended,
+}
+
+impl Voice {
+    async fn next(&mut self) -> Spoke {
+        match self {
+            Self::Nobody => std::future::pending().await,
+            Self::Recording(playback) => {
+                let position = playback.progress().await;
+                position.map_or(Spoke::Ended, Spoke::Recording)
+            }
+            Self::FakeCar(car) => {
+                let looks = car.step().await;
+                looks.map_or(Spoke::Ended, |looks| Spoke::FakeCar(Box::new(looks)))
+            }
+        }
+    }
+
+    /// Where it speaks.
+    fn buses(&self) -> Option<&BTreeSet<Bus>> {
+        match self {
+            Self::Nobody => None,
+            Self::Recording(playback) => Some(&playback.buses),
+            Self::FakeCar(car) => Some(&car.buses),
+        }
+    }
 }
 
 impl Actor {
@@ -137,8 +184,8 @@ impl Actor {
                 }
                 happened = self.modules.next() => self.module_did(happened),
                 Some(event) = next_event(&mut self.link) => self.heard(event),
-                position = progress(&mut self.playback) => self.played(position),
                 counted = counted(over) => self.finish_countdown(counted),
+                spoke = self.voice.next() => self.spoke(spoke),
                 Ok(()) = self.agent.changed() => {
                     let agent = *self.agent.borrow_and_update();
                     self.change(|state| state.agent = agent);
@@ -146,8 +193,8 @@ impl Actor {
                 _ = refresh.tick() => self.refresh(),
             }
             self.update_repeats();
-            self.check_playback();
             self.check_countdown();
+            self.check_voice();
         }
     }
 
@@ -193,8 +240,16 @@ impl Actor {
             Command::Send { frames } => self.ask(ToHub::Send { frames }),
             Command::SetRepeating { frames } => self.set_repeating(frames, by),
             Command::Play { investigation } => self.play(investigation),
+            Command::StartFakeCar { controls } => self.start_fake_car(controls),
+            Command::WorkFakeCar { controls } => match &mut self.voice {
+                Voice::FakeCar(car) => {
+                    car.controls = controls;
+                    Ok(Done::Done)
+                }
+                _ => Err(CommandError::Failed("the fake car is not running".into())),
+            },
             Command::StopPlaying => {
-                self.played(None);
+                self.fall_silent();
                 Ok(Done::Done)
             }
             Command::SaveMessage { message } => {
@@ -384,12 +439,18 @@ impl Actor {
             let _ = reply.send(Err(CommandError::NeedsAccess));
             return;
         }
-        if !is_can(&address) && self.was_found_in_a_fake(&request) {
+        let real = !is_can(&address) || self.is_on_a_bench();
+        if real && self.was_found_in_a_fake(&request) {
             let reason = "this was found in a fake car, and that pad is a real one";
             let _ = reply.send(Err(CommandError::NotAllowed(reason.into())));
             return;
         }
         self.modules.ask(address, request, reply);
+    }
+
+    fn is_on_a_bench(&self) -> bool {
+        matches!(&self.state.borrow().connection,
+            Connection::Connected { hub, .. } if hub.role == HubRole::Bench)
     }
 
     /// Whether this would make a button do what is only thought to work because a fake car did it. What
@@ -474,6 +535,9 @@ impl Actor {
             | Command::RemoveProfile { .. } => {
                 return refuse("only a person can change a profile, in the app".into());
             }
+            Command::StartFakeCar { .. } | Command::WorkFakeCar { .. } => {
+                return refuse("only a person can drive the fake car, in the app".into());
+            }
             Command::UseUsb { .. } => {
                 return refuse("only a person can use USB boards, in the app".into());
             }
@@ -542,7 +606,7 @@ impl Actor {
                 return refuse(reason);
             }
             if frames.iter().any(|it| is_played_over(&state, &it.frame)) {
-                return refuse("a recording is being played as the car".into());
+                return refuse("something else is speaking for the car".into());
             }
             // Two of one message would tell a module two things at once.
             let others = match by {
@@ -573,8 +637,8 @@ impl Actor {
     }
 
     /// Brings the hub's repeats into line with the state, which is the only record of what should
-    /// be repeating. Repeats end with access, as they do in the hub, and when a recording starts
-    /// speaking for the car. None resume by themselves afterwards.
+    /// be repeating. Repeats end with access, as they do in the hub, and when something else
+    /// starts speaking for the car. None resume by themselves afterwards.
     fn update_repeats(&mut self) {
         let state = self.state.borrow().clone();
         let allowed = |it: &RepeatingFrame| {
@@ -601,28 +665,33 @@ impl Actor {
         }
     }
 
-    fn play(&mut self, investigation: String) -> Result<Done, CommandError> {
-        let failed = |reason: String| Err(CommandError::Failed(reason));
-        let state = self.state.borrow().clone();
+    /// Where something may start to speak for the car, and how it reaches the hub.
+    fn can_speak(&self) -> Result<(BTreeSet<Bus>, mpsc::Sender<ToHub>), CommandError> {
+        let failed = |reason: &str| Err(CommandError::Failed(reason.into()));
+        let state = self.state.borrow();
         let (Connection::Connected { hub, .. }, Some((link, _))) = (&state.connection, &self.link)
         else {
             return Err(CommandError::NotConnected);
         };
         if hub.role == HubRole::Car {
-            return failed("a hub in the car never plays recordings".into());
+            return failed("nothing speaks for the car through a hub in the car");
         }
         let buses = state.plays_on();
         if buses.is_empty() {
-            return failed("allow sending the car's messages on a bus first".into());
+            return failed("allow sending the car's messages on a bus first");
         }
+        Ok((buses, link.requests()))
+    }
+
+    fn play(&mut self, investigation: String) -> Result<Done, CommandError> {
+        let (buses, hub) = self.can_speak()?;
         let playback = SavedInvestigation::read(self.project.root(), &investigation)
-            .and_then(|recording| Playback::start(&recording, buses, link.requests()));
-        match playback {
-            Ok(playback) => self.playback = Some(playback),
-            Err(error) => return failed(error.to_string()),
-        }
+            .and_then(|recording| Playback::start(&recording, buses, hub))
+            .map_err(|error| CommandError::Failed(error.to_string()))?;
+        self.fall_silent();
+        self.voice = Voice::Recording(playback);
         self.change(|state| {
-            state.playing = Some(Playing {
+            state.stand_in = StandIn::Recording(Playing {
                 investigation,
                 position_us: 0,
             });
@@ -630,25 +699,56 @@ impl Actor {
         Ok(Done::Done)
     }
 
-    /// `None` means that it is over.
-    fn played(&mut self, position: Option<u64>) {
-        if position.is_none() {
-            self.playback = None;
+    fn start_fake_car(&mut self, controls: Controls) -> Result<Done, CommandError> {
+        let (buses, hub) = self.can_speak()?;
+        if !self.is_on_a_bench() {
+            return Err(CommandError::Failed("this hub has a car of its own".into()));
         }
-        self.change(|state| match (position, &mut state.playing) {
-            (Some(position_us), Some(playing)) => playing.position_us = position_us,
-            _ => state.playing = None,
-        });
+        self.fall_silent();
+        let car = FakeCar::start(controls, buses, hub);
+        self.voice = Voice::FakeCar(Box::new(car));
+        self.change(|state| state.stand_in = StandIn::FakeCar);
+        self.now_from(CarKind::Fake);
+        self.note("The fake car started speaking for the car".into());
+        Ok(Done::Done)
     }
 
-    /// Playing ends with the access it started with, including when the hub goes away or another computer
-    /// takes the bus, so it never resumes by itself.
-    fn check_playback(&mut self) {
-        let state = self.state.borrow().clone();
-        if let Some(playback) = &self.playback
-            && !playback.buses.is_subset(&state.plays_on())
-        {
-            self.played(None);
+    fn spoke(&mut self, spoke: Spoke) {
+        match spoke {
+            Spoke::Recording(now) => self.change(|state| {
+                if let StandIn::Recording(playing) = &mut state.stand_in {
+                    playing.position_us = now;
+                }
+            }),
+            Spoke::FakeCar(looks) => drop(self.looks.send_replace(Some(*looks))),
+            Spoke::Ended => self.fall_silent(),
+        }
+    }
+
+    /// Nothing speaks for the car from now on, if anything did.
+    fn fall_silent(&mut self) {
+        let before = std::mem::replace(&mut self.voice, Voice::Nobody);
+        if matches!(before, Voice::Nobody) {
+            return;
+        }
+        self.change(|state| state.stand_in = StandIn::Nobody);
+        if matches!(before, Voice::FakeCar(_)) {
+            self.looks.send_replace(None);
+            self.note("The fake car stopped".into());
+            // Anything found meanwhile was only about that one.
+            self.change(|state| {
+                state.messages = self.project.messages.clone();
+                state.actions = self.project.actions.clone();
+            });
+        }
+    }
+
+    /// Whatever speaks for the car stops with the access it started with, including when the hub
+    /// goes away or another computer takes the bus. It never resumes by itself.
+    fn check_voice(&mut self) {
+        let allowed = self.state.borrow().plays_on();
+        if self.voice.buses().is_some_and(|it| !it.is_subset(&allowed)) {
+            self.fall_silent();
         }
     }
 
@@ -1091,6 +1191,9 @@ impl Actor {
         if let Some(recording) = &mut self.recording {
             recording.record(&frames);
         }
+        if let Voice::FakeCar(car) = &mut self.voice {
+            car.hear(&frames);
+        }
         for frame in &frames {
             self.latest.record(*frame);
             if let Some((link, _)) = &self.link
@@ -1168,13 +1271,6 @@ fn check_sendable(frames: &[Frame]) -> Result<(), CommandError> {
             frame.bus.label()
         ))),
         None => Ok(()),
-    }
-}
-
-async fn progress(playback: &mut Option<Playback>) -> Option<u64> {
-    match playback {
-        Some(playback) => playback.progress().await,
-        None => std::future::pending().await,
     }
 }
 

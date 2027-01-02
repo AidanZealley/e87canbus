@@ -199,7 +199,7 @@ fn a_recording_is_played_and_stopped_from_any_page(cx: &mut TestAppContext) {
     let mut app = App::open_bench(cx);
     app.press("secondary-3");
     app.wait("where it would be played", |app| app.shows("plays-on"));
-    let playing = |app: &App| app.engine.state().borrow().playing.clone();
+    let playing = |app: &App| app.engine.state().borrow().playing().cloned();
     app.click("play-drive");
     app.let_things_settle();
     assert_eq!(playing(&app), None, "played without access");

@@ -8,7 +8,7 @@ use cancraft_engine::compare::{Change, Comparison, Step, Try};
 use cancraft_engine::narrow::{self, Expects, Narrowing};
 use cancraft_engine::{
     Author, Connection, Countdown, Dial, Entry, EntryNumber, Investigation, InvestigationInfo,
-    Lasted, State, Trace, TraceRow, What, now_us,
+    Lasted, StandIn, State, Trace, TraceRow, What, now_us,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -28,7 +28,7 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
             "investigation": state.investigation,
             "highlights": state.highlights,
             "repeating": state.repeating,
-            "playing": state.playing,
+            "stand_in": state.stand_in,
             "person_present": state.attended,
         }));
     }
@@ -47,8 +47,12 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
             );
         }
     }
-    if let Some(playing) = &state.playing {
-        println!("Playing        {} to the bench", playing.investigation);
+    match &state.stand_in {
+        StandIn::Nobody => {}
+        StandIn::Recording(playing) => {
+            println!("Playing        {} to the bench", playing.investigation);
+        }
+        StandIn::FakeCar => println!("Playing        the fake car to the bench"),
     }
     let Some(investigation) = &state.investigation else {
         println!("Investigation  none open");

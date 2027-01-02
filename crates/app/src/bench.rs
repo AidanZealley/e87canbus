@@ -11,7 +11,7 @@ use std::time::Duration;
 use cancraft_core::can::{Access, Bus, CanId, Frame, Payload};
 use cancraft_core::hub::{HubRole, RepeatingFrame};
 use cancraft_core::pretend::{self, Dsc};
-use cancraft_engine::{Command, CommandError, Connection, Engine, Investigation, State};
+use cancraft_engine::{Command, CommandError, Connection, Engine, Investigation, StandIn, State};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{App, AsyncWindowContext, Context, Entity, Task, WeakEntity, Window};
@@ -133,7 +133,7 @@ fn obstacle(state: &State) -> Option<Obstacle> {
     if !is_bench(state) {
         return Some(Obstacle::NotABench);
     }
-    if state.playing.is_some() {
+    if state.stand_in != StandIn::Nobody {
         return Some(Obstacle::Playing);
     }
     if state.access(Bus::Kcan) < Access::Car {

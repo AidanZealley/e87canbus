@@ -233,6 +233,7 @@ pub async fn join(investigations: &Path) -> io::Result<Option<Engine>> {
         state: state_view,
         trace: trace_view,
         frames: None,
+        looks: None,
     }))
 }
 

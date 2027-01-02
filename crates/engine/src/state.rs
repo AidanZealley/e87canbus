@@ -45,8 +45,7 @@ pub struct State {
     pub counting: Option<Counting>,
     /// What the person is repeating. An agent's repeats are in the investigation's approvals.
     pub repeating: Vec<RepeatingFrame>,
-    /// The saved investigation being sent to a bench.
-    pub playing: Option<Playing>,
+    pub stand_in: StandIn,
     /// Every investigation on disk, newest first, including the open one.
     pub investigations: Vec<InvestigationInfo>,
     /// Ids to draw attention to on every screen.
@@ -83,6 +82,17 @@ pub enum Connection {
         hub: HubInfo,
         buses: Vec<BusStatus>,
     },
+}
+
+/// What is speaking for the car on a bench, which only one thing does at a time.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StandIn {
+    #[default]
+    Nobody,
+    /// A saved investigation.
+    Recording(Playing),
+    FakeCar,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,8 +224,17 @@ impl State {
     /// Where the traffic comes from.
     pub fn car(&self) -> CarKind {
         match &self.connection {
+            _ if self.stand_in == StandIn::FakeCar => CarKind::Fake,
             Connection::Connected { hub, .. } => hub.role.into(),
             _ => CarKind::Real,
+        }
+    }
+
+    /// The saved investigation being sent to a bench.
+    pub fn playing(&self) -> Option<&Playing> {
+        match &self.stand_in {
+            StandIn::Recording(playing) => Some(playing),
+            StandIn::Nobody | StandIn::FakeCar => None,
         }
     }
 
@@ -239,7 +258,7 @@ impl State {
         own.map_or(Access::Listen, |it| it.access)
     }
 
-    /// The buses a recording would be played on, as they allow this engine the car's ids.
+    /// The buses that something could speak for the car on, as they allow this engine the car's ids.
     pub fn plays_on(&self) -> BTreeSet<Bus> {
         let buses = Bus::ALL.into_iter();
         buses

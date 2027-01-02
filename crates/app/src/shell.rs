@@ -565,7 +565,7 @@ impl Shell {
     /// Shown wherever the saved investigation itself is not.
     fn render_playing(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let state = self.shared.live.read(cx).state();
-        let playing = state.playing.as_ref()?;
+        let playing = state.playing()?;
         if *self.tabs.place() == Place::Investigations && lists_saved(state) {
             return None;
         }
