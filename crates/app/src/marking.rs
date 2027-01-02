@@ -82,8 +82,9 @@ impl Marking {
     /// answer, otherwise the only one it could be.
     pub fn trying(&self, investigation: &Investigation) -> Option<EntryNumber> {
         let waiting = investigation.unanswered().filter(|entry| {
-            // Being asked for permission is nothing to try.
+            // Being asked for permission is nothing to try, and a target marks itself.
             matches!(&entry.what, What::Ask { frames, .. } if frames.is_empty())
+                && investigation.led_by(entry.number).is_none()
         });
         let waiting: Vec<EntryNumber> = waiting.map(|entry| entry.number).collect();
         match (self.chosen, waiting.as_slice()) {

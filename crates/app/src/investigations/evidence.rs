@@ -99,7 +99,7 @@ impl Investigations {
                         let (restless, _) = words::ruled_out(narrowing, step);
                         format!("{restless} of {came_in} changed by themselves")
                     }
-                    Expects::Change | Expects::NoChange => {
+                    Expects::Change | Expects::NoChange | Expects::Follow => {
                         format!("{came_in} came in, {left} got through")
                     }
                 };
@@ -306,13 +306,15 @@ impl Investigations {
         let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
         let out = id.and_then(|id| id.out);
         let out = out.filter(|out| evidence.step == Some(out.step));
-        let outcome = match (evidence.step, out) {
-            (None, _) => "",
-            (Some(_), Some(out)) => words::failing(out.why),
+        let alike = id.and_then(|id| id.dial.as_ref()).map(words::alike);
+        let outcome: SharedString = match (evidence.step, out) {
+            (None, _) => "".into(),
+            (Some(_), Some(out)) => words::failing(out.why).into(),
             (Some(step), None) => match narrowing.steps[step].expects {
-                Expects::Quiet if id.is_some_and(|id| id.restless) => "always changing",
-                Expects::Quiet => "still",
-                Expects::Change | Expects::NoChange => "got through",
+                Expects::Quiet if id.is_some_and(|id| id.restless) => "always changing".into(),
+                Expects::Quiet => "still".into(),
+                Expects::Change | Expects::NoChange => "got through".into(),
+                Expects::Follow => alike.map_or_else(|| "got through".into(), Into::into),
             },
         };
         let colour = match out {
@@ -374,6 +376,7 @@ pub(super) fn name(state: &State, key: Key) -> String {
 fn line(row: &Row, evidence: &Evidence, bands: &[(Try, Expects)], colour: Hsla) -> Div {
     let (between, heard_us) = (evidence.between.clone(), evidence.heard_us);
     let (points, bands) = (row.points.clone(), bands.to_vec());
+    let (led, other_way) = (evidence.led.clone(), row.other_way);
     let drawn = canvas(
         |_, _, _| {},
         move |bounds, (), window, cx| {
@@ -393,6 +396,21 @@ fn line(row: &Row, evidence: &Evidence, bands: &[(Try, Expects)], colour: Hsla) 
             let room = px(6.);
             let down =
                 |height: f32| bounds.bottom() - room - (bounds.size.height - room * 2.) * height;
+            // Behind the value, so that how far apart they are is plain.
+            for places in &led {
+                let mut path = PathBuilder::stroke(px(4.));
+                for (index, (at_us, height)) in places.iter().enumerate() {
+                    let height = if other_way { 1. - height } else { *height };
+                    let at = point(across(*at_us), down(height));
+                    match index {
+                        0 => path.move_to(at),
+                        _ => path.line_to(at),
+                    }
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, palette.good.opacity(0.4));
+                }
+            }
             let mut path = PathBuilder::stroke(px(1.3));
             let Some(&(_, mut height)) = points.first() else {
                 return;

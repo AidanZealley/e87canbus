@@ -286,6 +286,61 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
     assert!(!found.contains("DTC"), "named after the real car: {found}");
 }
 
+/// Someone turns the steering wheel after a target, a little late and never quite right.
+#[tokio::test]
+async fn a_dial_hidden_in_a_practice_car_can_be_found() {
+    let root = project_folder();
+    let (cockpit, buses, received) = practice::start(7);
+    let person = connected_in(&root, &hub_as(HubRole::Practice, buses, received).await).await;
+    cancraft(&root, &["start", "Steering"]).await.unwrap();
+    let asking = tokio::spawn({
+        let root = root.clone();
+        let ask = ["ask", "Turn the wheel", "--expect", "follow", "--seconds"];
+        let led = ["10", "--between", "Left", "Right", "--from-middle"];
+        async move { cancraft(&root, &[ask.as_slice(), &led].concat()).await }
+    });
+    let asked = until(&person, |state| {
+        let open = state.investigation.as_ref();
+        open.is_some_and(|it| it.unanswered().next().is_some())
+    });
+    let asked = asked.await;
+    let asked = asked.investigation.as_ref().unwrap();
+    let entry = asked.unanswered().next().unwrap().number;
+    let plan = asked.countdown(entry).unwrap().clone();
+    let by_hand = Command::Mark {
+        label: String::new(),
+        ask: Some(entry),
+        ongoing: false,
+    };
+    assert!(person.run(by_hand).await.is_err(), "nobody was led");
+    person.run(Command::StartCountdown { entry }).await.unwrap();
+    let counting = until(&person, |state| state.counting.is_some()).await;
+    let started_us = counting.counting.unwrap().started_us;
+    let steering = 4;
+    let mut shake = 0_f64;
+    while let Some(cue) = plan.cue(started_us, now_us()) {
+        shake += 0.11;
+        let place = plan.target(cue.into_us - 300_000).unwrap() + shake.sin() * 0.03;
+        cockpit
+            .positions
+            .send_modify(|it| it[steering] = place.clamp(0., 1.) as f32);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let told = asking.await.unwrap().unwrap();
+    assert!(told.contains("alike"), "{told}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let found = cancraft(&root, &["narrow"]).await.unwrap();
+    let itself = cockpit
+        .answers
+        .iter()
+        .find(|it| it.control == steering && it.itself)
+        .unwrap();
+    let id = format!("{}:{} ", itself.bus.interface(), itself.id);
+    assert!(found.contains(&id), "{id} is not in {found}");
+    assert!(found.contains("signed = true"), "{found}");
+    assert!(found.matches("alike").count() < 6, "{found}");
+}
+
 #[tokio::test]
 async fn waiting_for_a_change_ignores_what_always_changes() {
     let root = project_folder();

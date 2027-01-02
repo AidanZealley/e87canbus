@@ -267,7 +267,7 @@ impl Actor {
                 countdown,
             } => {
                 check_sendable(&frames)?;
-                if let Some(countdown) = countdown {
+                if let Some(countdown) = &countdown {
                     countdown.check().map_err(CommandError::Failed)?;
                     if !frames.is_empty() {
                         let reason = "permission to send needs no countdown";

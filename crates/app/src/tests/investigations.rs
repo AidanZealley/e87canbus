@@ -288,7 +288,7 @@ fn a_countdown_marks_for_you_and_can_be_done_again(cx: &mut TestAppContext) {
         frames: Vec::new(),
         expects: Some(Expects::Change),
         why: String::new(),
-        countdown: Some(Countdown {
+        countdown: Some(Countdown::Hold {
             times: 1,
             hold_ms: 500,
         }),
@@ -316,6 +316,45 @@ fn a_countdown_marks_for_you_and_can_be_done_again(cx: &mut TestAppContext) {
         let waiting = app.investigation().unanswered().next().map(|it| it.number);
         waiting.is_some_and(|number| number != request && app.shows(part("start", number)))
     });
+}
+
+#[gpui_kit::test]
+fn a_target_is_followed_and_never_marked_by_hand(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    let plans = [
+        Countdown::Follow {
+            seconds: 10,
+            low: "Left".into(),
+            high: "Right".into(),
+            from_middle: true,
+        },
+        Countdown::Settings {
+            settings: vec![1, 3, 2, 4],
+            each_ms: 2000,
+        },
+    ];
+    for plan in plans {
+        app.run(Command::Ask {
+            text: "Turn it".into(),
+            frames: Vec::new(),
+            expects: Some(Expects::Follow),
+            why: String::new(),
+            countdown: Some(plan),
+        });
+        let request = app.investigation().unanswered().next().unwrap().number;
+        app.wait("the request", |app| app.shows(part("start", request)));
+        assert!(!app.shows(part("try", request)));
+        app.click(part("start", request));
+        app.wait("the target", |app| app.shows("countdown"));
+        app.click("stop-countdown");
+        app.wait("the search again", |app| app.shows("search"));
+        app.click(part("no", request));
+        app.wait("no requests", |app| {
+            app.investigation().unanswered().next().is_none()
+        });
+    }
+    assert!(app.markers().is_empty());
 }
 
 #[gpui_kit::test]

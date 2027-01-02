@@ -143,11 +143,28 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
             why,
             times,
             seconds,
+            between,
+            from_middle,
+            settings,
             send,
             timeout,
         } => {
-            let hold_ms = seconds.map(|seconds| (seconds * 1000.).round() as u32);
-            let countdown = hold_ms.map(|hold_ms| Countdown { times, hold_ms });
+            let countdown = seconds.map(|seconds| {
+                let ms = (seconds * 1000.).round() as u32;
+                match <[String; 2]>::try_from(between) {
+                    Ok([low, high]) => Countdown::Follow {
+                        seconds: seconds.round() as u32,
+                        low,
+                        high,
+                        from_middle,
+                    },
+                    Err(_) if settings.is_empty() => Countdown::Hold { times, hold_ms: ms },
+                    Err(_) => Countdown::Settings {
+                        settings,
+                        each_ms: ms,
+                    },
+                }
+            });
             let ask = Command::Ask {
                 text,
                 frames: send.iter().map(|frame| frame.0).collect(),

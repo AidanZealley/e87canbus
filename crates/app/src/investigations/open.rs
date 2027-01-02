@@ -33,31 +33,51 @@ use crate::look::{self, Look as _, Palette, button};
 use crate::shell::dot;
 
 /// Tests anyone can do without an agent, what each asks for, and what the right id then does.
-const TESTS: [(&str, &str, Expects, Countdown); 3] = [
-    (
-        "Leave everything alone",
-        "Leave everything alone",
-        Expects::Quiet,
-        Countdown {
-            times: 1,
-            hold_ms: 15_000,
-        },
-    ),
-    (
-        "Do what you are looking for",
-        "Press and hold what you are looking for",
-        Expects::Change,
-        THREE_TIMES,
-    ),
-    (
-        "Do something else nearby",
-        "Press and hold something else nearby",
-        Expects::NoChange,
-        THREE_TIMES,
-    ),
-];
+fn tests() -> [(&'static str, &'static str, Expects, Countdown); 5] {
+    let follow = |low: &str, high: &str, from_middle| Countdown::Follow {
+        seconds: 20,
+        low: low.into(),
+        high: high.into(),
+        from_middle,
+    };
+    [
+        (
+            "Leave everything alone",
+            "Leave everything alone",
+            Expects::Quiet,
+            Countdown::Hold {
+                times: 1,
+                hold_ms: 15_000,
+            },
+        ),
+        (
+            "Do what you are looking for",
+            "Press and hold what you are looking for",
+            Expects::Change,
+            THREE_TIMES,
+        ),
+        (
+            "Do something else nearby",
+            "Press and hold something else nearby",
+            Expects::NoChange,
+            THREE_TIMES,
+        ),
+        (
+            "Turn something slowly, both ways",
+            "Turn what you are looking for, and keep up with the target",
+            Expects::Follow,
+            follow("Left", "Right", true),
+        ),
+        (
+            "Press something slowly",
+            "Press what you are looking for, and keep up with the target",
+            Expects::Follow,
+            follow("Released", "Pressed", false),
+        ),
+    ]
+}
 
-const THREE_TIMES: Countdown = Countdown {
+const THREE_TIMES: Countdown = Countdown::Hold {
     times: 3,
     hold_ms: 2000,
 };
@@ -80,7 +100,7 @@ impl Investigations {
             .dropdown_caret(true)
             .tooltip("Narrow it down yourself, without an agent")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                TESTS
+                tests()
                     .into_iter()
                     .fold(menu, |menu, (name, text, expects, countdown)| {
                         let page = page.clone();
@@ -90,7 +110,7 @@ impl Investigations {
                                 frames: Vec::new(),
                                 expects: Some(expects),
                                 why: String::new(),
-                                countdown: Some(countdown),
+                                countdown: Some(countdown.clone()),
                             };
                             let _ = page.update(cx, |this, cx| this.run(ask, window, cx));
                         }))
@@ -558,11 +578,11 @@ impl Investigations {
         let why = why.map(|why| div().text_color(palette.text).child(why.to_owned()));
         let nothing_to_mark = test.is_some_and(|(expects, _)| expects == Expects::Quiet);
         // Marking even one by hand is a choice to do the rest that way too.
-        let led = countdown.filter(|_| tries == 0);
+        let led = countdown.as_ref().filter(|_| tries == 0);
         let counting = state.counting.is_some_and(|it| it.ask == number);
         let plan = led.filter(|_| !counting).map(|countdown| {
             let plan = countdown::plan(countdown);
-            let by_hand = match nothing_to_mark {
+            let by_hand = match nothing_to_mark || countdown.leads() {
                 true => "",
                 false => " To mark it yourself instead, hold M each time.",
             };

@@ -2,7 +2,9 @@
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
 use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Out, Step, Why};
-use cancraft_engine::{Agent, Author, Entry, InvestigationInfo, Lasted, Playing, State, What};
+use cancraft_engine::{
+    Agent, Author, Dial, Entry, InvestigationInfo, Lasted, Playing, State, What,
+};
 
 use crate::known::{Key, known};
 use crate::live;
@@ -55,12 +57,14 @@ fn reinvitation(investigation: &InvestigationInfo) -> String {
 pub fn steps(steps: &[Step]) -> Vec<String> {
     let all = |expects| steps.iter().filter(|it| it.expects == expects).count();
     let (quiet, wrong) = (all(Expects::Quiet), all(Expects::NoChange));
-    let mut counts = [0; 3];
+    let followed = all(Expects::Follow);
+    let mut counts = [0; 4];
     let names = steps.iter().map(|step| {
         let (kind, name, only) = match step.expects {
             Expects::Quiet => (0, "Quiet time", quiet == 1),
             Expects::Change => (1, "Try", false),
             Expects::NoChange => (2, "Decoy", wrong == 1),
+            Expects::Follow => (3, "Sweep", followed == 1),
         };
         counts[kind] += 1;
         match only {
@@ -80,6 +84,9 @@ pub fn purpose(expects: Expects) -> &'static str {
         Expects::Change => "The right ID changes every time. One that missed a try is out.",
         Expects::NoChange => {
             "This was something else, so the right ID stays still. One that changed is out."
+        }
+        Expects::Follow => {
+            "You were led along a path. A number in the right ID went the same way at the same time."
         }
     }
 }
@@ -107,7 +114,48 @@ pub fn failing(why: Why) -> &'static str {
         Why::Still | Why::Usual => "did not react",
         Why::Missed => "missed this one",
         Why::Also => "changed too",
+        Why::Unlike => "did not follow",
     }
+}
+
+/// How well a number followed, such as `97% alike`.
+pub fn alike(dial: &Dial) -> String {
+    format!("{:.0}% alike", (dial.like.abs() * 100.).floor())
+}
+
+/// Where a number is and how it went, as a sentence.
+fn dial(dial: &Dial) -> String {
+    let Dial {
+        signal,
+        like,
+        late_ms,
+        ..
+    } = dial;
+    let byte = signal.start / 8;
+    let place = match signal.length {
+        4 if signal.start % 8 == 0 => format!("The low half of byte {byte}"),
+        4 => format!("The high half of byte {byte}"),
+        8 => format!("Byte {byte}"),
+        12 => format!(
+            "The {} bits across bytes {byte} and {}",
+            signal.length,
+            byte + 1
+        ),
+        _ => format!("Bytes {byte} and {} together", byte + 1),
+    };
+    let way = if *like < 0. {
+        ", the other way round"
+    } else {
+        ""
+    };
+    let late = match late_ms {
+        100.. => format!(", {:.1} s behind", *late_ms as f64 / 1000.),
+        _ => String::new(),
+    };
+    format!(
+        "{place} went where you were led{way}, {}{late}.",
+        alike(dial)
+    )
 }
 
 /// What became of one id, as a sentence. `names` are of the steps.
@@ -118,6 +166,9 @@ pub fn story(id: &Narrowed, names: &[String]) -> String {
         ""
     };
     let Some(Out { step, why }) = id.out else {
+        if let Some(found) = &id.dial {
+            return format!("Still possible. {}", dial(found));
+        }
         return match names {
             [] => format!("Nothing has been tested yet.{ignored}"),
             _ => format!("Still possible. It has done what every test expected.{ignored}"),
@@ -129,6 +180,7 @@ pub fn story(id: &Narrowed, names: &[String]) -> String {
         Why::Usual => format!("Ruled out by {name}. It changed, but only as it always does."),
         Why::Missed => format!("Ruled out by {name}. It changed before, but not this time."),
         Why::Also => format!("Ruled out by {name}. It changed for that too."),
+        Why::Unlike => format!("Ruled out by {name}. Nothing in it went where you were led."),
     }
 }
 
@@ -331,6 +383,7 @@ pub fn entry(entry: &Entry, investigation: &InvestigationInfo) -> (String, Strin
                 Expects::Quiet => "nothing is touched",
                 Expects::Change => "it should change",
                 Expects::NoChange => "it should not change",
+                Expects::Follow => "it should go where you were led",
             };
             let of: Vec<String> = of.iter().map(u32::to_string).collect();
             let title = format!("Test of {}, {expects}", of.join(", "));

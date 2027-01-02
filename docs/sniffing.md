@@ -37,6 +37,7 @@ the IDs that did something else there fall away. The lines that reach the right 
 | **Quiet time** | Nothing was touched. Whatever changed does so by itself, and that part of it is ignored |
 | **Try** | You did the thing, so the right ID changed |
 | **Decoy** | You did something else, so the right ID did not change |
+| **Sweep** | You kept up with a target, so a number in the right ID went the same way |
 
 Click a test to see what each ID did at the time, with your marks shaded. Click a line or a row to
 follow one ID from the start and read why it is still possible or not. None of this changes the
@@ -48,8 +49,8 @@ every test is worked out again. **Put the mark back** returns it to where you ma
 To see something else beside it, right-click any tab and choose **Move to new window**. Its tab comes
 back when you close that window.
 
-**New test** asks for quiet time, tries or a decoy without an agent, so you can do a whole search by
-yourself.
+**New test** asks for quiet time, tries, a decoy or a sweep without an agent, so you can do a whole
+search by yourself.
 
 ### Being counted in
 
@@ -63,6 +64,21 @@ nothing else to press.
   press. What was tried before stays in the activity but no longer counts.
 
 Only do this parked.
+
+### Following a target
+
+Something that turns or moves, such as the steering wheel or the accelerator, says more when it moves
+slowly than when it is pressed. So the app shows a green dot and the path it is about to take. Move
+the real thing so that it is always where the dot is. What the two ends mean is written beside them,
+such as **Released** and **Halfway down**.
+
+You will be a little late and a little wrong, and that is fine. Every ID is searched for a number that
+went the same way, and each one left shows how alike the two were, with the target's path in green
+behind it. The path turns back unevenly on purpose. Plenty in a car rises and falls by itself, but not
+like this.
+
+For something with settings, such as a fan, the app says which one to set instead, with a sound at
+each change.
 
 On the right is everything between you and the agent. The dot is green while it is listening, which
 means it will notice what you do or write straight away. If it says no agent is there, copy the
@@ -95,6 +111,22 @@ With `--seconds` the app counts the person in and marks each try, so word the re
 hold, such as "Press and hold the DTC button". They choose when to start, and it is answered by
 itself at the end. Leave `--seconds` out for anything that cannot be timed. They may also do one again
 because it went wrong: the first is then answered "no" and a new request takes its place.
+
+**For anything that turns or moves, use a sweep** instead of steps 2 and 3. The app shows a target that
+goes slowly to and fro, and the person keeps up with it:
+
+```sh
+cancraft ask "Turn the steering wheel" --expect follow \
+    --between "Half a turn left" "Half a turn right" --from-middle --seconds 20
+cancraft ask "Press the accelerator gently" --expect follow \
+    --between "Released" "Halfway down" --seconds 20
+cancraft ask "Turn the fan up and down" --expect follow --settings 1,4,2,6,3 --seconds 4
+```
+
+Say exactly how far each end is, and choose ends they can reach slowly and safely where they are
+parked. Leave out `--from-middle` for anything that rests at one end. One sweep usually leaves the
+value itself and others worked out from it. A second with other ends, or a decoy, tells them apart.
+Ask for a sweep first, because a number that is never quite still looks like noise to the other tests.
 
 Each of those is a test. Every try at it rules out the ids that did something else, and the command
 prints how many are left and what they did. `cancraft narrow` prints it again. The person sees the
@@ -133,6 +165,21 @@ ptcan:0x19E unknown (2 times otherwise)
 - `00→04 stayed` changed and remained, like a mode being switched. Alternating values mean a toggle.
 - "only sent during the tries" means the id is silent until something happens.
 - Ids that also change at other times come last and need more doubt.
+
+A sweep prints the number that followed instead of bits that changed:
+
+```text
+ptcan:0x0C8 unknown (97% alike, 0.3 s behind)
+    signal: start = 8, length = 16, order = "little", signed = true
+```
+
+- Over 95% is a good match for a human hand. Under 90% is ruled out.
+- Being further behind than the rest suggests a value that is filtered, or worked out from another.
+- "the other way round" means that it falls as the target rises.
+- The second line goes straight into a `[[message.signal]]` below. Its scale and unit are still unknown:
+  find them by asking for two positions the person can measure.
+- How long the number is may be a byte out, as the lowest bits of a value say little. Look at the bytes
+  beside it with `history`.
 
 Quiet time rules nothing out by itself. It shows what changes all the time, which is then ignored.
 

@@ -14,6 +14,8 @@ use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 use serde::{Deserialize, Serialize};
 
 use crate::compare::{ByteChange, Change, Step as Values, Try};
+use crate::countdown::Countdown;
+use crate::follow::{Dial, LATE_US, Target, places};
 use crate::investigation::{EntryNumber, Investigation};
 
 /// People mark what they do a little early or late, so each try is widened by this much.
@@ -39,13 +41,16 @@ pub enum Expects {
     Change,
     /// It does not, because this is something else, such as the button beside it.
     NoChange,
+    /// Some number in it goes where the person was led, such as the angle of the steering wheel.
+    Follow,
 }
 
 /// Something that happened, and what should have come of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Window {
+pub(crate) struct Window<'a> {
     pub expects: Expects,
     pub when: Try,
+    /// What the person was led by, when something should have followed it.
+    pub led_by: Option<&'a Countdown>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -85,6 +90,8 @@ pub struct Narrowed {
     pub out: Option<Out>,
     /// What it did in every try, while it is still possible.
     pub change: Option<Change>,
+    /// The number in it that followed every target, while it is still possible.
+    pub dial: Option<Dial>,
     /// It changed in every try, but only as it always does.
     #[serde(skip)]
     pub(crate) usual_every_time: bool,
@@ -109,6 +116,8 @@ pub enum Why {
     Missed,
     /// It changed when it should not have.
     Also,
+    /// Nothing in it went where the person was led.
+    Unlike,
 }
 
 /// What every id said, leaving out repeats.
@@ -194,6 +203,19 @@ impl Id {
         &self.changes[from..until.max(from)]
     }
 
+    /// Its data at each of these moments, which are in order. `None` unless it was heard from the
+    /// first of them.
+    fn at(&self, moments: impl Iterator<Item = u64>) -> Option<Vec<u64>> {
+        let mut next = 0;
+        let said = moments.map(|at_us| {
+            while self.changes.get(next).is_some_and(|it| it.at_us <= at_us) {
+                next += 1;
+            }
+            Some(self.changes[next.checked_sub(1)?].bits)
+        });
+        said.collect()
+    }
+
     fn in_try(&self, window: Try) -> InTry<'_> {
         let before = self.before(window.from_us).map(|said| said.bits);
         let during = self.during(window.from_us, window.until_us);
@@ -268,14 +290,21 @@ impl InTry<'_> {
 pub fn narrow(history: &History, investigation: &Investigation) -> Narrowing {
     let mut steps = investigation.steps();
     // Judging one before its last moment has been heard would rule out ids only to bring them back.
-    let heard =
-        |when: &Try| !investigation.is_recording() || history.last_us >= when.until_us + SLACK_US;
     for step in &mut steps {
+        let after = match step.expects {
+            Expects::Follow => LATE_US,
+            Expects::Quiet | Expects::Change | Expects::NoChange => SLACK_US,
+        };
+        let heard =
+            |when: &Try| !investigation.is_recording() || history.last_us >= when.until_us + after;
         step.when = step.when.filter(heard);
     }
     let done = steps.iter().filter_map(|step| {
-        let (expects, when) = (step.expects, step.when?);
-        Some(Window { expects, when })
+        Some(Window {
+            expects: step.expects,
+            when: step.when?,
+            led_by: step.marker.and_then(|marker| investigation.led_by(marker)),
+        })
     });
     let windows: Vec<Window> = done.collect();
     let judged = judge(history, &windows, &investigation.marked());
@@ -327,53 +356,25 @@ pub(crate) fn judge(history: &History, windows: &[Window], marked: &[Try]) -> Ju
             .filter(|it| it.expects == Expects::Change)
             .map(|it| wide(it.when)),
     );
-    let ids = history.ids.iter().map(|((bus, id), said)| {
-        let (flips, appearances) = said.elsewhere(&busy);
-        let noise = (0..64)
-            .filter(|bit| odds.likely_luck(flips[*bit]))
-            .fold(0_u64, |mask, bit| mask | 1 << bit);
-        let mut following = Following {
-            bits: !noise,
-            // An id that comes and goes by itself says nothing by coming.
-            appearing: !odds.likely_luck(appearances),
-            began: false,
-            out: None,
-        };
-        let (mut mask, mut in_every) = (0, u64::MAX);
-        let mut tries = Vec::new();
-        for (step, window) in windows.iter().enumerate() {
-            if window.expects == Expects::Quiet {
-                continue;
-            }
-            let this = said.in_try(wide(window.when));
-            mask |= this.flipped & !noise;
-            following.apply(step, window.expects, &this);
-            if window.expects == Expects::Change {
-                in_every &= this.flipped;
-                tries.push(this);
+    let targets: Vec<Option<Target>> = windows
+        .iter()
+        .map(|it| {
+            Target::of(
+                it.led_by.filter(|_| it.expects == Expects::Follow)?,
+                it.when,
+            )
+        })
+        .collect();
+    let everywhere = places();
+    let ids = history.ids.iter().map(|(key, said)| {
+        let mut id = Following::new(*key, said, &busy, &odds);
+        for (step, (window, target)) in windows.iter().zip(&targets).enumerate() {
+            match target {
+                Some(target) => id.follow(step, window.when, target, &everywhere),
+                None => id.apply(step, window.expects, wide(window.when)),
             }
         }
-        let change = (following.out.is_none() && !tries.is_empty()).then(|| {
-            let bits = following.bits;
-            let most = (0..64).filter(|bit| bits >> bit & 1 == 1);
-            Change {
-                bus: *bus,
-                id: *id,
-                appeared: following.appearing,
-                bytes: bytes(bits, &tries),
-                elsewhere: most.map(|bit| flips[bit]).max().unwrap_or(appearances),
-            }
-        });
-        let only_usual = following.out.is_some() && in_every & noise != 0 && in_every & !noise == 0;
-        Narrowed {
-            bus: *bus,
-            id: *id,
-            restless: noise != 0,
-            mask,
-            out: following.out,
-            change,
-            usual_every_time: !tries.is_empty() && only_usual,
-        }
+        id.done()
     });
     Judged {
         ids: ids.collect(),
@@ -382,39 +383,146 @@ pub(crate) fn judge(history: &History, windows: &[Window], marked: &[Try]) -> Ju
 }
 
 /// What could still be the answer within one id.
-struct Following {
+struct Following<'a> {
+    key: (Bus, CanId),
+    said: &'a Id,
+    /// What no test has ruled out.
     bits: u64,
+    /// The bits that change by themselves, which only a number that follows something can use.
+    noise: u64,
+    /// The bits that changed in any try, apart from noise.
+    mask: u64,
+    /// The bits that changed in every try, noise and all.
+    in_every: u64,
+    tries: Vec<InTry<'a>>,
+    flips: [u32; 64],
+    appearances: u32,
     /// Whether it could be that the id is sent only while it happens.
     appearing: bool,
-    /// Whether anything that should change it has been tried.
-    began: bool,
+    /// The numbers that followed every target so far, best first, once there has been one. From
+    /// then on it is these that are judged, and not single bits.
+    dials: Option<Vec<Dial>>,
     out: Option<Out>,
 }
 
-impl Following {
-    fn apply(&mut self, step: usize, expects: Expects, this: &InTry) {
+impl<'a> Following<'a> {
+    fn new(key: (Bus, CanId), said: &'a Id, busy: &[Try], odds: &Odds) -> Self {
+        let (flips, appearances) = said.elsewhere(busy);
+        let noise = (0..64)
+            .filter(|bit| odds.likely_luck(flips[*bit]))
+            .fold(0_u64, |mask, bit| mask | 1 << bit);
+        Self {
+            key,
+            said,
+            bits: u64::MAX,
+            noise,
+            mask: 0,
+            in_every: u64::MAX,
+            tries: Vec::new(),
+            flips,
+            appearances,
+            // An id that comes and goes by itself says nothing by coming.
+            appearing: !odds.likely_luck(appearances),
+            dials: None,
+            out: None,
+        }
+    }
+
+    fn apply(&mut self, step: usize, expects: Expects, when: Try) {
+        let changes = match expects {
+            Expects::Quiet | Expects::Follow => return,
+            Expects::Change => true,
+            Expects::NoChange => false,
+        };
+        let this = self.said.in_try(when);
+        self.mask |= this.flipped & !self.noise;
+        let first = self.tries.is_empty();
+        let flipped = this.flipped;
+        let appeared = this.appeared;
+        let bits = this.during.iter().map(|said| said.bits);
+        let said: Vec<u64> = this.before.into_iter().chain(bits).collect();
+        if changes {
+            self.in_every &= flipped;
+            self.tries.push(this);
+        }
         if self.out.is_some() {
             return;
         }
-        let why = match expects {
-            Expects::Quiet => return,
-            Expects::Change => {
-                self.bits &= this.flipped;
-                self.appearing &= this.appeared;
-                match (std::mem::replace(&mut self.began, true), this.flipped) {
-                    (true, _) => Why::Missed,
-                    (false, 0) => Why::Still,
-                    (false, _) => Why::Usual,
-                }
-            }
-            Expects::NoChange => {
-                self.bits &= !this.flipped;
-                self.appearing &= !this.appeared;
-                Why::Also
-            }
+        self.bits &= if changes { flipped } else { !flipped };
+        self.appearing &= appeared == changes;
+        let why = match (changes, first, flipped) {
+            (false, ..) => Why::Also,
+            (true, false, _) => Why::Missed,
+            (true, true, 0) => Why::Still,
+            (true, true, _) => Why::Usual,
         };
-        if self.bits == 0 && !self.appearing {
+        match self.dials {
+            Some(_) => self.keep(step, why, |dial| {
+                dial.moved(said.iter().copied()) == changes
+            }),
+            None if self.bits & !self.noise == 0 && !self.appearing => {
+                self.out = Some(Out { step, why });
+            }
+            None => {}
+        }
+    }
+
+    fn follow(&mut self, step: usize, when: Try, target: &Target, everywhere: &[Dial]) {
+        if self.out.is_some() {
+            return;
+        }
+        let said = self.said.at(target.moments(when)).unwrap_or_default();
+        let bits = self.bits;
+        let places = self.dials.take().unwrap_or_else(|| {
+            let possible = everywhere.iter().filter(|it| it.mask & bits != 0);
+            possible.cloned().collect()
+        });
+        let dials = target.follow(&places, &said);
+        if dials.is_empty() {
+            let why = Why::Unlike;
             self.out = Some(Out { step, why });
+        }
+        self.dials = Some(dials);
+    }
+
+    fn keep(&mut self, step: usize, why: Why, right: impl Fn(&Dial) -> bool) {
+        let dials = self.dials.get_or_insert_default();
+        dials.retain(right);
+        if dials.is_empty() {
+            self.out = Some(Out { step, why });
+        }
+    }
+
+    fn done(self) -> Narrowed {
+        let (bus, id) = self.key;
+        let usual = self.in_every & self.noise != 0 && self.in_every & !self.noise == 0;
+        let usual_every_time = !self.tries.is_empty() && self.out.is_some() && usual;
+        let left = self.out.is_none();
+        let dial = self.dials.and_then(|dials| dials.into_iter().next());
+        let dial = dial.filter(|_| left);
+        let change = (left && !self.tries.is_empty()).then(|| {
+            let bits = self.bits & !self.noise;
+            let most = (0..64).filter(|bit| bits >> bit & 1 == 1);
+            Change {
+                bus,
+                id,
+                appeared: self.appearing,
+                bytes: bytes(bits, &self.tries),
+                elsewhere: most
+                    .map(|bit| self.flips[bit])
+                    .max()
+                    .unwrap_or(self.appearances),
+            }
+        });
+        Narrowed {
+            bus,
+            id,
+            restless: self.noise != 0,
+            mask: self.mask,
+            out: self.out,
+            change,
+            dial,
+            usual_every_time,
         }
     }
 }
@@ -484,8 +592,10 @@ fn bits(data: Payload) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::countdown::Counting;
     use crate::investigation::{Answer, Author, InvestigationInfo, Lasted, What};
     use cancraft_core::can::Frame;
+    use cancraft_core::catalogue::ByteOrder;
 
     const SECOND: u64 = 1_000_000;
 
@@ -703,5 +813,126 @@ mod tests {
             .map(|(at, value)| (at / 1_000_000, *value))
             .collect();
         assert_eq!(drawn, [(22, 0), (25, 1), (26, 0)]);
+    }
+
+    /// Twelve ids for 70 seconds. The wheel is turned after a target from 20 to 40, and the pedal
+    /// is pressed at 50.
+    fn dials() -> History {
+        let plan = led();
+        let mut dice = 1_u64;
+        let mut history = History::default();
+        let (mut slow, mut wander) = (0.5, 100.);
+        for tick in 0..3500_u64 {
+            let at_us = tick * SECOND / 50;
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            let roll = (dice >> 40) as f64 / f64::from(1 << 24);
+            // Behind the target by a third of a second, and never quite where it is.
+            let into = at_us as i64 - 20 * SECOND as i64 - 330_000;
+            let shake = (tick as f64 / 31.).sin() * 0.04;
+            let wheel = plan.target(into).unwrap() + shake;
+            let pedal = f64::from(held(at_us * 10 / SECOND, &[50]));
+            slow += (wheel - slow) * 0.03;
+            wander += roll - 0.5;
+            let count = (tick % 15) as u8;
+            let angle = (((wheel - 0.5) * 9000.) as i16).to_le_bytes();
+            let other = ((8000. - wheel * 6000.) as u16).to_be_bytes();
+            let said: [(u16, [u8; 4]); 8] = [
+                (ANGLE, [count, angle[0], angle[1], 9]),
+                (OTHER_WAY, [0xFF, other[0], other[1], count]),
+                (SLOW, [(slow * 200.) as u8, 0, 0, count]),
+                (PEDAL, [(pedal * 200.) as u8, 0, 0, count]),
+                (BOTH_DIALS, [(wheel * 100. + pedal * 90.) as u8, 0, 0, 0]),
+                (WANDERS, [0, wander as u8, (at_us / SECOND) as u8, 0]),
+                (COUNTS, [count, tick as u8, (roll * 255.) as u8, 0]),
+                (NEVER, [1, 2, 3, 4]),
+            ];
+            for (id, data) in said {
+                history.add(&TimedFrame {
+                    at_us,
+                    frame: Frame {
+                        bus: Bus::Ptcan,
+                        id: CanId::new(id),
+                        data: Payload::new(&data).unwrap(),
+                    },
+                    sent: false,
+                });
+            }
+        }
+        history
+    }
+
+    fn led() -> Countdown {
+        Countdown::Follow {
+            seconds: 20,
+            low: "Left".into(),
+            high: "Right".into(),
+            from_middle: true,
+        }
+    }
+
+    const ANGLE: u16 = 0x0C8;
+    const OTHER_WAY: u16 = 0x0C9;
+    const SLOW: u16 = 0x0CA;
+    const PEDAL: u16 = 0x0CB;
+    const BOTH_DIALS: u16 = 0x0CC;
+    const WANDERS: u16 = 0x0CD;
+    const COUNTS: u16 = 0x0CE;
+    const NEVER: u16 = 0x0CF;
+
+    #[test]
+    fn a_number_that_follows_the_target_is_found_wherever_it_is() {
+        let mut investigation = empty();
+        let plan = led();
+        let ask = What::Ask {
+            text: String::new(),
+            frames: Vec::new(),
+            countdown: Some(plan.clone()),
+            answer: None,
+        };
+        let ask = investigation.add(16 * SECOND, Author::Agent, ask);
+        investigation.expect(Expects::Follow, &[ask]);
+        let started_us = 17 * SECOND;
+        investigation.finish(Counting { ask, started_us }).unwrap();
+        let history = dials();
+        let found = narrow(&history, &investigation);
+        let dial = |id: u16| {
+            let id = CanId::new(id);
+            let found = found.ids.iter().find(|it| it.id == id).unwrap();
+            found.dial.clone()
+        };
+        let angle = dial(ANGLE).unwrap();
+        let place = (angle.signal.start, angle.signal.length, angle.signal.signed);
+        assert_eq!(place, (8, 16, true), "{angle:?}");
+        assert!(angle.like > 0.95, "{angle:?}");
+        assert!((200..=500).contains(&angle.late_ms), "{angle:?}");
+        let other = dial(OTHER_WAY).unwrap();
+        assert!(other.like < -0.95, "{other:?}");
+        assert_eq!(other.signal.order, ByteOrder::Big);
+        assert!(dial(SLOW).unwrap().late_ms > angle.late_ms);
+        assert!(dial(BOTH_DIALS).is_some());
+        for id in [PEDAL, WANDERS, COUNTS, NEVER] {
+            assert_eq!(out(&found, id), Some((0, Why::Unlike)), "{id:X}");
+        }
+
+        // A decoy still tells the two apart, by how far each goes and not by single bits.
+        let pedal = investigation.press(50, None);
+        investigation.expect(Expects::NoChange, &[pedal]);
+        let found = narrow(&history, &investigation);
+        assert_eq!(out(&found, BOTH_DIALS), Some((1, Why::Also)));
+        for id in [ANGLE, OTHER_WAY, SLOW] {
+            assert_eq!(out(&found, id), None, "{id:X}");
+        }
+    }
+
+    #[test]
+    fn nothing_can_follow_what_never_led() {
+        let mut investigation = empty();
+        let ask = investigation.ask(1);
+        let press = investigation.press(20, Some(ask));
+        for entry in [ask, press] {
+            let text = String::new();
+            let test = investigation.test(0, Author::Agent, Expects::Follow, vec![entry], text);
+            assert!(test.is_err());
+        }
     }
 }

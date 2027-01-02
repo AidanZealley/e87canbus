@@ -71,6 +71,7 @@ pub fn compare(
         .map(|when| Window {
             expects: Expects::Change,
             when: *when,
+            led_by: None,
         })
         .collect();
     let mut history = History::default();

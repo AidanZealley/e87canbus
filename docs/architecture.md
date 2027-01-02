@@ -64,8 +64,12 @@ request in one go when it ends. Until then nothing is written, so stopping one l
 One that went wrong is asked again as a new request. The first is then answered "no", which is enough
 for its tries not to count.
 
-A `Test` says what the right id should have done while something was tried: changed, not changed, or
-nothing while the car was left alone. Taken in order, the tests narrow down the ids. Which are left
+Some countdowns lead the person along a path as well as saying when. Where the target is follows from
+the plan and the clock in the same way, so the path that was shown and the one that the recording is
+compared with are one function, `Countdown::target`.
+
+A `Test` says what the right id should have done while something was tried: changed, not changed, gone
+where the person was led, or nothing while the car was left alone. Taken in order, the tests narrow down the ids. Which are left
 is never saved. `narrow` in the engine works it out from the frames and the entries, for the app and
 `cancraft` alike, so the two cannot disagree and a corrected mark or a later test is enough to change
 the answer.

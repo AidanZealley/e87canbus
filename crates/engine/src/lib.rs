@@ -8,6 +8,7 @@ mod actor;
 mod clock;
 pub mod compare;
 mod countdown;
+mod follow;
 mod investigation;
 mod link;
 mod modules;
@@ -20,6 +21,7 @@ mod state;
 
 pub use clock::now_us;
 pub use countdown::{Countdown, Counting, Cue, Doing};
+pub use follow::Dial;
 pub use investigation::{
     Answer, Approved, Author, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
 };
