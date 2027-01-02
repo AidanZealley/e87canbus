@@ -134,7 +134,8 @@ pub enum CommandError {
     NotConnected,
     #[error("there is no module at {0}")]
     NoModule(ModuleAddress),
-    /// The hub only listens until asked, so the module could not be sent a request.
+    /// The hub only listens until asked, or another laptop holds K-CAN, so the module could not be
+    /// sent a request.
     #[error("allow sending to modules on K-CAN first")]
     NeedsAccess,
     #[error("the module did not answer")]

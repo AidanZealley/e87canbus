@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus, Frame, TimedFrame};
+use e87_core::can::{Access, Frame, TimedFrame};
 use e87_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use e87_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -11,7 +11,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
 use crate::link::{Link, LinkEvent};
-use crate::modules::{Happened, MaySend, Module, ModuleRequest, ModuleStatus, Sessions};
+use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Sessions};
 use crate::project::Project;
 use crate::recording::{self, Recording};
 use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
@@ -27,6 +27,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
     });
     let (requests, inbox) = mpsc::channel(64);
     let (state, state_view) = watch::channel(Arc::new(State {
+        client: client_name(),
         messages: project.messages.clone(),
         units: project.units.clone(),
         actions: project.actions.clone(),
@@ -47,15 +48,9 @@ pub fn start(project: Project, attended: bool) -> Engine {
     if let Err(error) = project.claim.serve(&engine) {
         eprintln!("e87 cannot join: {error}");
     }
-    let client = client_name();
-    let may_send = MaySend {
-        state: state.subscribe(),
-        client: client.as_str().into(),
-    };
     let definitions = project.definitions.clone().into();
     let actor = Actor {
-        modules: Sessions::new(definitions, project.firmware(), may_send),
-        client,
+        modules: Sessions::new(definitions, project.firmware(), state.subscribe()),
         project,
         recording: None,
         link: None,
@@ -76,7 +71,6 @@ fn client_name() -> String {
 }
 
 struct Actor {
-    client: String,
     project: Project,
     /// The open session. [`State`] holds a copy of what it says.
     recording: Option<Recording>,
@@ -131,7 +125,8 @@ impl Actor {
         match command {
             Command::Connect { address } => {
                 self.forget_hub("switching to another");
-                self.link = Some(Link::open(address.clone(), self.client.clone()));
+                let client = self.state.borrow().client.clone();
+                self.link = Some(Link::open(address.clone(), client));
                 self.change(|state| {
                     state.connection = Connection::Connecting {
                         address,
@@ -223,15 +218,11 @@ impl Actor {
     }
 
     fn ask_module(&mut self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
-        if is_can(&address) && !self.may_send_to_modules() {
+        if is_can(&address) && !self.state.borrow().reaches_modules() {
             let _ = reply.send(Err(CommandError::NeedsAccess));
             return;
         }
         self.modules.ask(address, request, reply);
-    }
-
-    fn may_send_to_modules(&self) -> bool {
-        self.state.borrow().access(Bus::Kcan) >= Access::Modules
     }
 
     fn module_did(&mut self, happened: Happened) {

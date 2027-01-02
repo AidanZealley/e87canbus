@@ -12,13 +12,14 @@ use e87_core::can::{Access, CanId, Payload};
 use e87_core::hub::ToHub;
 use e87_core::module::uds::{self, Request, Response, Routine};
 use e87_core::module::{ANNOUNCE_TIMEOUT_MS, Announcement, Definition, Node, REVISIONS, Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout_at};
 
 use super::install::{self, Firmware};
-use super::line::{CanLine, Gone, Line, MaySend, Said};
+use super::line::{CanLine, Gone, Line, Said};
 use super::{ModuleRequest, ModuleStatus, usb};
+use crate::state::State;
 use crate::{CommandError, Reply};
 
 /// A board takes about a second to start, and opening its port may have restarted it.
@@ -77,11 +78,11 @@ impl Session {
     pub fn over_can(
         node: Node,
         hub: mpsc::Sender<ToHub>,
-        may_send: MaySend,
+        state: watch::Receiver<Arc<State>>,
         definitions: Arc<[Definition]>,
     ) -> Self {
         let (frames, heard) = mpsc::channel(256);
-        let line = Line::Can(CanLine::new(node, hub, may_send, heard));
+        let line = Line::Can(CanLine::new(node, hub, state, heard));
         Self::start(Some(frames), definitions, |talk| talk.over_can(line))
     }
 
@@ -703,7 +704,7 @@ mod tests {
     use super::*;
     use crate::modules::Module;
     use crate::modules::line::UsbLine;
-    use crate::state::{Connection, HubInfo, State};
+    use crate::state::{Connection, HubInfo};
 
     const STEERING: &str = include_str!("../../../../modules/steering.toml");
 
@@ -889,33 +890,31 @@ mod tests {
         restarts: impl Fn(usize) -> bool + Send + 'static,
     ) -> Bench {
         let (hub, mut asked) = mpsc::channel(16);
-        let may_send = MaySend {
-            state: tokio::sync::watch::channel(Arc::new(State {
-                connection: Connection::Connected {
-                    address: String::new(),
-                    hub: HubInfo {
-                        name: String::new(),
-                        version: String::new(),
-                        role: HubRole::Simulated,
-                    },
-                    buses: vec![BusStatus {
-                        bus: Bus::Kcan,
-                        link: Link::Up,
-                        access: Access::Modules,
-                        held_by: Some("e87".into()),
-                        received: 0,
-                        sent: 0,
-                        errors: 0,
-                        dropped: 0,
-                    }],
-                },
-                ..State::default()
-            }))
-            .1,
+        let state = State {
             client: "e87".into(),
+            connection: Connection::Connected {
+                address: String::new(),
+                hub: HubInfo {
+                    name: String::new(),
+                    version: String::new(),
+                    role: HubRole::Simulated,
+                },
+                buses: vec![BusStatus {
+                    bus: Bus::Kcan,
+                    link: Link::Up,
+                    access: Access::Modules,
+                    held_by: Some("e87".into()),
+                    received: 0,
+                    sent: 0,
+                    errors: 0,
+                    dropped: 0,
+                }],
+            },
+            ..State::default()
         };
+        let state = watch::channel(Arc::new(state)).1;
         let definitions = Arc::new([Definition::parse(STEERING).unwrap()]);
-        let session = Session::over_can(Node::new(2), hub, may_send, definitions);
+        let session = Session::over_can(Node::new(2), hub, state, definitions);
         let frames = session.frames.clone().unwrap();
         let announce = |module: &Steering| module.0.lock().unwrap().module.announce().unwrap();
         frames.send(announce(&module)).await.unwrap();

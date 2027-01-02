@@ -17,7 +17,7 @@ use gpui_kit::{
 
 use super::ModulePage;
 use super::settings::Edit;
-use crate::inspector::{block, title};
+use crate::inspector::{block, saved_as, title};
 use crate::look::{Look as _, button};
 use crate::shell::dot;
 use crate::shortcut;
@@ -139,10 +139,14 @@ impl ModulePage {
             Some(_) => (None, "Nothing".into(), palette.faint, false),
             None => (None, "Not read yet".into(), palette.faint, false),
         };
-        let label = match held_back {
-            true => format!("Button {number}, {text}, does nothing yet"),
-            false => format!("Button {number}, {text}"),
-        };
+        let unsaved = self.saved_instead(id, cx).is_some();
+        let mut label = format!("Button {number}, {text}");
+        if held_back {
+            label += ", does nothing yet";
+        }
+        if unsaved {
+            label += ", not saved";
+        }
         div().rounded(px(8.)).border_1().border_color(border).child(
             Button::new(SharedString::from(format!("button-{number}")))
                 .ghost()
@@ -161,7 +165,15 @@ impl ModulePage {
                                 .w_full()
                                 .justify_between()
                                 .text_color(palette.quiet)
-                                .child(number.to_string())
+                                .child(h_flex().gap_2().child(number.to_string()).children(
+                                    unsaved.then(|| {
+                                        dot(palette.quiet)
+                                            .id(SharedString::from(format!(
+                                                "unsaved-button-{number}"
+                                            )))
+                                            .test_support()
+                                    }),
+                                ))
                                 .child(
                                     div()
                                         .w(px(20.))
@@ -245,6 +257,16 @@ impl ModulePage {
             .as_ref()
             .and_then(|it| held_back(it, self.access(&state)));
         let checks = now.as_ref().and_then(|it| it.sequence.blocked_when);
+        let saved = self.saved_instead(id, cx).map(|saved| {
+            let text = match (&saved, &now) {
+                (Value::Button(Some(saved)), Some(now)) if saved.sequence == now.sequence => {
+                    "the same, lit another way".into()
+                }
+                (Value::Button(Some(saved)), _) => does(&state, saved),
+                _ => "nothing".into(),
+            };
+            saved_as(text, palette).id("saved-button").test_support()
+        });
         let refused = match self.edits.get(&id) {
             Some(Edit::Refused(why)) => Some(why.clone()),
             _ => None,
@@ -338,6 +360,7 @@ impl ModulePage {
                 .test_support()
                 .child(title(format!("Button {}", id - setting.id + 1)))
                 .child(h_flex().min_w_0().child(choose))
+                .children(saved)
                 .children(about.map(|it| div().text_color(palette.quiet).child(it)))
                 .children(checks.map(|_| {
                     div().text_color(palette.quiet).child(

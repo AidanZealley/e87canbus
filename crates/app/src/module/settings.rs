@@ -14,7 +14,9 @@ use gpui_kit::{
     IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
 };
 
+use super::detail::says;
 use super::{ModulePage, Reach, kept, reach};
+use crate::inspector::saved_as;
 use crate::known::decimals;
 use crate::look::{self, Look as _, button};
 
@@ -101,6 +103,13 @@ impl ModulePage {
         }
         let module = self.live.read(cx).state().modules.get(&self.address)?;
         module.settings.get(&id).cloned()
+    }
+
+    /// What a restart would bring back, if that is not what is in use.
+    pub(super) fn saved_instead(&self, id: u16, cx: &Context<Self>) -> Option<Value> {
+        let module = self.live.read(cx).state().modules.get(&self.address)?;
+        let saved = module.saved.get(&id)?;
+        (self.shown(id, cx)? != *saved).then(|| saved.clone())
     }
 
     pub(super) fn can_change(&self, id: u16, cx: &Context<Self>) -> bool {
@@ -205,6 +214,13 @@ impl ModulePage {
             Some(Edit::Refused(problem)) => Some(problem.clone()),
             _ => None,
         };
+        let saved = self.saved_instead(id, cx).map(|it| {
+            h_flex().justify_end().child(
+                saved_as(says(kind, &it), palette)
+                    .id(SharedString::from(format!("saved-{id}")))
+                    .test_support(),
+            )
+        });
         let about = (!about.is_empty()).then(|| div().text_color(palette.quiet).child(about));
         v_flex()
             .id(SharedString::from(format!("setting-{id}")))
@@ -233,6 +249,7 @@ impl ModulePage {
                             .child(self.render_control(id, name, kind, cx)),
                     ),
             )
+            .children(saved)
             .children(problem.map(|problem| {
                 div()
                     .id(SharedString::from(format!("refused-{id}")))
