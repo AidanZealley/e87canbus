@@ -7,8 +7,9 @@ highlights and known messages.
 ## Starting
 
 1. Plug the hub into the laptop and open the app. Wait for it to name the hub.
-2. Start your agent in the project folder and tell it what you want to find. Asking it to read
-   this page and `cancraft help` is enough introduction.
+2. On the Investigations page, name what you want to find and press **Start**. Everything is recorded
+   from then on. Press **Copy agent prompt** and paste it into an agent started in the project folder.
+   It tells the agent what you want to find and to read this page.
 3. Keep the car's state steady. Ignition on with the engine off is best, because fewer values move.
 
 Listening is electrically silent, so the hub cannot affect the car until you allow sending.
@@ -22,11 +23,12 @@ If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same.
 
 ## For the person
 
-- **Mark as you press.** Hold the marker for as long as you hold the button. Being half a second
-  early or late is fine.
+- **Mark as you press.** Hold the M key for as long as you hold the button, or click **Mark** at the
+  bottom when you start and again when you stop. Both work on every page. Being half a second early or
+  late is fine.
 - **Three tries, a few seconds apart.** One try proves little, because something else always changes.
 - **Do the same thing each time,** and touch nothing else.
-- **Say what really happened.** If a try went wrong, answer "no" and say why.
+- **Say what really happened.** If a try went wrong, press **Could not** and say why.
 
 ## For the agent
 
@@ -72,7 +74,8 @@ When nothing is found:
 
 ### Adding a known message
 
-`cancraft message save` reads the same TOML as `car/messages.toml`:
+The person can name an id on the Traffic page. For an agent, `cancraft message save` reads the same
+TOML as `car/messages.toml`:
 
 ```sh
 cancraft message save <<'END'
@@ -99,7 +102,8 @@ END
 
 ### Sending
 
-Only a person can allow sending on a bus, and an agent can send only exact frames they approved.
+Only a person can allow sending on a bus, on the app's Car page. An agent can send only the exact
+frames they approved.
 
 ```sh
 cancraft ask "May I send this? It asks the pad for its version and changes nothing" --send kcan:711#0322F197
@@ -114,6 +118,9 @@ sending at once. Never work around a refusal.
 Each investigation is a folder in `investigations/`, which Git ignores because **recordings can
 contain the car's VIN**. Never commit one or paste raw frames from one into a public place.
 `frames.log` opens in SavvyCAN and anything else that reads candump logs.
+
+On a bench hub, **Play** on the Investigations page sends a recording to your modules as if the car
+were there. It says which buses it will be played on, as only those allowed the car's messages are.
 
 `cancraft investigations` lists them, and `log`, `compare` and `history` take
 `--investigation NAME`, so an old recording can answer a new question without the car.

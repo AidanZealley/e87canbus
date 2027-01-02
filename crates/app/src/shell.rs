@@ -30,7 +30,7 @@ use crate::bench::{Bench, BenchPage, is_bench};
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
-use crate::investigations::{Investigations, OpenId};
+use crate::investigations::{Investigations, OpenId, lists_saved, words};
 use crate::known::module_name;
 use crate::live::{self, Live};
 use crate::look::{self, Look as _, button};
@@ -148,6 +148,13 @@ impl Shell {
             }),
             cx.observe(&marking, |_, _, cx| cx.notify()),
             cx.observe(&bench, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &investigations,
+                window,
+                |this, _, _: &ChooseAccess, window, cx| {
+                    this.choose_access(window, cx);
+                },
+            ),
             cx.subscribe_in(
                 &bench_page,
                 window,
@@ -409,6 +416,7 @@ impl Shell {
             )
             .child(div().flex_1())
             .children(self.render_pretending(cx))
+            .children(self.render_playing(cx))
             .children(self.render_sending_warning(cx))
             .children(actions)
     }
@@ -450,8 +458,11 @@ impl Shell {
         )
     }
 
-    /// Shown on every page too, as it goes on without its own.
+    /// Shown on every page but its own, which has the same button.
     fn render_pretending(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if *self.tabs.place() == Place::Bench {
+            return None;
+        }
         let bench = self.bench.read(cx);
         bench.asked()?;
         let kph = bench.kph(cx).unwrap_or_default();
@@ -464,6 +475,29 @@ impl Shell {
             }));
         let colour = cx.palette().bus(Bus::Kcan);
         Some(under_way("pretending", colour, text, stop))
+    }
+
+    /// Shown wherever the saved investigation itself is not.
+    fn render_playing(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let state = self.live.read(cx).state();
+        let playing = state.playing.as_ref()?;
+        if *self.tabs.place() == Place::Investigations && lists_saved(state) {
+            return None;
+        }
+        let mut saved = state.investigations.iter();
+        let title = saved.find(|it| it.name == playing.investigation);
+        let title = title.map_or(&playing.investigation, |it| &it.title);
+        let text = format!("Playing {title}, {}", words::played(playing, state));
+        let stop = button("stop-playing")
+            .label("Stop")
+            .tooltip("Modules stop hearing the recording")
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.live.update(cx, |live, cx| {
+                    live.attempt(Command::StopPlaying, window, cx);
+                });
+            }));
+        let colour = cx.palette().text;
+        Some(under_way("playing", colour, text, stop))
     }
 
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {

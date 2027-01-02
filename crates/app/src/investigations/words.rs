@@ -1,7 +1,7 @@
 //! What investigations say, as text.
 
-use cancraft_core::can::{Bus, CanId, Frame};
-use cancraft_engine::{Author, Entry, InvestigationInfo, Lasted, State, What};
+use cancraft_core::can::{Access, Bus, CanId, Frame};
+use cancraft_engine::{Author, Entry, InvestigationInfo, Lasted, Playing, State, What};
 
 use crate::known::{Key, known};
 use crate::live;
@@ -91,10 +91,48 @@ pub fn day(investigation: &InvestigationInfo) -> String {
 
 /// How long it was recorded for, such as `04:12`. Nothing when it was cut short, as by a crash.
 pub fn length(investigation: &InvestigationInfo) -> String {
-    let Some(ended_us) = investigation.ended_us else {
-        return String::new();
+    length_us(investigation).map(minutes).unwrap_or_default()
+}
+
+pub fn length_us(investigation: &InvestigationInfo) -> Option<u64> {
+    let ended_us = investigation.ended_us?;
+    Some(ended_us.saturating_sub(investigation.started_us))
+}
+
+/// How far playing has got, such as `01:10 of 04:12`.
+pub fn played(playing: &Playing, state: &State) -> String {
+    let now = minutes(playing.position_us);
+    let mut saved = state.investigations.iter();
+    let played = saved.find(|it| it.name == playing.investigation);
+    match played.and_then(length_us) {
+        Some(length) => format!("{now} of {}", minutes(length)),
+        None => now,
+    }
+}
+
+/// What playing a recording does, and on which buses.
+pub fn plays_on(state: &State) -> String {
+    let buses = state.plays_on();
+    let names = |buses: Vec<Bus>| {
+        let names: Vec<&str> = buses.into_iter().map(Bus::label).collect();
+        names.join(" and ")
     };
-    minutes(ended_us.saturating_sub(investigation.started_us))
+    if buses.is_empty() {
+        return "To play a recording to the bench, allow the car's messages on a bus first.".into();
+    }
+    let left_out = Bus::ALL
+        .into_iter()
+        .filter(|bus| bus.highest_access() == Access::Car && !buses.contains(bus));
+    let left_out = names(left_out.collect());
+    let left_out = match left_out.as_str() {
+        "" => String::new(),
+        names => format!(" {names} is left out until the car's messages are allowed there."),
+    };
+    format!(
+        "Play sends a recording to the bench as if the car were there, on {} only.{left_out} \
+         Nothing is ever sent on F-CAN.",
+        names(buses.into_iter().collect())
+    )
 }
 
 /// `04:12`.
@@ -148,6 +186,9 @@ pub fn entry(entry: &Entry) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    use cancraft_core::hub::{BusStatus, HubRole, Link};
+    use cancraft_engine::{Connection, HubInfo};
+
     use super::*;
 
     #[test]
@@ -158,6 +199,52 @@ mod tests {
             [key(Bus::Kcan, 0x316), key(Bus::Ptcan, 0x1A0)]
         );
         assert_eq!(ids_in("Note: lights at 10:30, kcan: 5"), []);
+    }
+
+    #[test]
+    fn the_buses_left_out_are_named_before_playing() {
+        let said = |ours: &[Bus], theirs: &[Bus]| {
+            let status = |bus| {
+                let held_by = [(ours, "us"), (theirs, "them")]
+                    .into_iter()
+                    .find(|(held, _)| held.contains(&bus))
+                    .map(|(_, by)| by.to_owned());
+                BusStatus {
+                    bus,
+                    link: Link::Up,
+                    access: match held_by {
+                        Some(_) => Access::Car,
+                        None => Access::Listen,
+                    },
+                    held_by,
+                    received: 0,
+                    sent: 0,
+                    errors: 0,
+                    dropped: 0,
+                }
+            };
+            let connection = Connection::Connected {
+                address: "hub".into(),
+                hub: HubInfo {
+                    name: "Hub".into(),
+                    version: "1".into(),
+                    role: HubRole::Bench,
+                },
+                buses: Bus::ALL.map(status).into(),
+            };
+            plays_on(&State {
+                connection,
+                client: "us".into(),
+                ..State::default()
+            })
+        };
+        let first = "To play a recording to the bench, allow the car's messages on a bus first.";
+        assert_eq!(said(&[], &[]), first);
+        assert_eq!(said(&[], &[Bus::Kcan]), first);
+        let one = said(&[Bus::Kcan], &[Bus::Ptcan]);
+        assert!(one.contains("on K-CAN only. PT-CAN is left out"), "{one}");
+        let both = said(&[Bus::Kcan, Bus::Ptcan], &[]);
+        assert!(both.contains("on K-CAN and PT-CAN only. Nothing"), "{both}");
     }
 
     #[test]

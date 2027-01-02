@@ -47,8 +47,8 @@ scripts/install-hub.sh pi@car-hub.local
 
 It asks two things:
 
-- **Car or bench.** This matters: a hub in the car refuses to repeat frames that imitate the car's own
-  units.
+- **Car or bench.** This matters: a hub in the car never repeats messages or plays recordings, because
+  the car is there to speak for itself. On a bench hub the app can pretend to be the car.
 - **Its name**, which the app shows at the top left. For a car, use the car, such as `E87 130i`.
 
 It may ask for the Pi's password. It builds the hub on the Mac, sets up the Pi and restarts it, then
@@ -69,11 +69,12 @@ If it stops part of the way, run the same command again. It picks up safely.
 
 1. Unplug the power supply. Connect the Pi's USB-C port to the Mac. That cable now carries both power
    and data.
-2. After about a minute, open the app and connect to `car-hub.local`. If that is not found, use
-   `10.12.194.1`.
+2. After about a minute, open the app. Click the name at the top left, which may say "Connecting…",
+   and enter `car-hub.local`. If that is not found, use `10.12.194.1`.
 
-The app should show the hub's name, with "in the car" or "on the bench", and three buses at `listen`.
-They count no frames until they are wired to something that is talking.
+The hub's name should appear at the top left. The Car page should say that it is "In the car" or
+"Bench", and "Listen only" beside all three buses. They count no frames until they are wired to
+something that is talking.
 
 If the Pi keeps restarting, the laptop's port is not giving enough power. Try another port, or a
 powered USB hub between them.

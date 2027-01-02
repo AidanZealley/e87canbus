@@ -25,7 +25,7 @@ impl<'a> App<'a> {
         self.wait("nothing in the way", |app| !app.shows("bench-obstacle"));
         self.click("start-bench");
         self.wait("it to start", |app| app.kph() == Some(0.));
-        assert!(self.shows("pretending"));
+        assert!(self.shows("stop-bench"));
     }
 
     fn repeating(&self, id: CanId) -> Option<Frame> {
@@ -49,13 +49,12 @@ impl<'a> App<'a> {
     }
 
     fn wait_until_over(&mut self) {
-        self.wait("it to be over", |app| {
-            app.kph().is_none() && !app.shows("pretending")
-        });
+        let shown = |app: &mut Self| app.shows("pretending") || app.shows("stop-bench");
+        self.wait("it to be over", |app| app.kph().is_none() && !shown(app));
         // Nor does it come back.
         self.let_things_settle();
         assert_eq!(self.kph(), None);
-        assert!(!self.shows("pretending"));
+        assert!(!shown(self));
     }
 }
 
@@ -111,6 +110,11 @@ fn pretending_goes_on_without_its_page_and_stops_from_any(cx: &mut TestAppContex
         assert!(app.shows("pretending"), "no notice after {page}");
         assert_eq!(app.kph(), Some(0.));
     }
+    app.press("secondary-5");
+    app.wait("its own page", |app| app.shows("stop-bench"));
+    assert!(!app.shows("pretending"), "two buttons that do the same");
+    app.press("secondary-1");
+    app.wait("another page", |app| app.shows("pretending"));
     app.click("stop-pretending");
     app.wait_until_over();
     // K-CAN is left as it was.
@@ -137,22 +141,9 @@ fn pretending_never_outlasts_its_access(cx: &mut TestAppContext) {
     app.wait("the reason", |app| app.shows("bench-obstacle"));
 }
 
-/// A message every 20 ms for five seconds.
-fn save_a_recording(app: &App) {
-    let folder = app.folder.path().join("investigations/drive");
-    fs::create_dir_all(&folder).unwrap();
-    let about =
-        "frames = 0\nlost = 0\n[info]\nname = \"drive\"\ntitle = \"Drive\"\nstarted_us = 0\n";
-    fs::write(folder.join("investigation.toml"), about).unwrap();
-    let times = (0..250).map(|n| (1_700_000_000 + n / 50, n % 50 * 20_000));
-    let frames = times.map(|(s, us)| format!("({s}.{us:06}) kcan 5F0#01\n"));
-    fs::write(folder.join("frames.log"), frames.collect::<String>()).unwrap();
-}
-
 #[gpui_kit::test]
 fn only_one_thing_is_the_car_at_a_time(cx: &mut TestAppContext) {
     let mut app = App::open_bench(cx);
-    save_a_recording(&app);
     app.start_pretending();
     let investigation = "drive".into();
     app.run(Command::Play { investigation });
@@ -198,4 +189,40 @@ fn there_is_nothing_to_pretend_where_there_is_a_car(cx: &mut TestAppContext) {
     app.press("secondary-5");
     app.let_things_settle();
     assert!(!app.shows("bench"));
+    app.press("secondary-3");
+    app.wait("the saved one", |app| app.shows("show-drive"));
+    assert!(!app.shows("play-drive") && !app.shows("plays-on"));
+}
+
+#[gpui_kit::test]
+fn a_recording_is_played_and_stopped_from_any_page(cx: &mut TestAppContext) {
+    let mut app = App::open_bench(cx);
+    app.press("secondary-3");
+    app.wait("where it would be played", |app| app.shows("plays-on"));
+    let playing = |app: &App| app.engine.state().borrow().playing.clone();
+    app.click("play-drive");
+    app.let_things_settle();
+    assert_eq!(playing(&app), None, "played without access");
+
+    app.allow_sending(Bus::Kcan, Access::Car);
+    app.click("play-drive");
+    app.wait("its own button", |app| app.shows("stop-drive"));
+    assert!(!app.shows("playing"), "two buttons that do the same");
+    app.wait("it to get somewhere", |app| {
+        playing(app).is_some_and(|it| it.position_us > 0)
+    });
+    app.press("secondary-5");
+    app.wait("the notice", |app| app.shows("playing"));
+    assert!(app.shows("bench-obstacle"));
+    app.click("stop-playing");
+    app.wait("it to stop", |app| {
+        playing(app).is_none() && !app.shows("playing")
+    });
+
+    app.press("secondary-3");
+    app.click("play-drive");
+    app.wait("its own button", |app| app.shows("stop-drive"));
+    app.click("stop-drive");
+    app.wait("it to stop", |app| app.shows("play-drive"));
+    assert_eq!(playing(&app), None);
 }

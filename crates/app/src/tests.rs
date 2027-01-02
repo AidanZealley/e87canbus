@@ -40,6 +40,7 @@ fn project_folder() -> TempDir {
             fs::copy(file.path(), copy.path().join(folder).join(file.file_name())).unwrap();
         }
     }
+    save_a_recording(&copy.path().join("investigations/drive"));
     fs::create_dir(copy.path().join("docs")).unwrap();
     fs::write(
         copy.path().join("docs/car.md"),
@@ -47,6 +48,17 @@ fn project_folder() -> TempDir {
     )
     .unwrap();
     copy
+}
+
+/// A message every 20 ms for five seconds.
+fn save_a_recording(folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    let about = "frames = 250\nlost = 0\n[info]\nname = \"drive\"\ntitle = \"Drive\"\n\
+                 started_us = 1700000000000000\nended_us = 1700000005000000\n";
+    fs::write(folder.join("investigation.toml"), about).unwrap();
+    let times = (0..250).map(|n| (1_700_000_000 + n / 50, n % 50 * 20_000));
+    let frames = times.map(|(s, us)| format!("({s}.{us:06}) kcan 5F0#01\n"));
+    fs::write(folder.join("frames.log"), frames.collect::<String>()).unwrap();
 }
 
 struct App<'a> {

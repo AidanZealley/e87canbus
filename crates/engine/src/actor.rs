@@ -1,10 +1,9 @@
-use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::can::{Access, Frame, TimedFrame};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
@@ -447,10 +446,7 @@ impl Actor {
         if hub.role == HubRole::Car {
             return failed("a hub in the car never plays recordings".into());
         }
-        let buses: BTreeSet<Bus> = Bus::ALL
-            .into_iter()
-            .filter(|bus| state.own_access(*bus) == Access::Car)
-            .collect();
+        let buses = state.plays_on();
         if buses.is_empty() {
             return failed("allow sending the car's messages on a bus first".into());
         }
@@ -484,9 +480,8 @@ impl Actor {
     /// takes the bus, so it never resumes by itself.
     fn check_playback(&mut self) {
         let state = self.state.borrow().clone();
-        let allowed = |bus: &Bus| state.own_access(*bus) == Access::Car;
         if let Some(playback) = &self.playback
-            && !playback.buses.iter().all(allowed)
+            && !playback.buses.is_subset(&state.plays_on())
         {
             self.played(None);
         }

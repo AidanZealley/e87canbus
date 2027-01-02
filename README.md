@@ -6,8 +6,9 @@ Tools and modules for a track-only 2005 BMW E87 130i.
   using only 12 V and K-CAN. The button pad is first and steering assistance is next.
 - **The hub** is a Raspberry Pi wired to all three of the car's CAN buses. One USB-C cable powers it
   and connects it to a laptop. It is off the rest of the time, and no module depends on it.
-- **The app** shows the car, records and explores CAN traffic, and sets up modules. An agent in a
-  terminal can join the same investigation with the `cancraft` command.
+- **The app** shows the car, records and explores CAN traffic, and sets up modules. On a bench it can
+  pretend to be the car, or play them a recording. An agent in a terminal can join the same
+  investigation with the `cancraft` command.
 
 Start with [the architecture](docs/architecture.md). To set up a board, see
 [bringing up a module](docs/modules.md).
