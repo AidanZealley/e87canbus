@@ -1,6 +1,6 @@
 //! Everything wrong right now, in words that say what to do about it.
 
-use cancraft_core::hub::Link;
+use cancraft_core::hub::{Link, ON_THE_CABLE};
 use cancraft_engine::{Connection, ModuleStatus, State};
 
 use crate::known::module_name;
@@ -21,21 +21,37 @@ impl Problem {
     }
 }
 
+pub fn no_hub_at(address: &str) -> String {
+    match address {
+        ON_THE_CABLE => "The hub is not answering".into(),
+        _ => format!("No hub at {address}"),
+    }
+}
+
 /// Most urgent first.
 pub fn problems(state: &State) -> Vec<Problem> {
     let mut found = Vec::new();
-    if let Connection::Connecting {
-        address,
-        problem: Some(problem),
-    } = &state.connection
-    {
-        found.push(Problem::new(
-            format!("No hub at {address}"),
+    match &state.connection {
+        Connection::Connecting {
+            address,
+            problem: Some(problem),
+        } => found.push(Problem::new(
+            no_hub_at(address),
             format!(
-                "{} Check the USB-C cable, and give the hub half a minute to start.",
+                "{} Check the USB-C cable, and give the hub a minute to start.",
                 sentence(problem)
             ),
-        ));
+        )),
+        // Having no hub plugged in is only wrong when something was meant to be recorded.
+        Connection::Connecting { address, .. }
+            if address == ON_THE_CABLE && state.is_recording() =>
+        {
+            found.push(Problem::new(
+                "No hub is plugged in",
+                "Nothing is recorded until one is. It is found by itself.",
+            ));
+        }
+        _ => {}
     }
     if let Some(reason) = &state.refusal {
         found.push(Problem::new("The hub refused a request", sentence(reason)));
@@ -211,6 +227,16 @@ mod tests {
         assert_eq!(
             found(connecting(Some("refused".into())), None),
             ["No hub at hub"]
+        );
+        // None of it is a problem while nothing is plugged in.
+        let on_the_cable = |problem| Connection::Connecting {
+            address: ON_THE_CABLE.into(),
+            problem,
+        };
+        assert!(found(on_the_cable(None), None).is_empty());
+        assert_eq!(
+            found(on_the_cable(Some("refused".into())), None),
+            ["The hub is not answering"]
         );
     }
 

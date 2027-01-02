@@ -10,6 +10,21 @@ use crate::can::{Access, Bus, Frame, TimedFrame};
 pub const PROTOCOL: u32 = 1;
 pub const DEFAULT_PORT: u16 = 8735;
 
+/// Whichever hub is plugged into this computer. The Pi's `rpi-usb-gadget` gives every hub this
+/// address on its cable, so there is nothing to search for. The exception is a computer that shares
+/// its own internet connection over that cable, where the hub has to be given by name.
+pub const ON_THE_CABLE: &str = "10.12.194.1:8735";
+
+/// Where a hub is, as someone wrote it. People remember its address, not its port, and leave it out
+/// altogether for the one that is plugged in.
+pub fn address(written: &str) -> String {
+    match written.trim() {
+        "" => ON_THE_CABLE.into(),
+        it if it.contains(':') => it.into(),
+        it => format!("{it}:{DEFAULT_PORT}"),
+    }
+}
+
 /// A client that is quiet for this long is treated as gone.
 pub const CLIENT_TIMEOUT_MS: u64 = 3_000;
 pub const PING_INTERVAL_MS: u64 = 1_000;
@@ -111,6 +126,14 @@ pub enum Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hub_needs_no_port_and_the_one_plugged_in_no_address() {
+        assert_eq!(address("10.0.0.2"), "10.0.0.2:8735");
+        assert_eq!(address(" car-hub.local:9000 "), "car-hub.local:9000");
+        assert_eq!(address(""), ON_THE_CABLE);
+        assert_eq!(address("10.12.194.1"), ON_THE_CABLE);
+    }
 
     #[test]
     fn messages_are_one_readable_line() {

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
 use cancraft_core::catalogue::{ByteOrder, Confidence, Messages, Signal};
-use cancraft_core::hub::HubRole;
+use cancraft_core::hub::{HubRole, ON_THE_CABLE};
 use cancraft_engine::{Command, Connection, Engine, Project};
 use cancraft_hub::buses::Received;
 use cancraft_hub::server::{Identity, serve};
@@ -338,6 +338,16 @@ fn losing_the_hub_replaces_the_page_and_the_warning(cx: &mut TestAppContext) {
     assert_eq!(connection, Connection::Disconnected);
     app.press("secondary-4");
     assert!(app.shows("docs"), "the docs need no hub");
+}
+
+#[gpui_kit::test]
+fn with_no_hub_plugged_in_the_app_waits_for_one(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let address = ON_THE_CABLE.into();
+    app.run(Command::Connect { address });
+    app.wait("the way to get help", |app| app.shows("not-found"));
+    app.click("not-found");
+    assert!(app.shows("docs"));
 }
 
 #[gpui_kit::test]

@@ -58,7 +58,7 @@ checks the result. The end should look like this:
   kcan is listening
   ptcan is listening
   fcan is listening
-Ready. With the Pi on the laptop's USB cable, connect the app to car-hub.local
+Ready. Connect the Pi to the laptop with one USB-C cable, and the app finds it
 ```
 
 Keep the Pi powered until then. It is the only time that losing power can do harm.
@@ -69,12 +69,23 @@ If it stops part of the way, run the same command again. It picks up safely.
 
 1. Unplug the power supply. Connect the Pi's USB-C port to the Mac. That cable now carries both power
    and data.
-2. After about a minute, open the app. Click the name at the top left, which may say "Connecting…",
-   and enter `car-hub.local`. If that is not found, use `10.12.194.1`.
+2. Open the app. After about a minute it finds the hub by itself.
 
 The hub's name should appear at the top left. The Car page should say that it is "In the car" or
 "Bench", and "Listen only" beside all three buses. They count no frames until they are wired to
 something that is talking.
+
+### If the app does not find it
+
+Every hub has the same address on its cable, `10.12.194.1`, and the app keeps trying it.
+
+- **It says "Plug in a hub".** Nothing answers there. Wait a minute, try another cable, as some only
+  carry power, and look for a new network in the Mac's **System Settings**, **Network**. Then make sure
+  that CANcraft is allowed in **Privacy & Security**, **Local Network**.
+- **It says "The hub is not answering".** The Pi is there but its hub is not. See "Something is wrong"
+  below.
+- **The Mac shares its internet connection over that cable.** The hub then has another address. Click
+  the name at the top left and enter the hub's own name, such as `car-hub.local`.
 
 If the Pi keeps restarting, the laptop's port is not giving enough power. Try another port, or a
 powered USB hub between them.

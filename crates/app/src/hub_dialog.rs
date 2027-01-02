@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use cancraft_core::hub::{ON_THE_CABLE, address as address_of};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
@@ -19,9 +20,13 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let current = match current {
+        ON_THE_CABLE => "",
+        elsewhere => elsewhere,
+    };
     let address = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("Address and port")
+            .placeholder("Whichever hub is plugged in")
             .default_value(current.to_owned())
     });
     address.update(cx, |address, cx| address.focus(window, cx));
@@ -36,16 +41,15 @@ pub fn open(
                 v_form().child(
                     field()
                         .label("Address")
-                        .description("Remembered for next time.")
+                        .description(
+                            "Only for a hub on a network, such as bench-hub.local. Leave it empty \
+                             for the one plugged into this computer. Remembered for next time.",
+                        )
                         .child(Input::new(&address)),
                 ),
             )
             .on_ok(move |_, window, cx| {
-                let address = with_port(input.read(cx).value().trim());
-                if address.is_empty() {
-                    return false;
-                }
-                connect(address, window, cx);
+                connect(address_of(&input.read(cx).value()), window, cx);
                 true
             })
             .footer(
@@ -65,25 +69,4 @@ pub fn open(
                     ),
             )
     });
-}
-
-/// People remember the hub's address, not its port.
-fn with_port(address: &str) -> String {
-    if address.is_empty() || address.contains(':') {
-        address.into()
-    } else {
-        format!("{address}:{}", cancraft_core::hub::DEFAULT_PORT)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::with_port;
-
-    #[test]
-    fn the_port_is_optional() {
-        assert_eq!(with_port("10.0.0.2"), "10.0.0.2:8735");
-        assert_eq!(with_port("10.0.0.2:9000"), "10.0.0.2:9000");
-        assert_eq!(with_port(""), "");
-    }
 }

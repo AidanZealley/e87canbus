@@ -24,14 +24,17 @@ cargo run -p cancraft-app
 
 **Practise finding messages** is the same car with its controls hidden in ids that you have to find.
 
-For a simulated car that drives itself, run this in another terminal first:
+For a simulated car that drives itself, run a pretend hub in one terminal and point the app at it in
+another:
 
 ```sh
 cargo run -p cancraft-hub -- --simulate
+cargo run -p cancraft-app -- --hub 127.0.0.1
 ```
 
 With the app open, `cargo run -p cancraft-cli -- trace` lists the same traffic in a terminal. To
-work without a screen, leave `cargo run -p cancraft-cli -- serve` running instead of the app.
+work without a screen, leave `cargo run -p cancraft-cli -- serve --hub 127.0.0.1` running instead of
+the app.
 
 `--simulate --bench` leaves out the car, so [the fake one](docs/fake-car.md) can speak for it, as with
 modules on a real bench.

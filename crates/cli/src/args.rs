@@ -1,8 +1,9 @@
+use std::convert::Infallible;
 use std::fmt;
 use std::str::FromStr;
 
 use cancraft_core::can::{Bus, CanId, Frame};
-use cancraft_core::hub::DEFAULT_PORT;
+use cancraft_core::hub::address;
 use cancraft_engine::EntryNumber;
 use cancraft_engine::narrow::Expects;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -266,14 +267,21 @@ pub enum Action {
     /// Stop all sending and return every bus to listen-only.
     Quiet,
 
-    /// Connect to a hub at host:port.
-    Connect { address: String },
+    /// Connect to a hub, by default the one plugged into this computer.
+    Connect {
+        #[arg(default_value = "", value_parser = at)]
+        address: String,
+    },
     /// Do the app's job without a screen, until stopped. Nobody can answer requests.
     Serve {
-        /// The hub's host:port.
-        #[arg(long, default_value_t = format!("127.0.0.1:{DEFAULT_PORT}"))]
+        /// The hub's address. By default, whichever is plugged into this computer.
+        #[arg(long, default_value = "", value_parser = at)]
         hub: String,
     },
+}
+
+fn at(written: &str) -> Result<String, Infallible> {
+    Ok(address(written))
 }
 
 /// Just under the two minutes after which agent harnesses stop a command.

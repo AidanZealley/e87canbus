@@ -9,6 +9,7 @@ mod windows;
 use std::collections::BTreeMap;
 
 use cancraft_core::can::{Access, Bus};
+use cancraft_core::hub::ON_THE_CABLE;
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
@@ -37,6 +38,7 @@ use crate::look::{self, Look as _, button};
 use crate::marking::HeldBy;
 use crate::module::{ChooseAccess, ModulePage};
 use crate::preferences::Preferences;
+use crate::problems;
 use crate::profiles::{OpenModule, ProfilesPage};
 use crate::search::{Chosen, Search, Target};
 use crate::shortcut;
@@ -634,11 +636,17 @@ impl Shell {
             }
             (_, Connection::Connecting { address, problem }) => {
                 let (title, text) = match problem {
+                    None if address == ON_THE_CABLE => (
+                        "Plug in a hub".into(),
+                        "Connect it to this computer with one USB-C cable. It takes about a minute \
+                         to start, and then appears here by itself."
+                            .into(),
+                    ),
                     None => (format!("Connecting to {address}"), String::new()),
                     Some(problem) => (
-                        format!("No hub at {address}"),
+                        problems::no_hub_at(address),
                         format!(
-                            "{} Check the USB-C cable, and give the hub half a minute to start. \
+                            "{} Check the USB-C cable, and give the hub a minute to start. \
                              Still trying.",
                             live::sentence(problem)
                         ),
@@ -650,22 +658,28 @@ impl Shell {
                             .flex_row()
                             .justify_center()
                             .gap_2()
-                            .child(
-                                Button::new("another-hub")
-                                    .label("Change address…")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.change_hub(window, cx);
-                                    })),
-                            )
+                            .child(Button::new("another-hub").label("Use another…").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.change_hub(window, cx);
+                                }),
+                            ))
                             .children(fake_car::buttons(self.start_fake_car(cx)))
-                            .child(
+                            .child(if address == ON_THE_CABLE {
+                                Button::new("not-found")
+                                    .ghost()
+                                    .label("It is plugged in…")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let page = Some("hub-setup.md".into());
+                                        this.go(Place::Docs(page), window, cx);
+                                    }))
+                            } else {
                                 Button::new("stop-trying")
                                     .ghost()
                                     .label("Stop trying")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.disconnect(window, cx)
-                                    })),
-                            ),
+                                    }))
+                            }),
                     )
                     .into_any_element()
             }
@@ -681,15 +695,15 @@ impl Shell {
                     .child(
                         Button::new("connect-again")
                             .primary()
-                            .label(format!(
-                                "Connect to {}",
-                                self.shared.preferences.read(cx).hub
-                            ))
+                            .label(match self.shared.preferences.read(cx).hub.as_str() {
+                                ON_THE_CABLE => "Look for a hub".into(),
+                                address => format!("Connect to {address}"),
+                            })
                             .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
                     )
                     .child(
                         Button::new("another-hub")
-                            .label("Change address…")
+                            .label("Use another…")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.change_hub(window, cx);
                             })),

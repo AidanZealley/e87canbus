@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 use cancraft_core::catalogue::{Actions, ByteOrder, Message, Messages};
+use cancraft_core::hub::ON_THE_CABLE;
 use cancraft_engine::compare::{Change, Comparison, Step, Try};
 use cancraft_engine::narrow::{self, Expects, Narrowing};
 use cancraft_engine::{
@@ -100,6 +101,10 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
 pub fn connection(connection: &Connection) -> String {
     match connection {
         Connection::Disconnected => "not connected".into(),
+        Connection::Connecting {
+            address,
+            problem: None,
+        } if address == ON_THE_CABLE => "no hub is plugged in".into(),
         Connection::Connecting {
             address,
             problem: None,

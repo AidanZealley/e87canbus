@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::{fs, io};
 
-use cancraft_core::hub::DEFAULT_PORT;
+use cancraft_core::hub::ON_THE_CABLE;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            hub: format!("127.0.0.1:{DEFAULT_PORT}"),
+            hub: ON_THE_CABLE.into(),
             appearance: Appearance::default(),
             folder: None,
         }
@@ -63,8 +63,17 @@ impl Preferences {
     pub fn load() -> Self {
         path()
             .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|text| toml::from_str(&text).ok())
+            .map(|text| Self::read(&text))
             .unwrap_or_default()
+    }
+
+    fn read(text: &str) -> Self {
+        let mut read: Self = toml::from_str(text).unwrap_or_default();
+        // What every copy of the app saved before it could find a hub, whether or not one was chosen.
+        if read.hub == "127.0.0.1:8735" {
+            read.hub = ON_THE_CABLE.into();
+        }
+        read
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -78,4 +87,17 @@ impl Preferences {
 
 fn path() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join("cancraft").join("app.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hub_that_was_never_chosen_is_the_one_plugged_in() {
+        let hub = |text: &str| Preferences::read(text).hub;
+        assert_eq!(hub(""), ON_THE_CABLE);
+        assert_eq!(hub("hub = '127.0.0.1:8735'"), ON_THE_CABLE);
+        assert_eq!(hub("hub = 'bench-hub.local:8735'"), "bench-hub.local:8735");
+    }
 }

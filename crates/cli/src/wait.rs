@@ -178,15 +178,15 @@ pub async fn change(
 /// Fails on the first problem instead of retrying, since someone is waiting at a terminal.
 pub async fn connected(engine: &Engine) -> anyhow::Result<HubInfo> {
     let mut state = engine.state();
-    let state = state
-        .wait_for(|state| {
-            !matches!(
-                state.connection,
-                Connection::Connecting { problem: None, .. }
-            )
-        })
-        .await?;
-    match &state.connection {
+    let settled = state.wait_for(|state| {
+        !matches!(
+            state.connection,
+            Connection::Connecting { problem: None, .. }
+        )
+    });
+    // With no hub plugged in there is never an answer.
+    let _ = tokio::time::timeout(Duration::from_secs(5), settled).await;
+    match &engine.state().borrow().connection {
         Connection::Connected { hub, .. } => Ok(hub.clone()),
         other => bail!("{}", show::connection(other)),
     }

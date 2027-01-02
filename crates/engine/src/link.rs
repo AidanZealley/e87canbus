@@ -1,9 +1,11 @@
 //! The connection to a hub, kept open until dropped.
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::time::Duration;
 
-use cancraft_core::hub::{CLIENT_TIMEOUT_MS, FromHub, PING_INTERVAL_MS, PROTOCOL, ToHub};
+use cancraft_core::hub::{
+    CLIENT_TIMEOUT_MS, FromHub, ON_THE_CABLE, PING_INTERVAL_MS, PROTOCOL, ToHub,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -16,8 +18,8 @@ const RETRY: Duration = Duration::from_secs(1);
 
 pub enum LinkEvent {
     Heard(FromHub),
-    /// Trying again shortly.
-    Lost(String),
+    /// Trying again shortly. `None` when nothing is plugged in, which is not a problem.
+    Lost(Option<String>),
 }
 
 pub struct Link {
@@ -61,10 +63,14 @@ async fn keep_connected(
     loop {
         // Anything asked for while disconnected is stale by now.
         while requests.try_recv().is_ok() {}
-        let ended = converse(&address, &client, &mut requests, &events).await;
-        let reason = match ended {
-            Ok(()) => "the hub closed the connection".into(),
-            Err(error) => error.to_string(),
+        let reason = match reach(&address).await {
+            Err(error) => unreached(&address, &error),
+            Ok(stream) => Some(
+                match converse(stream, &client, &mut requests, &events).await {
+                    Ok(()) => "the hub closed the connection".into(),
+                    Err(error) => error.to_string(),
+                },
+            ),
         };
         if events.send(LinkEvent::Lost(reason)).await.is_err() {
             return;
@@ -73,14 +79,25 @@ async fn keep_connected(
     }
 }
 
+/// Why there is no hub, unless it is only that none is plugged in.
+fn unreached(address: &str, error: &io::Error) -> Option<String> {
+    // A refusal comes from a Pi that is there and whose hub is not running.
+    let is_there = error.kind() == ErrorKind::ConnectionRefused;
+    (is_there || address != ON_THE_CABLE).then(|| error.to_string())
+}
+
+async fn reach(address: &str) -> io::Result<TcpStream> {
+    let patience = Duration::from_millis(CLIENT_TIMEOUT_MS);
+    timeout(patience, TcpStream::connect(address)).await?
+}
+
 async fn converse(
-    address: &str,
+    stream: TcpStream,
     client: &str,
     requests: &mut mpsc::Receiver<ToHub>,
     events: &mpsc::Sender<LinkEvent>,
 ) -> io::Result<()> {
     let quiet = Duration::from_millis(CLIENT_TIMEOUT_MS);
-    let stream = timeout(quiet, TcpStream::connect(address)).await??;
     stream.set_nodelay(true)?;
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
@@ -150,6 +167,15 @@ mod tests {
     use super::*;
     use cancraft_core::can::{Bus, CanId, Frame, Payload, TimedFrame};
     use cancraft_core::hub::HubRole;
+
+    #[test]
+    fn no_hub_on_the_cable_is_no_problem_but_a_broken_one_is() {
+        let failed = |address, kind: ErrorKind| unreached(address, &kind.into()).is_some();
+        assert!(!failed(ON_THE_CABLE, ErrorKind::TimedOut));
+        assert!(!failed(ON_THE_CABLE, ErrorKind::HostUnreachable));
+        assert!(failed(ON_THE_CABLE, ErrorKind::ConnectionRefused));
+        assert!(failed("car-hub.local:8735", ErrorKind::TimedOut));
+    }
 
     #[test]
     fn frames_from_a_hub_with_a_wrong_clock_get_this_computers_time() {
