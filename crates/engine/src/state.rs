@@ -34,6 +34,8 @@ pub struct State {
     pub session: Option<Session>,
     /// What the person is repeating. An agent's repeats are in the session's approvals.
     pub repeating: Vec<RepeatingFrame>,
+    /// The saved session being sent to a bench.
+    pub playing: Option<Playing>,
     /// Every session on disk, newest first, including the open one.
     pub sessions: Vec<SessionInfo>,
     /// Ids to draw attention to on every screen.
@@ -55,6 +57,13 @@ pub enum Connection {
         hub: HubInfo,
         buses: Vec<BusStatus>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Playing {
+    /// Its folder in `sessions/`.
+    pub session: String,
+    pub position_us: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

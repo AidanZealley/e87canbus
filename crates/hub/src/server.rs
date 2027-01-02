@@ -170,6 +170,7 @@ impl<B: Buses> Hub<B> {
             ToHub::SetAccess { bus, access } => self.set_access(id, bus, access),
             ToHub::Send { frames } => self.send(id, &frames),
             ToHub::SetRepeating { frames } => self.set_repeating(id, &frames),
+            ToHub::Play { frames } => self.play(id, &frames),
         }
     }
 
@@ -200,6 +201,16 @@ impl<B: Buses> Hub<B> {
     fn send(&mut self, id: ClientId, frames: &[Frame]) -> Result<(), String> {
         self.check_may_send(id, frames)?;
         frames.iter().try_for_each(|frame| self.buses.send(*frame))
+    }
+
+    fn play(&mut self, id: ClientId, frames: &[Frame]) -> Result<(), String> {
+        if self.identity.role == HubRole::Car {
+            return Err("a hub in the car never plays recordings".into());
+        }
+        self.check_may_send(id, frames)?;
+        // One full bus must not hold up the other, so every frame gets its chance.
+        let sent: Vec<_> = frames.iter().map(|it| self.buses.send(*it)).collect();
+        sent.into_iter().collect()
     }
 
     fn set_repeating(&mut self, id: ClientId, frames: &[RepeatingFrame]) -> Result<(), String> {
@@ -452,6 +463,37 @@ mod tests {
                 errors: 0,
                 dropped: 0,
             }
+        }
+    }
+
+    #[test]
+    fn a_hub_in_the_car_never_stands_in_for_it() {
+        let frame = Frame {
+            bus: Bus::Kcan,
+            id: cancraft_core::can::CanId::new(0x1A0),
+            data: Default::default(),
+        };
+        let play = || ToHub::Play {
+            frames: vec![frame],
+        };
+        let repeat = || ToHub::SetRepeating {
+            frames: vec![RepeatingFrame {
+                frame,
+                every_ms: 20,
+            }],
+        };
+        for (role, allowed) in [(HubRole::Car, false), (HubRole::Bench, true)] {
+            let identity = Identity {
+                name: "Hub".into(),
+                role,
+            };
+            let access = BTreeMap::new();
+            let link = Link::Up;
+            let mut hub = Hub::new(identity, Faulty { link, access });
+            hub.handle(Event::Joined(1, "Laptop".into(), mpsc::channel(16).0));
+            hub.set_access(1, Bus::Kcan, Access::Car).unwrap();
+            assert_eq!(hub.fulfil(1, play()).is_ok(), allowed);
+            assert_eq!(hub.fulfil(1, repeat()).is_ok(), allowed);
         }
     }
 

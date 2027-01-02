@@ -31,6 +31,8 @@ pub enum ToHub {
     Send { frames: Vec<Frame> },
     /// Replace the full set of frames this client repeats. Bench and simulated hubs only.
     SetRepeating { frames: Vec<RepeatingFrame> },
+    /// Send frames from a recording now, standing in for the car. Bench and simulated hubs only.
+    Play { frames: Vec<Frame> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -27,6 +27,7 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
             "session": state.session,
             "highlights": state.highlights,
             "repeating": state.repeating,
+            "playing": state.playing,
             "person_present": state.attended,
         }));
     }
@@ -44,6 +45,9 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
                 it.dropped
             );
         }
+    }
+    if let Some(playing) = &state.playing {
+        println!("Playing  {} to the bench", playing.session);
     }
     let Some(session) = &state.session else {
         println!("Session  none open");

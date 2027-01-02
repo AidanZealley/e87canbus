@@ -9,6 +9,7 @@ mod clock;
 pub mod compare;
 mod link;
 mod modules;
+mod playback;
 mod project;
 mod recording;
 mod session;
@@ -22,7 +23,7 @@ pub use recording::SavedSession;
 pub use session::{
     Answer, Approved, Author, Entry, EntryNumber, Lasted, Session, SessionInfo, What,
 };
-pub use state::{Connection, HubInfo, State, Trace, TraceRow};
+pub use state::{Connection, HubInfo, Playing, State, Trace, TraceRow};
 
 use std::collections::BTreeSet;
 use std::io;
@@ -57,6 +58,12 @@ pub enum Command {
     SetRepeating {
         frames: Vec<RepeatingFrame>,
     },
+    /// Send a saved session's frames to a bench, as though the car were there, on every bus that
+    /// allows the car's ids. Only for people.
+    Play {
+        session: String,
+    },
+    StopPlaying,
     /// Add or replace a known message, and save the file.
     SaveMessage {
         message: Message,
