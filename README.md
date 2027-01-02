@@ -24,7 +24,8 @@ cargo run -p cancraft-app
 With the app open, `cargo run -p cancraft-cli -- trace` lists the same traffic in a terminal. To
 work without a screen, leave `cargo run -p cancraft-cli -- serve` running instead of the app.
 
-`--simulate --bench` leaves out the car, so you can pretend to be it, as with modules on a real bench.
+`--simulate --bench` leaves out the car, so you can pretend to be it on the app's Bench page, as with
+modules on a real bench.
 
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run an
 investigation.

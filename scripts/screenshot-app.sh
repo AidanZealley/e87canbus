@@ -5,7 +5,8 @@
 #   scripts/screenshot-app.sh out.png            the first page
 #   scripts/screenshot-app.sh out.png steps.txt  after driver commands, one per line
 #
-# LOOK=dark uses the dark look. SIZE=1440x900 changes the window size. HUB=busy uses a full car's worth of traffic.
+# LOOK=dark uses the dark look. SIZE=1440x900 changes the window size. HUB=busy uses a full car's worth of traffic,
+# and HUB=bench only our modules.
 #
 # A step of `picture other.png` saves one more picture, and `sleep 2` waits.
 # Driver commands such as `click label:Traffic` are described at gpui-kit.com/docs/driver.md.
@@ -21,6 +22,8 @@ port=$((20000 + RANDOM % 20000))
 if [ "${HUB:-simulated}" = busy ]; then
     cargo build --quiet --package cancraft-app --features cancraft-app/driver --example busy-hub
     "$bin/examples/busy-hub" "127.0.0.1:$port" >/dev/null &
+elif [ "${HUB:-simulated}" = bench ]; then
+    "$bin/cancraft-hub" --simulate --bench --listen "127.0.0.1:$port" >/dev/null &
 else
     "$bin/cancraft-hub" --simulate --listen "127.0.0.1:$port" >/dev/null &
 fi

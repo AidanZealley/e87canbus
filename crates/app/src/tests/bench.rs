@@ -82,12 +82,14 @@ fn modules_hear_a_speed_that_changes_as_a_car_could(cx: &mut TestAppContext) {
     app.wait("it to arrive", |app| !app.shows("going-to"));
     assert_eq!(app.kph(), Some(25.));
 
-    let request = ModuleRequest::ReadReadings;
-    let address = STEERING;
-    app.run(Command::Module { address, request });
-    let state = app.engine.state().borrow().clone();
-    let readings = &state.modules[&STEERING].readings;
-    assert_eq!(readings[&SPEED_READING], Value::Number(25.));
+    // Heard with the next message, which is up to 20 ms away.
+    app.wait("the module to hear it", |app| {
+        let request = ModuleRequest::ReadReadings;
+        let address = STEERING;
+        app.run(Command::Module { address, request });
+        let state = app.engine.state().borrow().clone();
+        state.modules[&STEERING].readings[&SPEED_READING] == Value::Number(25.)
+    });
 
     app.click("jump-100");
     app.wait("the jump", |app| app.kph() != Some(25.));

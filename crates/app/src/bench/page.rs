@@ -164,7 +164,7 @@ impl BenchPage {
                 .absolute()
                 .left(relative(now as f32 / FASTEST_KPH))
                 .ml(px(-1.))
-                .bottom_0()
+                .bottom(px(2.))
                 .w(px(2.))
                 .h(px(6.))
                 .rounded_full()
@@ -200,7 +200,7 @@ impl BenchPage {
                     .id("bench-speed")
                     .test_support()
                     .relative()
-                    .pb_2()
+                    .pb_1()
                     .child(
                         Slider::new(&self.speed)
                             .disabled(asked.is_none())
@@ -220,8 +220,8 @@ impl BenchPage {
             )
             .child(div().text_color(palette.quiet).child(
                 "The steering module should stop believing the speed and turn assistance off. After \
-                 a jump down it stays off until the speed comes back up, or you stop. A simulated \
-                 module believes anything.",
+                 a jump down it stays off until the speed comes back up, or you stop for a few \
+                 seconds. A simulated module believes anything.",
             ))
     }
 
@@ -255,8 +255,7 @@ impl BenchPage {
         row(palette).child(
             heading(
                 "DSC",
-                "What modules are told about it. These meanings are published ones, not yet seen \
-                 on this car.",
+                "What modules are told. Published meanings, not yet seen on this car.",
                 palette,
             )
             .child(
@@ -339,11 +338,12 @@ fn reading(value: Option<f64>, unit: &'static str, palette: &Palette) -> Div {
     let text = value.map_or("–".into(), |value| format!("{value:.0}"));
     h_flex()
         .flex_none()
-        .items_baseline()
+        .items_end()
         .gap_1()
         .child(
             div()
                 .text_size(look::heading(1))
+                .line_height(relative(1.))
                 .font_semibold()
                 .child(text),
         )
