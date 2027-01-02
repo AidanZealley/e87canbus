@@ -1,4 +1,4 @@
-//! What a person and an agent can each do in a session.
+//! What a person and an agent can each do in an investigation.
 
 mod common;
 
@@ -9,12 +9,13 @@ use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::Value;
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_engine::{
-    Author, Command, CommandError, Done, Engine, EntryNumber, Lasted, ModuleRequest, Session, What,
+    Author, Command, CommandError, Done, Engine, EntryNumber, Investigation, Lasted, ModuleRequest,
+    What,
 };
 use common::{bus, connected, engine, frame, hub, until};
 
 fn start(title: &str) -> Command {
-    Command::StartSession {
+    Command::StartInvestigation {
         title: title.into(),
         goal: "find the DTC button".into(),
     }
@@ -43,9 +44,12 @@ fn answer(entry: EntryNumber, yes: bool) -> Command {
     }
 }
 
-fn open(engine: &Engine) -> Session {
+fn open(engine: &Engine) -> Investigation {
     let state = engine.state().borrow().clone();
-    state.session.clone().expect("a session should be open")
+    state
+        .investigation
+        .clone()
+        .expect("an investigation should be open")
 }
 
 fn refused(result: Result<Done, CommandError>) -> String {
@@ -56,11 +60,14 @@ fn refused(result: Result<Done, CommandError>) -> String {
 }
 
 #[tokio::test]
-async fn a_person_and_an_agent_share_one_session() {
+async fn a_person_and_an_agent_share_one_investigation() {
     let person = engine();
     let agent = person.for_agent();
 
-    assert_eq!(agent.run(ask(vec![])).await, Err(CommandError::NoSession));
+    assert_eq!(
+        agent.run(ask(vec![])).await,
+        Err(CommandError::NoInvestigation)
+    );
     agent.run(start("DTC button!")).await.unwrap();
     assert!(person.run(start("Another")).await.is_err());
 
@@ -74,10 +81,10 @@ async fn a_person_and_an_agent_share_one_session() {
     assert!(person.run(answer(2, false)).await.is_err());
     person.run(mark(None, true)).await.unwrap();
 
-    let session = open(&agent);
-    assert!(session.info.name.ends_with("-dtc-button"));
-    assert_eq!(session.unanswered().count(), 0);
-    let authors: Vec<Author> = session.entries.iter().map(|entry| entry.by).collect();
+    let investigation = open(&agent);
+    assert!(investigation.info.name.ends_with("-dtc-button"));
+    assert_eq!(investigation.unanswered().count(), 0);
+    let authors: Vec<Author> = investigation.entries.iter().map(|entry| entry.by).collect();
     let person_and_agent = [Author::Agent, Author::Person, Author::Person];
     assert_eq!(authors[0], Author::Engine);
     assert_eq!(authors[1..], person_and_agent);
@@ -85,17 +92,17 @@ async fn a_person_and_an_agent_share_one_session() {
         ask: Some(2),
         lasted: Lasted::Until(until_us),
         ..
-    } = session.entry(3).unwrap().what
+    } = investigation.entry(3).unwrap().what
     else {
-        panic!("not a finished marker: {:?}", session.entry(3));
+        panic!("not a finished marker: {:?}", investigation.entry(3));
     };
-    assert!(until_us >= session.entry(3).unwrap().at_us);
+    assert!(until_us >= investigation.entry(3).unwrap().at_us);
 
-    person.run(Command::EndSession).await.unwrap();
+    person.run(Command::EndInvestigation).await.unwrap();
     agent.run(start("DTC button")).await.unwrap();
     let state = person.state().borrow().clone();
-    assert!(state.sessions[0].name.ends_with("-dtc-button-2"));
-    assert!(state.sessions[1].ended_us.is_some());
+    assert!(state.investigations[0].name.ends_with("-dtc-button-2"));
+    assert!(state.investigations[1].ended_us.is_some());
 }
 
 #[tokio::test]
@@ -122,7 +129,7 @@ async fn an_agent_sends_only_what_a_person_approved_and_only_with_access() {
     person.run(access(Access::Modules)).await.unwrap();
     at(Access::Modules).await;
 
-    // Nothing is approved without a session, or by asking, or by the agent itself.
+    // Nothing is approved without an investigation, or by asking, or by the agent itself.
     refused(agent.run(send(wanted)).await);
     agent.run(start("Talk to the pad")).await.unwrap();
     assert_eq!(agent.run(ask(vec![wanted])).await, Ok(Done::Added(2)));
@@ -143,10 +150,10 @@ async fn an_agent_sends_only_what_a_person_approved_and_only_with_access() {
     at(Access::Listen).await;
     refused(agent.run(send(wanted)).await);
 
-    // Approval ends with the session.
+    // Approval ends with the investigation.
     person.run(access(Access::Modules)).await.unwrap();
     at(Access::Modules).await;
-    person.run(Command::EndSession).await.unwrap();
+    person.run(Command::EndInvestigation).await.unwrap();
     person.run(start("Next")).await.unwrap();
     refused(agent.run(send(wanted)).await);
 
@@ -233,8 +240,8 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
     refused(agent.run(repeat(ping)).await);
     let noted = |what: &What| matches!(what, What::Note { text } if text.contains("Modules"));
     until(&person, move |state| {
-        let session = state.session.as_ref().unwrap();
-        session.entries.iter().any(|entry| noted(&entry.what))
+        let investigation = state.investigation.as_ref().unwrap();
+        investigation.entries.iter().any(|entry| noted(&entry.what))
     })
     .await;
     person.run(approve(vec![ping, pong])).await.unwrap();
@@ -246,7 +253,7 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
         let too_fast = handle.run(Command::SetRepeating { frames }).await;
         assert!(matches!(too_fast, Err(CommandError::Failed(_))));
         let state = person.state().borrow().clone();
-        let approved = &state.session.as_ref().unwrap().approved;
+        let approved = &state.investigation.as_ref().unwrap().approved;
         assert!(state.repeating.is_empty() && approved.iter().all(|it| it.every_ms.is_none()));
     }
     agent.run(repeat(ping)).await.unwrap();
@@ -268,8 +275,8 @@ async fn an_agents_repeats_last_only_as_long_as_their_approval_and_access() {
 
     agent.run(repeat(pong)).await.unwrap();
     assert!(sending().await);
-    person.run(Command::EndSession).await.unwrap();
-    assert!(!sending().await, "it outlived the session");
+    person.run(Command::EndInvestigation).await.unwrap();
+    assert!(!sending().await, "it outlived the investigation");
 }
 
 #[tokio::test]
@@ -290,7 +297,7 @@ async fn nothing_repeats_while_another_laptop_has_the_bus() {
     };
     let repeats = || {
         let state = person.state().borrow().clone();
-        let mut approved = state.session.iter().flat_map(|it| &it.approved);
+        let mut approved = state.investigation.iter().flat_map(|it| &it.approved);
         approved.any(|it| it.every_ms.is_some()) || !state.repeating.is_empty()
     };
     person.run(start("Repeat")).await.unwrap();

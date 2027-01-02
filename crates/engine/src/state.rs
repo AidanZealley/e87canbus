@@ -7,8 +7,8 @@ use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
 use cancraft_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::investigation::{Investigation, InvestigationInfo};
 use crate::modules::Modules;
-use crate::session::{Session, SessionInfo};
 
 /// The default is an engine that knows nothing and is connected to nothing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -31,13 +31,13 @@ pub struct State {
     pub definitions: Vec<Definition>,
     /// Whether someone at the app can see and answer requests.
     pub attended: bool,
-    pub session: Option<Session>,
-    /// What the person is repeating. An agent's repeats are in the session's approvals.
+    pub investigation: Option<Investigation>,
+    /// What the person is repeating. An agent's repeats are in the investigation's approvals.
     pub repeating: Vec<RepeatingFrame>,
-    /// The saved session being sent to a bench.
+    /// The saved investigation being sent to a bench.
     pub playing: Option<Playing>,
-    /// Every session on disk, newest first, including the open one.
-    pub sessions: Vec<SessionInfo>,
+    /// Every investigation on disk, newest first, including the open one.
+    pub investigations: Vec<InvestigationInfo>,
     /// Ids to draw attention to on every screen.
     pub highlights: BTreeSet<(Bus, CanId)>,
 }
@@ -61,8 +61,8 @@ pub enum Connection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Playing {
-    /// Its folder in `sessions/`.
-    pub session: String,
+    /// Its folder in `investigations/`.
+    pub investigation: String,
     pub position_us: u64,
 }
 
@@ -170,7 +170,7 @@ impl Trace {
 impl State {
     /// Everything the hub should be repeating, whoever asked for it.
     pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
-        let agents = self.session.iter().flat_map(Session::repeats);
+        let agents = self.investigation.iter().flat_map(Investigation::repeats);
         self.repeating.iter().copied().chain(agents).collect()
     }
 

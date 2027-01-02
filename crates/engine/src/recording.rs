@@ -1,4 +1,5 @@
-//! The open session's folder: `session.toml` for what was said and `frames.log` for what was seen.
+//! The open investigation's folder: `investigation.toml` for what was said and `frames.log` for
+//! what was seen.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write as _};
@@ -10,27 +11,27 @@ use cancraft_core::candump;
 use serde::Deserialize;
 
 use crate::clock::now_us;
+use crate::investigation::{Investigation, InvestigationInfo};
 use crate::project::{ProjectError, load, replace};
-use crate::session::{Session, SessionInfo};
 
-const ABOUT: &str = "session.toml";
+const ABOUT: &str = "investigation.toml";
 const FRAMES: &str = "frames.log";
 
-/// Ends the session when dropped, so closing the app is a clean ending too.
+/// Ends the investigation when dropped, so closing the app is a clean ending too.
 pub struct Recording {
     folder: PathBuf,
     frames: File,
     /// How much of `frames.log` is whole lines.
     whole: u64,
-    session: Session,
+    investigation: Investigation,
     /// Whether frames were missing from the hub's latest status.
     losing: bool,
 }
 
 impl Recording {
-    /// Fails if the session's folder already exists.
-    pub fn start(sessions: &Path, info: SessionInfo) -> io::Result<Self> {
-        let folder = sessions.join(&info.name);
+    /// Fails if the investigation's folder already exists.
+    pub fn start(investigations: &Path, info: InvestigationInfo) -> io::Result<Self> {
+        let folder = investigations.join(&info.name);
         fs::create_dir(&folder)?;
         let recording = Self {
             frames: File::options()
@@ -40,7 +41,7 @@ impl Recording {
             folder,
             whole: 0,
             losing: false,
-            session: Session {
+            investigation: Investigation {
                 info,
                 frames: 0,
                 lost: 0,
@@ -49,23 +50,24 @@ impl Recording {
                 entries: Vec::new(),
             },
         };
-        recording.save(&recording.session)?;
+        recording.save(&recording.investigation)?;
         Ok(recording)
     }
 
-    pub fn session(&self) -> &Session {
-        &self.session
+    pub fn investigation(&self) -> &Investigation {
+        &self.investigation
     }
 
     /// Saves before changing anything, so what is shown is always what is on disk.
     pub fn edit<T>(
         &mut self,
-        edit: impl FnOnce(&mut Session) -> Result<T, String>,
+        edit: impl FnOnce(&mut Investigation) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut session = self.session.clone();
-        let result = edit(&mut session)?;
-        self.save(&session).map_err(|error| error.to_string())?;
-        self.session = session;
+        let mut investigation = self.investigation.clone();
+        let result = edit(&mut investigation)?;
+        self.save(&investigation)
+            .map_err(|error| error.to_string())?;
+        self.investigation = investigation;
         Ok(result)
     }
 
@@ -78,14 +80,14 @@ impl Recording {
         match self.frames.write_all(lines.as_bytes()) {
             Ok(()) => {
                 self.whole += lines.len() as u64;
-                self.session.frames += frames.len() as u64;
-                self.session.problem = None;
+                self.investigation.frames += frames.len() as u64;
+                self.investigation.problem = None;
             }
             Err(error) => {
                 // Part of a line may have been written. The next batch must start on a new one.
                 let _ = self.frames.set_len(self.whole);
-                self.session.lost += frames.len() as u64;
-                self.session.problem = Some(format!("frames are not being saved: {error}"));
+                self.investigation.lost += frames.len() as u64;
+                self.investigation.problem = Some(format!("frames are not being saved: {error}"));
             }
         }
     }
@@ -94,22 +96,22 @@ impl Recording {
     /// when all is well. Returns whether a new bad spell has just begun.
     pub fn lost(&mut self, frames: u64) -> bool {
         let was_losing = std::mem::replace(&mut self.losing, frames > 0);
-        self.session.lost += frames;
+        self.investigation.lost += frames;
         self.losing && !was_losing
     }
 
-    fn save(&self, session: &Session) -> io::Result<()> {
-        let text = toml::to_string_pretty(session).map_err(io::Error::other)?;
+    fn save(&self, investigation: &Investigation) -> io::Result<()> {
+        let text = toml::to_string_pretty(investigation).map_err(io::Error::other)?;
         replace(&self.folder.join(ABOUT), &text)
     }
 }
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        let ended = match self.session.info.ended_us {
+        let ended = match self.investigation.info.ended_us {
             Some(_) => Ok(()),
-            None => self.edit(|session| {
-                session.end(now_us());
+            None => self.edit(|investigation| {
+                investigation.end(now_us());
                 Ok(())
             }),
         };
@@ -119,41 +121,45 @@ impl Drop for Recording {
     }
 }
 
-/// Every session in the folder, newest first.
-pub(crate) fn list(sessions: &Path) -> Result<Vec<SessionInfo>, ProjectError> {
+/// Every investigation in the folder, newest first.
+pub(crate) fn list(investigations: &Path) -> Result<Vec<InvestigationInfo>, ProjectError> {
     /// The rest of the file may be long, or from a newer version.
     #[derive(Deserialize)]
     struct About {
-        info: SessionInfo,
+        info: InvestigationInfo,
     }
-    let fail = |error: io::Error| ProjectError::new(sessions, error);
+    let fail = |error: io::Error| ProjectError::new(investigations, error);
     let mut found = Vec::new();
-    for entry in fs::read_dir(sessions).map_err(fail)? {
+    for entry in fs::read_dir(investigations).map_err(fail)? {
         let file = entry.map_err(fail)?.path().join(ABOUT);
         if !file.is_file() {
             continue;
         }
         match load(&file, |text| toml::from_str::<About>(text)) {
             Ok(about) => found.push(about.info),
-            // One damaged session must not stop the app from opening.
-            Err(error) => eprintln!("skipping a session: {error}"),
+            // One damaged investigation must not stop the app from opening.
+            Err(error) => eprintln!("skipping an investigation: {error}"),
         }
     }
     found.sort_by_key(|info| std::cmp::Reverse(info.started_us));
     Ok(found)
 }
 
-/// A session's files, open or finished. Reading never disturbs the engine that is writing them.
-pub struct SavedSession {
-    pub session: Session,
+/// An investigation's files, open or finished. Reading never disturbs the engine that is writing
+/// them.
+pub struct SavedInvestigation {
+    pub investigation: Investigation,
     folder: PathBuf,
 }
 
-impl SavedSession {
+impl SavedInvestigation {
     pub fn read(root: &Path, name: &str) -> Result<Self, ProjectError> {
-        let folder = root.join("sessions").join(name);
-        let session = load(&folder.join(ABOUT), |text| toml::from_str(text))?;
-        Ok(Self { session, folder })
+        let folder = root.join("investigations").join(name);
+        let investigation = load(&folder.join(ABOUT), |text| toml::from_str(text))?;
+        Ok(Self {
+            investigation,
+            folder,
+        })
     }
 
     /// The frames seen between two times, in order. Skips a half-written last line.
@@ -208,16 +214,17 @@ mod tests {
 
     #[test]
     fn frames_that_cannot_be_written_are_counted_as_lost() {
-        let sessions = std::env::temp_dir().join(format!("cancraft-full-{}", std::process::id()));
-        fs::create_dir_all(&sessions).unwrap();
-        let info = SessionInfo {
+        let investigations =
+            std::env::temp_dir().join(format!("cancraft-full-{}", std::process::id()));
+        fs::create_dir_all(&investigations).unwrap();
+        let info = InvestigationInfo {
             name: "full".into(),
             title: "Full".into(),
             goal: String::new(),
             started_us: 1,
             ended_us: None,
         };
-        let mut recording = Recording::start(&sessions, info).unwrap();
+        let mut recording = Recording::start(&investigations, info).unwrap();
         let frame = TimedFrame {
             at_us: 5,
             frame: Frame {
@@ -232,16 +239,22 @@ mod tests {
             File::options().append(true).open("/dev/full").unwrap(),
         );
         recording.record(&[frame, frame]);
-        assert_eq!((recording.session.frames, recording.session.lost), (0, 2));
-        assert!(recording.session.problem.is_some());
+        assert_eq!(
+            (recording.investigation.frames, recording.investigation.lost),
+            (0, 2)
+        );
+        assert!(recording.investigation.problem.is_some());
 
         recording.frames = disk;
         recording.record(&[frame]);
-        assert_eq!((recording.session.frames, recording.session.lost), (1, 2));
-        assert_eq!(recording.session.problem, None);
-        let text = fs::read_to_string(sessions.join("full/frames.log")).unwrap();
+        assert_eq!(
+            (recording.investigation.frames, recording.investigation.lost),
+            (1, 2)
+        );
+        assert_eq!(recording.investigation.problem, None);
+        let text = fs::read_to_string(investigations.join("full/frames.log")).unwrap();
         assert_eq!(text, "(0.000005) kcan 316#\n");
-        fs::remove_dir_all(sessions).unwrap();
+        fs::remove_dir_all(investigations).unwrap();
     }
 
     #[test]

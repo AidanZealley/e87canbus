@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use cancraft_core::can::Bus;
 use cancraft_core::module::uds::ModuleAddress;
-use cancraft_engine::{Session, State};
+use cancraft_engine::{Investigation, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -21,10 +21,10 @@ use gpui_kit::{
 use crate::car::{Part, module_node};
 use crate::docs::Docs;
 use crate::docs::library::Library;
+use crate::investigations::words;
 use crate::known::{Key, known};
 use crate::live::Live;
 use crate::look::{self, Look as _};
-use crate::sessions::words;
 use crate::shell::{Place, module_icon, place_icon};
 use crate::shortcut;
 
@@ -221,21 +221,28 @@ fn find(
             target: Target::Place(Place::Module(ModuleAddress::Can(module_node(state, it)))),
         });
 
-    let open = state.session.iter().map(|Session { info, .. }| info);
-    let sessions = open.chain(&state.sessions);
-    let sessions = sessions
+    let open = state
+        .investigation
+        .iter()
+        .map(|Investigation { info, .. }| info);
+    let investigations = open.chain(&state.investigations);
+    let investigations = investigations
         .filter(|it| has(&[&it.title, &it.goal]))
         .map(|it| Hit {
             text: it.title.clone(),
             about: words::day(it),
-            target: Target::Place(Place::Sessions),
+            target: Target::Place(Place::Investigations),
         });
 
     let groups = [
         group("Messages", place_icon(&Place::Traffic), messages),
         group("Units", place_icon(&Place::Car), units),
         group("Modules", module_icon(), modules),
-        group(words::MANY, place_icon(&Place::Sessions), sessions),
+        group(
+            "Investigations",
+            place_icon(&Place::Investigations),
+            investigations,
+        ),
         // Last, as they mention everything. Enter goes to the thing with that name.
         group("Docs", place_icon(&Place::Docs(None)), docs),
     ];
@@ -341,10 +348,7 @@ impl Render for Search {
             CommandGroup::new().label(name).items(rows)
         });
         let empty = if words.trim().is_empty() {
-            format!(
-                "Finds docs, messages, units, modules and {}.",
-                words::MANY.to_lowercase()
-            )
+            "Finds docs, messages, units, modules and investigations.".to_owned()
         } else {
             "Nothing found".to_owned()
         };
@@ -406,7 +410,7 @@ mod tests {
 
     use cancraft_core::can::CanId;
     use cancraft_core::catalogue::{Messages, Units};
-    use cancraft_engine::SessionInfo;
+    use cancraft_engine::InvestigationInfo;
 
     use super::*;
 
@@ -418,7 +422,7 @@ mod tests {
         let state = State {
             messages: Messages::parse(messages).unwrap(),
             units: Units::parse(units).unwrap(),
-            sessions: vec![SessionInfo {
+            investigations: vec![InvestigationInfo {
                 name: "2027-01-02-lights".into(),
                 title: "Lights".into(),
                 goal: "Which button dims them".into(),
@@ -445,7 +449,7 @@ mod tests {
             found("BUTTON"),
             [
                 ("Messages", hits(&["DTC button"])),
-                (words::MANY, hits(&["Lights"]))
+                ("Investigations", hits(&["Lights"]))
             ]
         );
         // Every word has to be there, wherever it is.

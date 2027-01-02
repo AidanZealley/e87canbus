@@ -41,7 +41,7 @@ impl ProjectError {
 impl Project {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ProjectError> {
         let root = root.into();
-        let claim = claim(&root.join("sessions"))?;
+        let claim = claim(&root.join("investigations"))?;
         let messages = load(&root.join("car/messages.toml"), Messages::parse)?;
         let units = load(&root.join("car/units.toml"), Units::parse)?;
         let mut actions = load(&root.join("car/actions.toml"), Actions::parse)?.actions;
@@ -78,8 +78,8 @@ impl Project {
         &self.root
     }
 
-    pub(crate) fn sessions(&self) -> PathBuf {
-        self.root.join("sessions")
+    pub(crate) fn investigations(&self) -> PathBuf {
+        self.root.join("investigations")
     }
 
     pub(crate) fn save_messages(&self, messages: &Messages) -> Result<(), ProjectError> {
@@ -91,10 +91,15 @@ impl Project {
     }
 }
 
-fn claim(sessions: &Path) -> Result<Claim, ProjectError> {
-    Claim::take(sessions)
-        .map_err(|error| ProjectError::new(sessions, error))?
-        .ok_or_else(|| ProjectError::new(sessions, "already open in the app or `cancraft serve`"))
+fn claim(investigations: &Path) -> Result<Claim, ProjectError> {
+    Claim::take(investigations)
+        .map_err(|error| ProjectError::new(investigations, error))?
+        .ok_or_else(|| {
+            ProjectError::new(
+                investigations,
+                "already open in the app or `cancraft serve`",
+            )
+        })
 }
 
 /// Swaps the whole file in one step, so a crash leaves either the old version or the new one.

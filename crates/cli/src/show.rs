@@ -6,8 +6,8 @@ use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 use cancraft_core::catalogue::{Message, Messages};
 use cancraft_engine::compare::{Comparison, Step, Try};
 use cancraft_engine::{
-    Author, Connection, Entry, EntryNumber, Lasted, Session, SessionInfo, State, Trace, TraceRow,
-    What, now_us,
+    Author, Connection, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, State, Trace,
+    TraceRow, What, now_us,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -24,18 +24,18 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
         return json(&json!({
             "connection": state.connection,
             "refusal": state.refusal,
-            "session": state.session,
+            "investigation": state.investigation,
             "highlights": state.highlights,
             "repeating": state.repeating,
             "playing": state.playing,
             "person_present": state.attended,
         }));
     }
-    println!("Hub      {}", connection(&state.connection));
+    println!("Hub            {}", connection(&state.connection));
     if let Connection::Connected { buses, .. } = &state.connection {
         for it in buses {
             println!(
-                "{:<8} {:?}, sending {:?}: {} received, {} sent, {} errors, {} lost",
+                "{:<14} {:?}, sending {:?}: {} received, {} sent, {} errors, {} lost",
                 it.bus.label(),
                 it.link,
                 it.access,
@@ -47,39 +47,39 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
         }
     }
     if let Some(playing) = &state.playing {
-        println!("Playing  {} to the bench", playing.session);
+        println!("Playing        {} to the bench", playing.investigation);
     }
-    let Some(session) = &state.session else {
-        println!("Session  none open");
+    let Some(investigation) = &state.investigation else {
+        println!("Investigation  none open");
         return Ok(());
     };
-    let minutes = now_us().saturating_sub(session.info.started_us) / 60_000_000;
+    let minutes = now_us().saturating_sub(investigation.info.started_us) / 60_000_000;
     println!(
-        "Session  {:?} for {minutes} min: {} entries, {} frames saved, {} lost",
-        session.info.title,
-        session.entries.len(),
-        session.frames,
-        session.lost
+        "Investigation  {:?} for {minutes} min: {} entries, {} frames saved, {} lost",
+        investigation.info.title,
+        investigation.entries.len(),
+        investigation.frames,
+        investigation.lost
     );
-    if !session.info.goal.is_empty() {
-        println!("Goal     {}", session.info.goal);
+    if !investigation.info.goal.is_empty() {
+        println!("Goal           {}", investigation.info.goal);
     }
-    if let Some(problem) = &session.problem {
-        println!("PROBLEM  {problem}");
+    if let Some(problem) = &investigation.problem {
+        println!("PROBLEM        {problem}");
     }
-    for approved in &session.approved {
+    for approved in &investigation.approved {
         let every = approved.every_ms.map(|ms| format!(", every {ms} ms"));
         let frame = &approved.frame;
         println!(
-            "May send {}:{}#{}{}",
+            "May send       {}:{}#{}{}",
             frame.bus,
             frame.id,
             frame.data,
             every.unwrap_or_default()
         );
     }
-    for ask in session.unanswered() {
-        println!("Waiting  {}", entry_line(ask, session));
+    for ask in investigation.unanswered() {
+        println!("Waiting        {}", entry_line(ask, investigation));
     }
     if !state.attended {
         println!("No app is open, so ask the person in your conversation, not with `cancraft ask`");
@@ -171,11 +171,11 @@ pub fn messages(messages: &Messages) {
     }
 }
 
-pub fn sessions(sessions: &[SessionInfo], as_json: bool) -> anyhow::Result<()> {
+pub fn investigations(investigations: &[InvestigationInfo], as_json: bool) -> anyhow::Result<()> {
     if as_json {
-        return json(&sessions);
+        return json(&investigations);
     }
-    for it in sessions {
+    for it in investigations {
         let length = match it.ended_us {
             Some(ended) => format!("{} min", (ended - it.started_us) / 60_000_000),
             None => "open or cut short".into(),
@@ -185,8 +185,8 @@ pub fn sessions(sessions: &[SessionInfo], as_json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn log(session: &Session, after: EntryNumber, as_json: bool) -> anyhow::Result<()> {
-    let entries: Vec<&Entry> = session
+pub fn log(investigation: &Investigation, after: EntryNumber, as_json: bool) -> anyhow::Result<()> {
+    let entries: Vec<&Entry> = investigation
         .entries
         .iter()
         .filter(|entry| entry.number > after)
@@ -195,18 +195,18 @@ pub fn log(session: &Session, after: EntryNumber, as_json: bool) -> anyhow::Resu
         return json(&entries);
     }
     for entry in entries {
-        println!("{}", entry_line(entry, session));
+        println!("{}", entry_line(entry, investigation));
     }
     Ok(())
 }
 
-/// Seconds since the session started.
-fn when(at_us: u64, session: &Session) -> String {
-    let since = at_us as f64 - session.info.started_us as f64;
+/// Seconds since the investigation started.
+fn when(at_us: u64, investigation: &Investigation) -> String {
+    let since = at_us as f64 - investigation.info.started_us as f64;
     format!("{:+.2}s", since / 1e6)
 }
 
-pub fn entry_line(entry: &Entry, session: &Session) -> String {
+pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
     let by = match entry.by {
         Author::Person => "person",
         Author::Agent => "agent",
@@ -246,7 +246,7 @@ pub fn entry_line(entry: &Entry, session: &Session) -> String {
             format!("asked: {text}{frames} -> {}", answer.trim_end())
         }
     };
-    let at = when(entry.at_us, session);
+    let at = when(entry.at_us, investigation);
     format!("{} {at} {by} {}", entry.number, what.trim_end())
 }
 
@@ -257,7 +257,7 @@ fn seconds(us: u64) -> String {
 pub fn comparison(
     found: &Comparison,
     tries: &[(EntryNumber, Try)],
-    session: &Session,
+    investigation: &Investigation,
     messages: &Messages,
     all: bool,
     as_json: bool,
@@ -268,7 +268,7 @@ pub fn comparison(
     let list: Vec<String> = tries
         .iter()
         .map(|(number, it)| {
-            let at = when(it.from_us, session);
+            let at = when(it.from_us, investigation);
             format!("{number} ({at} for {})", seconds(it.until_us - it.from_us))
         })
         .collect();
@@ -341,7 +341,7 @@ fn step(step: &Step) -> String {
 pub fn history(
     frames: impl Iterator<Item = TimedFrame>,
     id: IdArg,
-    session: &Session,
+    investigation: &Investigation,
     messages: &Messages,
     as_json: bool,
 ) -> anyhow::Result<()> {
@@ -359,7 +359,11 @@ pub fn history(
         return json(&changes);
     }
     for (at_us, data) in &changes {
-        println!("{} {data} {}", when(*at_us, session), meaning(known, data));
+        println!(
+            "{} {data} {}",
+            when(*at_us, investigation),
+            meaning(known, data)
+        );
     }
     println!(
         "{} changes in {count} frames",

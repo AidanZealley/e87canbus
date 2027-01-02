@@ -1,6 +1,6 @@
 //! Whether traffic is being recorded, anything wrong, and what to do next, on every page.
 
-use cancraft_engine::{Session, What};
+use cancraft_engine::{Investigation, What};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
@@ -14,31 +14,31 @@ use gpui_kit::{
 };
 
 use super::{MARK_KEY, Place, Shell, dot};
+use crate::investigations::words::minutes;
 use crate::look::{self, Look as _, button};
 use crate::marking::HeldBy;
 use crate::preferences::Appearance;
 use crate::problems::{Problem, problems};
-use crate::sessions::words::minutes;
 
 impl Shell {
     pub(super) fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = cx.palette();
         let state = self.live.read(cx).state().clone();
         let state = state.as_ref();
-        let session = state.session.as_ref();
-        let (colour, recording) = match session {
-            Some(session) => {
+        let investigation = state.investigation.as_ref();
+        let (colour, recording) = match investigation {
+            Some(investigation) => {
                 let now_us = self.live.read(cx).trace().read(cx).now_us();
-                let clock = minutes(now_us.saturating_sub(session.info.started_us));
+                let clock = minutes(now_us.saturating_sub(investigation.info.started_us));
                 (palette.warning, format!("Recording {clock}"))
             }
             None => (palette.faint, "Not recording".into()),
         };
         let found = problems(state);
-        let next = session.and_then(|session| self.render_next(session, cx));
+        let next = investigation.and_then(|investigation| self.render_next(investigation, cx));
         // Silence is worth saying only when there is room for it.
         let problems = (!found.is_empty() || next.is_none()).then(|| problem_button(found, cx));
-        let mark = session.map(|_| self.render_mark(cx));
+        let mark = investigation.map(|_| self.render_mark(cx));
         h_flex()
             .flex_none()
             .h(look::FOOTER)
@@ -63,11 +63,11 @@ impl Shell {
     /// The request that has waited longest. They queue here whichever page is open.
     fn render_next(
         &self,
-        session: &Session,
+        investigation: &Investigation,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let palette = cx.palette();
-        let mut waiting = session.unanswered();
+        let mut waiting = investigation.unanswered();
         let first = waiting.next()?;
         let more = waiting.count();
         let What::Ask { text, .. } = &first.what else {
@@ -105,7 +105,7 @@ impl Shell {
                         })),
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.go(Place::Sessions, window, cx);
+                    this.go(Place::Investigations, window, cx);
                 })),
         )
     }

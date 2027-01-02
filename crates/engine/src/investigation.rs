@@ -6,18 +6,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::compare::Try;
 
-/// The open session. Everything said in it is in `entries`, oldest first.
+/// The open investigation. Everything said in it is in `entries`, oldest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Session {
-    pub info: SessionInfo,
-    /// Frames seen since the session started.
+pub struct Investigation {
+    pub info: InvestigationInfo,
+    /// Frames seen since the investigation started.
     pub frames: u64,
-    /// Frames known to be missing from the session. Never hidden from the user.
+    /// Frames known to be missing from the investigation. Never hidden from the user.
     pub lost: u64,
     /// Why frames are being lost right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
-    /// What an agent may send while access allows it. Ends with the session.
+    /// What an agent may send while access allows it. Ends with the investigation.
     #[serde(default)]
     pub approved: Vec<Approved>,
     #[serde(default, rename = "entry")]
@@ -25,14 +25,14 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionInfo {
-    /// Its folder in `sessions/`, such as `2027-01-02-dtc-button`.
+pub struct InvestigationInfo {
+    /// Its folder in `investigations/`, such as `2027-01-02-dtc-button`.
     pub name: String,
     pub title: String,
-    /// What the session is trying to find out.
+    /// What the investigation is trying to find out.
     #[serde(default)]
     pub goal: String,
-    /// Microseconds since the Unix epoch, like every other time in a session.
+    /// Microseconds since the Unix epoch, like every other time in an investigation.
     pub started_us: u64,
     /// `None` while it is open, or when a crash cut it short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -50,7 +50,8 @@ pub struct Approved {
     pub every_ms: Option<u32>,
 }
 
-/// An entry's place in its session, counting from 1. People and agents refer to entries by it.
+/// An entry's place in its investigation, counting from 1. People and agents refer to entries by
+/// it.
 pub type EntryNumber = u32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +126,7 @@ pub struct Answer {
     pub text: String,
 }
 
-impl Session {
+impl Investigation {
     pub fn entry(&self, number: EntryNumber) -> Option<&Entry> {
         self.entries.get(index(number)?)
     }
@@ -285,7 +286,7 @@ fn index(number: EntryNumber) -> Option<usize> {
     number.checked_sub(1).map(|index| index as usize)
 }
 
-/// The folder name for a session: the date, then the title in plain lower-case words.
+/// The folder name for an investigation: the date, then the title in plain lower-case words.
 pub(crate) fn folder_name(date: &str, title: &str) -> String {
     let words: Vec<String> = title
         .split(|c: char| !c.is_ascii_alphanumeric())
@@ -296,7 +297,7 @@ pub(crate) fn folder_name(date: &str, title: &str) -> String {
     slug.truncate(48);
     let slug = slug.trim_end_matches('-');
     if slug.is_empty() {
-        format!("{date}-session")
+        format!("{date}-investigation")
     } else {
         format!("{date}-{slug}")
     }

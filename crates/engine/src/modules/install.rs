@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 use tokio_serial::SerialPortType;
 
 use super::ModuleStatus;
-use super::session::Event;
+use super::conversation::Event;
 
 const FLASH_BAUD: u32 = 460_800;
 

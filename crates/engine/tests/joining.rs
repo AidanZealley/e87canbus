@@ -10,7 +10,7 @@ use common::{bus, connected_in, frame, hub, project_folder, until};
 use tokio::time::timeout;
 
 fn start() -> Command {
-    Command::StartSession {
+    Command::StartInvestigation {
         title: "Shared".into(),
         goal: String::new(),
     }
@@ -21,7 +21,7 @@ fn note(text: &str) -> Command {
 }
 
 #[tokio::test]
-async fn whoever_joins_sees_and_changes_the_same_session_as_an_agent() {
+async fn whoever_joins_sees_and_changes_the_same_investigation_as_an_agent() {
     let root = project_folder();
     assert!(Engine::join(&root).await.unwrap().is_none());
 
@@ -33,10 +33,10 @@ async fn whoever_joins_sees_and_changes_the_same_session_as_an_agent() {
     app.run(start()).await.unwrap();
     assert_eq!(agent.run(note("Hello")).await, Ok(Done::Added(2)));
     // A command's effect is visible to whoever asked as soon as it returns.
-    let seen = agent.state().borrow().session.clone().unwrap();
+    let seen = agent.state().borrow().investigation.clone().unwrap();
     assert_eq!(seen.entry(2).unwrap().by, Author::Agent);
     until(&app, |state| {
-        state.session.as_ref().unwrap().entry(2).is_some()
+        state.investigation.as_ref().unwrap().entry(2).is_some()
     })
     .await;
 

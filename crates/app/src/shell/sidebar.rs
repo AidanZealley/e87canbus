@@ -22,7 +22,6 @@ use crate::live;
 use crate::look::{self, Look as _};
 use crate::module::is_unsaved;
 use crate::problems::{frames, grouped};
-use crate::sessions::words;
 
 impl Shell {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -51,7 +50,7 @@ impl Shell {
             )
             .child(self.render_link("Car", Place::Car, cx))
             .child(self.render_link("Traffic", Place::Traffic, cx))
-            .child(self.render_link(words::MANY, Place::Sessions, cx))
+            .child(self.render_link("Investigations", Place::Investigations, cx))
             .child(self.render_docs(cx))
             .child(self.render_docs_list(cx))
             .child(

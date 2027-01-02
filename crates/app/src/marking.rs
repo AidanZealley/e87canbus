@@ -2,14 +2,13 @@
 
 use std::time::Duration;
 
-use cancraft_engine::{Command, Done, EntryNumber, Session, What};
+use cancraft_engine::{Command, Done, EntryNumber, Investigation, What};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{Context, Entity, Subscription, Window};
 use tokio::sync::oneshot;
 
 use crate::live::{Live, sentence};
-use crate::sessions::words;
 
 /// What a quick tap lasts. An id may be sent only a few times a second, so a shorter marker could
 /// end before the car has said anything.
@@ -26,8 +25,8 @@ pub struct Marking {
 
 struct Held {
     by: HeldBy,
-    /// The folder name of the session it belongs to.
-    session: String,
+    /// The folder name of the investigation it belongs to.
+    investigation: String,
     /// Sending here is letting go. One task starts the marker, waits for that, then ends the
     /// marker, so it does not matter which comes first: the release or the engine's reply.
     /// Dropping it leaves the marker alone. It is closed from the other end if the marker could not
@@ -45,14 +44,15 @@ pub enum HeldBy {
 
 impl Marking {
     pub fn new(live: Entity<Live>, cx: &mut Context<Self>) -> Self {
-        // Ending a session ends its markers, and the next session numbers its own from 1.
+        // Ending an investigation ends its markers, and the next investigation numbers its own from
+        // 1.
         let _ended = cx.observe(&live, |this, live, cx| {
-            let session = live.read(cx).state().session.as_ref();
-            let open = session.map(|session| &session.info.name);
+            let investigation = live.read(cx).state().investigation.as_ref();
+            let open = investigation.map(|investigation| &investigation.info.name);
             if this
                 .held
                 .as_ref()
-                .is_some_and(|held| Some(&held.session) != open)
+                .is_some_and(|held| Some(&held.investigation) != open)
             {
                 this.held = None;
                 cx.notify();
@@ -80,8 +80,8 @@ impl Marking {
 
     /// The request that a marker made now is a try at: the chosen one while it is waiting for an
     /// answer, otherwise the only one it could be.
-    pub fn trying(&self, session: &Session) -> Option<EntryNumber> {
-        let waiting = session.unanswered().filter(|entry| {
+    pub fn trying(&self, investigation: &Investigation) -> Option<EntryNumber> {
+        let waiting = investigation.unanswered().filter(|entry| {
             // Being asked for permission is nothing to try.
             matches!(&entry.what, What::Ask { frames, .. } if frames.is_empty())
         });
@@ -104,18 +104,15 @@ impl Marking {
             return;
         }
         let live = self.live.read(cx);
-        let Some(session) = &live.state().session else {
-            let text = format!(
-                "Nothing is being recorded. Start under {} first.",
-                words::MANY
-            );
+        let Some(investigation) = &live.state().investigation else {
+            let text = "Nothing is being recorded. Start under Investigations first.";
             window.push_notification(Notification::info(text), cx);
             return;
         };
-        let session_name = session.info.name.clone();
-        let ask = self.trying(session);
+        let investigation_name = investigation.info.name.clone();
+        let ask = self.trying(investigation);
         let label = match ask {
-            Some(ask) => format!("Try {}", session.tries_at(ask).count() + 1),
+            Some(ask) => format!("Try {}", investigation.tries_at(ask).count() + 1),
             None => "Marker".into(),
         };
         let start = live.run(
@@ -129,7 +126,7 @@ impl Marking {
         let (until, released) = oneshot::channel::<()>();
         self.held = Some(Held {
             by,
-            session: session_name,
+            investigation: investigation_name,
             until,
         });
         cx.notify();

@@ -29,6 +29,7 @@ use gpui_kit::{
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
+use crate::investigations::{Investigations, OpenId};
 use crate::known::module_name;
 use crate::live::{self, Live};
 use crate::look::{self, Look as _, button};
@@ -36,7 +37,6 @@ use crate::marking::{HeldBy, Marking};
 use crate::module::{ChooseAccess, ModulePage};
 use crate::preferences::Preferences;
 use crate::search::{Chosen, Search, Target};
-use crate::sessions::{OpenId, Sessions, words};
 use crate::shortcut;
 use crate::traffic::Traffic;
 pub use tabs::Place;
@@ -48,7 +48,7 @@ actions!(
     [
         ShowCar,
         ShowTraffic,
-        ShowSessions,
+        ShowInvestigations,
         ShowDocs,
         Mark,
         Back,
@@ -67,7 +67,7 @@ pub fn bind_keys(cx: &mut App) {
     let keys = [
         shortcut("secondary-1", ShowCar, None, cx),
         shortcut("secondary-2", ShowTraffic, None, cx),
-        shortcut("secondary-3", ShowSessions, None, cx),
+        shortcut("secondary-3", ShowInvestigations, None, cx),
         shortcut("secondary-4", ShowDocs, None, cx),
         // Not while typing, where m is a letter.
         shortcut(MARK_KEY, Mark, Some("!Input"), cx),
@@ -99,7 +99,7 @@ pub struct Shell {
     docs_listed: bool,
     car: Entity<CarPage>,
     traffic: Entity<Traffic>,
-    sessions: Entity<Sessions>,
+    investigations: Entity<Investigations>,
     docs: Entity<Docs>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
@@ -121,8 +121,9 @@ impl Shell {
         let car = cx.new(|cx| CarPage::new(live.clone(), cx));
         let traffic = cx.new(|cx| Traffic::new(live.clone(), window, cx));
         let marking = cx.new(|cx| Marking::new(live.clone(), cx));
-        let sessions =
-            cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
+        let investigations = cx.new(|cx| {
+            Investigations::new(live.clone(), marking.clone(), project.clone(), window, cx)
+        });
         let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
         let focus = cx.focus_handle();
@@ -146,11 +147,15 @@ impl Shell {
                         .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
                 }
             }),
-            cx.subscribe_in(&sessions, window, |this, _, OpenId(key), window, cx| {
-                this.traffic
-                    .update(cx, |traffic, cx| traffic.show_id(*key, cx));
-                this.go(Place::Traffic, window, cx);
-            }),
+            cx.subscribe_in(
+                &investigations,
+                window,
+                |this, _, OpenId(key), window, cx| {
+                    this.traffic
+                        .update(cx, |traffic, cx| traffic.show_id(*key, cx));
+                    this.go(Place::Traffic, window, cx);
+                },
+            ),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
             cx.subscribe_in(&car, window, |this, _, show, window, cx| {
                 let place = match show {
@@ -185,7 +190,7 @@ impl Shell {
             docs_listed: false,
             car,
             traffic,
-            sessions,
+            investigations,
             docs,
             modules: BTreeMap::new(),
             search,
@@ -275,7 +280,7 @@ impl Shell {
                 let focus = page.map_or(self.focus.clone(), |page| page.focus_handle(cx));
                 window.focus(&focus, cx);
             }
-            Place::Car | Place::Traffic | Place::Sessions => window.focus(&self.focus, cx),
+            Place::Car | Place::Traffic | Place::Investigations => window.focus(&self.focus, cx),
         }
     }
 
@@ -283,9 +288,9 @@ impl Shell {
         match place {
             Place::Car => "Car".into(),
             Place::Traffic => "Traffic".into(),
-            Place::Sessions => match &self.live.read(cx).state().session {
-                Some(session) => session.info.title.clone().into(),
-                None => words::MANY.into(),
+            Place::Investigations => match &self.live.read(cx).state().investigation {
+                Some(investigation) => investigation.info.title.clone().into(),
+                None => "Investigations".into(),
             },
             Place::Docs(page) => {
                 let title = self.docs.read(cx).title(page.as_deref());
@@ -343,9 +348,9 @@ impl Shell {
         let place = self.tabs.place();
         let detail = match place {
             Place::Traffic => self.traffic.read(cx).summary(cx),
-            Place::Sessions => {
-                let session = self.live.read(cx).state().session.as_ref();
-                session.map(|_| "Recording now".into())
+            Place::Investigations => {
+                let investigation = self.live.read(cx).state().investigation.as_ref();
+                investigation.map(|_| "Recording now".into())
             }
             Place::Module(address) => {
                 let page = self.module_page(address, cx);
@@ -437,7 +442,7 @@ impl Shell {
             // Every page is made before its tab is shown.
             (Place::Module(_), Connection::Connected { .. }) => div().into_any_element(),
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
-            (Place::Sessions, _) => self.sessions.clone().into_any_element(),
+            (Place::Investigations, _) => self.investigations.clone().into_any_element(),
             (Place::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
             (Place::Traffic, Connection::Connected { .. }) => {
                 self.traffic.clone().into_any_element()
@@ -545,8 +550,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowTraffic, window, cx| {
                 this.go(Place::Traffic, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowSessions, window, cx| {
-                this.go(Place::Sessions, window, cx);
+            .on_action(cx.listener(|this, _: &ShowInvestigations, window, cx| {
+                this.go(Place::Investigations, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Mark, window, cx| {
                 this.marking
