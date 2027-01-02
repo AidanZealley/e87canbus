@@ -142,6 +142,11 @@ function and writing to a pad both pass through it, so it is the one place that 
 errs towards needing the check: the DSC mode request, the DTC button and every diagnostic request need
 it, except for those known to be harmless. Something a pad already has can always be read and shown.
 
+A function made from a finding starts from the recording. `press::copy` in the engine reads what the id
+said during each try and shortens it to the messages of one quick press. It gives the reason instead
+when that would make no sense: the id shows a result rather than causing it, or part of it counts. The
+form asks for the DSC check on everything new. A person can leave it out, except where rule 6 needs it.
+
 A profile in `car/profiles.toml` is a layout for all of a pad's buttons. It is a document made with
 nothing plugged in, and not a copy of a pad. It names functions by their key and holds none of their
 frames, so correcting a function corrects every profile, and a function that a profile uses cannot be

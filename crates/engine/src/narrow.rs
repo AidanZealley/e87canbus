@@ -21,7 +21,7 @@ use crate::investigation::{EntryNumber, Investigation};
 /// People mark what they do a little early or late, so each try is widened by this much.
 const SLACK_US: u64 = 500_000;
 /// An id quiet for this long has stopped, so its next frame is news.
-const SILENCE_US: u64 = 3_000_000;
+pub(crate) const SILENCE_US: u64 = 3_000_000;
 /// How likely it may be that a bit's changes hit every try by luck. A few hundred bits change now
 /// and then, so one or two may slip through. They have changes elsewhere, which ranks them last.
 const LUCK: f64 = 0.01;

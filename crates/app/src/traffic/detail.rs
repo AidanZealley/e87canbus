@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-use cancraft_core::can::Payload;
-use cancraft_core::catalogue::{ByteOrder, Signal};
+use cancraft_core::can::{Bus, Payload};
+use cancraft_core::catalogue::{ByteOrder, Confidence, Message, Signal};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
@@ -12,16 +12,19 @@ use gpui_kit::component::plot::shape::Line;
 use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, relative,
+    AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    relative,
 };
 
-use super::editor::label;
 use super::history::{SPAN_US, Sample, changes, flips, outline};
 use super::signal_text::covered;
 use super::{Traffic, rate};
+use crate::fields::label;
+use crate::functions::{self, Draft};
 use crate::inspector::{block, fact, mono, section, spaced, title};
 use crate::known::{Key, Known, known, number, reading};
+use crate::live::Live;
 use crate::look::{self, Look as _, button};
 use crate::problems::{frames, grouped};
 use crate::shell::dot;
@@ -90,6 +93,11 @@ impl Traffic {
         // Ids the platform itself defines are not the user's to rename.
         let editable = matches!(known, None | Some(Known::Message(_))) && editor.is_none();
         let listed = matches!(known, Some(Known::Message(_)));
+        let message = match known {
+            // A pad is only on K-CAN.
+            Some(Known::Message(message)) if key.0 == Bus::Kcan => Some(message.clone()),
+            _ => None,
+        };
 
         v_flex()
             .id("detail")
@@ -144,6 +152,17 @@ impl Traffic {
                             .children(facts),
                     ),
             )
+            .children(message.filter(|_| editor.is_none()).map(|message| {
+                let live = self.live.clone();
+                block(palette).items_start().child(
+                    button("make-function")
+                        .label("Make a function…")
+                        .tooltip("Let a button on a pad send this")
+                        .on_click(move |_, window, cx| {
+                            make_function(live.clone(), &message, window, cx);
+                        }),
+                )
+            }))
             .when(editor.is_none() && !notes.is_empty(), |this| {
                 this.child(block(palette).text_color(palette.text).child(notes))
             })
@@ -211,6 +230,21 @@ impl Traffic {
                 })
         });
     }
+}
+
+/// Opens the form for a new function. What its data should be is in the message's notes, if anyone
+/// knows, as what it says now is most likely that nothing is being pressed.
+fn make_function(live: Entity<Live>, message: &Message, window: &mut Window, cx: &mut App) {
+    let draft = Draft {
+        name: message.name.clone(),
+        description: message.notes.clone(),
+        // Nobody has sent it from a button yet.
+        confidence: message.confidence.min(Confidence::Likely),
+        evidence: message.evidence.clone(),
+        steps: format!("{} ", message.id),
+        about: None,
+    };
+    functions::make(live, draft, window, cx);
 }
 
 fn whole_byte(byte: usize) -> Signal {

@@ -14,6 +14,7 @@ mod link;
 mod modules;
 pub mod narrow;
 mod playback;
+pub mod press;
 mod project;
 mod recording;
 mod socket;

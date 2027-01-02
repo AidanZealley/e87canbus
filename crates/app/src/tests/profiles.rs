@@ -45,7 +45,7 @@ impl App<'_> {
         self.press("enter");
     }
 
-    fn make_profile(&mut self, button: &'static str, name: &str) {
+    pub(super) fn make_profile(&mut self, button: &'static str, name: &str) {
         self.name_profile(|app| app.click(button), name);
     }
 }
