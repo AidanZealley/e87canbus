@@ -289,7 +289,7 @@ impl Render for Practice {
                 self.render_button(index, control.name, positions[index] > 0.5, cx)
             })
             .collect();
-        let recording = state.investigation.is_some();
+        let recording = state.is_recording();
         h_flex()
             .id("practice")
             .test_support()

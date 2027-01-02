@@ -268,9 +268,8 @@ impl InTry<'_> {
 pub fn narrow(history: &History, investigation: &Investigation) -> Narrowing {
     let mut steps = investigation.steps();
     // Judging one before its last moment has been heard would rule out ids only to bring them back.
-    let heard = |when: &Try| {
-        investigation.info.ended_us.is_some() || history.last_us >= when.until_us + SLACK_US
-    };
+    let heard =
+        |when: &Try| !investigation.is_recording() || history.last_us >= when.until_us + SLACK_US;
     for step in &mut steps {
         step.when = step.when.filter(heard);
     }

@@ -332,6 +332,7 @@ impl Investigations {
                     }))
             }),
         };
+        let reopens = name.clone();
         h_flex()
             .min_h(px(58.))
             .px_5()
@@ -369,6 +370,15 @@ impl Investigations {
             )
             // One width for both, so the columns stay put when it changes.
             .children(play.map(|play| play.w(px(46.))))
+            .child(
+                button(id("open"))
+                    .label("Open")
+                    .tooltip("Look through it again, by yourself or with an agent")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let investigation = reopens.clone();
+                        this.run(Command::Reopen { investigation }, window, cx);
+                    })),
+            )
             .child(
                 button(id("show"))
                     .label("Show files")

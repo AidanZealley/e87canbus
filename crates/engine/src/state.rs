@@ -201,6 +201,12 @@ impl State {
         matches!(&self.connection, Connection::Connected { hub, .. } if hub.role == HubRole::Practice)
     }
 
+    /// Whether traffic is being recorded, rather than an old investigation being open or none.
+    pub fn is_recording(&self) -> bool {
+        let open = self.investigation.as_ref();
+        open.is_some_and(Investigation::is_recording)
+    }
+
     /// What the hub currently allows on a bus.
     pub fn access(&self, bus: Bus) -> Access {
         self.bus(bus).map_or(Access::Listen, |status| status.access)

@@ -1,10 +1,11 @@
-//! The open investigation's folder: `investigation.toml` for what was said and `frames.log` for
+//! An investigation's folder: `investigation.toml` for what was said and `frames.log` for
 //! what was seen.
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write as _};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use cancraft_core::can::TimedFrame;
 use cancraft_core::candump;
@@ -18,13 +19,18 @@ use crate::project::{ProjectError, load, replace};
 const ABOUT: &str = "investigation.toml";
 const FRAMES: &str = "frames.log";
 
-/// Ends the investigation when dropped, so closing the app is a clean ending too.
+/// The open investigation. Ends it when dropped, so closing the app is a clean ending too.
 pub struct Recording {
     folder: PathBuf,
-    frames: File,
+    investigation: Investigation,
+    /// `None` once it has ended. It can still be added to, but what was recorded never changes.
+    log: Option<Log>,
+}
+
+struct Log {
+    file: File,
     /// How much of `frames.log` is whole lines.
     whole: u64,
-    investigation: Investigation,
     /// Whether frames were missing from the hub's latest status.
     losing: bool,
 }
@@ -35,13 +41,15 @@ impl Recording {
         let folder = investigations.join(&info.name);
         fs::create_dir(&folder)?;
         let recording = Self {
-            frames: File::options()
-                .append(true)
-                .create_new(true)
-                .open(folder.join(FRAMES))?,
+            log: Some(Log {
+                file: File::options()
+                    .append(true)
+                    .create_new(true)
+                    .open(folder.join(FRAMES))?,
+                whole: 0,
+                losing: false,
+            }),
             folder,
-            whole: 0,
-            losing: false,
             investigation: Investigation {
                 info,
                 frames: 0,
@@ -52,6 +60,33 @@ impl Recording {
             },
         };
         recording.save(&recording.investigation)?;
+        Ok(recording)
+    }
+
+    /// Opens one that has ended, to add to what was said. Nothing approved then is approved now.
+    pub fn reopen(root: &Path, name: &str) -> Result<Self, ProjectError> {
+        let SavedInvestigation {
+            mut investigation,
+            folder,
+        } = SavedInvestigation::read(root, name)?;
+        let fail = |error: io::Error| ProjectError::new(&folder, error);
+        investigation.approve(Vec::new());
+        if investigation.info.ended_us.is_none() {
+            // It was cut short, and its last frame is the last that is known of it.
+            let written = fs::metadata(folder.join(FRAMES)).and_then(|it| it.modified());
+            let since = written.map_err(fail)?.duration_since(UNIX_EPOCH);
+            let written_us = since.unwrap_or_default().as_micros() as u64;
+            // File times are rounded down, so what was said last may seem to come after it.
+            let said = investigation.entries.iter().map(|entry| entry.at_us);
+            let said_us = said.max().unwrap_or(investigation.info.started_us);
+            investigation.end(written_us.max(said_us));
+        }
+        let recording = Self {
+            log: None,
+            folder: folder.clone(),
+            investigation,
+        };
+        recording.save(&recording.investigation).map_err(fail)?;
         Ok(recording)
     }
 
@@ -74,19 +109,20 @@ impl Recording {
 
     /// Writes straight to the file with no buffer of our own, so a crash loses nothing.
     pub fn record(&mut self, frames: &[TimedFrame]) {
+        let Some(log) = &mut self.log else { return };
         let mut lines = String::with_capacity(frames.len() * 48);
         for frame in frames {
             candump::write_line(frame, &mut lines);
         }
-        match self.frames.write_all(lines.as_bytes()) {
+        match log.file.write_all(lines.as_bytes()) {
             Ok(()) => {
-                self.whole += lines.len() as u64;
+                log.whole += lines.len() as u64;
                 self.investigation.frames += frames.len() as u64;
                 self.investigation.problem = None;
             }
             Err(error) => {
                 // Part of a line may have been written. The next batch must start on a new one.
-                let _ = self.frames.set_len(self.whole);
+                let _ = log.file.set_len(log.whole);
                 self.investigation.lost += frames.len() as u64;
                 self.investigation.problem = Some(format!("frames are not being saved: {error}"));
             }
@@ -96,9 +132,12 @@ impl Recording {
     /// Adds up frames that never reached this computer. Call it for every hub status, with zero
     /// when all is well. Returns whether a new bad spell has just begun.
     pub fn lost(&mut self, frames: u64) -> bool {
-        let was_losing = std::mem::replace(&mut self.losing, frames > 0);
+        let Some(log) = &mut self.log else {
+            return false;
+        };
+        let was_losing = std::mem::replace(&mut log.losing, frames > 0);
         self.investigation.lost += frames;
-        self.losing && !was_losing
+        log.losing && !was_losing
     }
 
     fn save(&self, investigation: &Investigation) -> io::Result<()> {
@@ -109,14 +148,15 @@ impl Recording {
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        let ended = match self.investigation.info.ended_us {
-            Some(_) => Ok(()),
-            None => self.edit(|investigation| {
+        let ended = match self.investigation.is_recording() {
+            false => Ok(()),
+            true => self.edit(|investigation| {
                 investigation.end(now_us());
                 Ok(())
             }),
         };
-        if let Err(error) = ended.and(self.frames.sync_data().map_err(|it| it.to_string())) {
+        let synced = self.log.as_ref().map_or(Ok(()), |log| log.file.sync_data());
+        if let Err(error) = ended.and(synced.map_err(|it| it.to_string())) {
             eprintln!("could not finish {}: {error}", self.folder.display());
         }
     }
@@ -282,7 +322,7 @@ mod tests {
             sent: false,
         };
         let disk = std::mem::replace(
-            &mut recording.frames,
+            &mut recording.log.as_mut().unwrap().file,
             File::options().append(true).open("/dev/full").unwrap(),
         );
         recording.record(&[frame, frame]);
@@ -292,7 +332,7 @@ mod tests {
         );
         assert!(recording.investigation.problem.is_some());
 
-        recording.frames = disk;
+        recording.log.as_mut().unwrap().file = disk;
         recording.record(&[frame]);
         assert_eq!(
             (recording.investigation.frames, recording.investigation.lost),

@@ -6,8 +6,8 @@ use std::rc::Rc;
 use cancraft_core::can::Bus;
 use cancraft_engine::narrow::Expects;
 use cancraft_engine::{
-    Agent, Approved, Author, Command, Countdown, Entry, EntryNumber, Investigation, State, What,
-    now_us,
+    Agent, Approved, Author, Command, Countdown, Entry, EntryNumber, Investigation, Lasted, State,
+    What, now_us,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -65,7 +65,15 @@ const THREE_TIMES: Countdown = Countdown {
 impl Investigations {
     /// For the heading of the page.
     pub fn render_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.live.read(cx).state().investigation.as_ref()?;
+        let investigation = self.live.read(cx).state().investigation.as_ref()?;
+        if !investigation.is_recording() {
+            let close = button("close-investigation")
+                .label("Close")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.run(Command::EndInvestigation, window, cx);
+                }));
+            return Some(close.into_any_element());
+        }
         let page = cx.entity().downgrade();
         let test = button("new-test")
             .label("New test")
@@ -221,6 +229,9 @@ impl Investigations {
                 let about = why.unwrap_or_else(|| words::purpose(step_of.expects).into());
                 (names[step].clone(), about)
             }
+            (None, None) if narrowing.ids.is_empty() && !state.is_recording() => {
+                ("Reading the recording".into(), String::new())
+            }
             (None, None) => (
                 "Each line is an ID".into(),
                 "These are all the IDs heard so far. Every test rules some out, until only the one \
@@ -231,6 +242,9 @@ impl Investigations {
         let about = problem.clone().unwrap_or(about);
         let again = looked_at.filter(|_| one.is_none()).and_then(|step| {
             let investigation = state.investigation.as_ref()?;
+            if !investigation.is_recording() {
+                return None;
+            }
             self.render_again(narrowing.steps[step].test, investigation, cx)
         });
         h_flex()
@@ -496,8 +510,11 @@ impl Investigations {
                 _ => true,
             });
         let activity = activity.map(|entry| {
-            render_activity(entry, investigation, entry.number == 1, palette).into_any_element()
+            let last = entry.number == 1;
+            let test = self.render_test(entry, investigation, cx);
+            render_activity(entry, investigation, last, test, palette).into_any_element()
         });
+        let activity: Vec<AnyElement> = activity.collect();
         let sections = [
             ("Waiting for you", waiting),
             ("The agent may send", approved),
@@ -670,6 +687,48 @@ impl Investigations {
             .into_any_element()
     }
 
+    /// Ways to make a test of something that was marked without being asked for.
+    fn render_test(
+        &self,
+        entry: &Entry,
+        investigation: &Investigation,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let What::Marker {
+            ask: None, lasted, ..
+        } = entry.what
+        else {
+            return None;
+        };
+        let number = entry.number;
+        if lasted == Lasted::Ongoing || investigation.test_of(number).is_some() {
+            return None;
+        }
+        let test = |name: &str, label, tooltip, expects, cx: &mut Context<Self>| {
+            button(SharedString::from(format!("{name}-{number}")))
+                .label(label)
+                .tooltip(tooltip)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let (of, why) = (vec![number], String::new());
+                    this.run(Command::Test { expects, of, why }, window, cx);
+                }))
+        };
+        let right = "This was what you are looking for, so the right ID changed";
+        let wrong = "This was something else, so the right ID did not change";
+        let buttons = h_flex()
+            .gap_2()
+            .pt_1()
+            .child(test("as-try", "Use as a try", right, Expects::Change, cx))
+            .child(test(
+                "as-decoy",
+                "Use as a decoy",
+                wrong,
+                Expects::NoChange,
+                cx,
+            ));
+        Some(buttons.into_any_element())
+    }
+
     fn render_finding(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
         let What::Finding { text, ids } = &entry.what else {
             return None;
@@ -715,6 +774,7 @@ fn render_activity(
     entry: &Entry,
     investigation: &Investigation,
     last: bool,
+    test: Option<AnyElement>,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
     let (did, said) = words::entry(entry);
@@ -760,7 +820,8 @@ fn render_activity(
                     "{}, {}",
                     words::author(entry.by),
                     words::clock(entry.at_us, &investigation.info)
-                ))),
+                )))
+                .children(test),
         )
 }
 

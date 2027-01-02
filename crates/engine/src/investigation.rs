@@ -8,7 +8,8 @@ use crate::compare::Try;
 use crate::countdown::{Countdown, Counting};
 use crate::narrow::{Expects, Step};
 
-/// The open investigation. Everything said in it is in `entries`, oldest first.
+/// Everything said in an investigation is in `entries`, oldest first. One that has ended can be
+/// opened again and added to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Investigation {
     pub info: InvestigationInfo,
@@ -149,11 +150,18 @@ impl Investigation {
         self.entries.get(index(number)?)
     }
 
-    /// Requests still waiting for the person, oldest first.
+    /// Whether frames are still being added to it, and things can still be tried.
+    pub fn is_recording(&self) -> bool {
+        self.info.ended_us.is_none()
+    }
+
+    /// Requests still waiting for the person, oldest first. Those from before it ended will never
+    /// be answered.
     pub fn unanswered(&self) -> impl Iterator<Item = &Entry> {
-        self.entries
-            .iter()
-            .filter(|entry| matches!(entry.what, What::Ask { answer: None, .. }))
+        let current = |at_us| self.info.ended_us.is_none_or(|ended_us| at_us > ended_us);
+        self.entries.iter().filter(move |entry| {
+            matches!(entry.what, What::Ask { answer: None, .. }) && current(entry.at_us)
+        })
     }
 
     /// What the person has finished since, oldest first.
