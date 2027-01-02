@@ -6,6 +6,7 @@ mod investigations;
 mod module;
 mod practice;
 mod usb;
+mod windows;
 
 use std::fs;
 use std::path::Path;
@@ -29,7 +30,7 @@ use tokio::runtime::Runtime;
 
 use crate::live::{self, Live};
 use crate::preferences::Preferences;
-use crate::shell::Shell;
+use crate::shell::{Place, Shared, Shell};
 use crate::startup::Startup;
 
 /// A copy of the repository's data files, so tests can write to it and run side by side.
@@ -113,8 +114,8 @@ impl<'a> App<'a> {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let preferences = Preferences::default();
             let handle = runtime.handle().clone();
-            let shell =
-                cx.new(|cx| Shell::new(live.clone(), handle, root, preferences, window, cx));
+            let shared = Shared::start(live.clone(), handle, root, preferences, cx);
+            let shell = cx.new(|cx| Shell::new(shared, Place::Car, window, cx));
             made = Some(shell.clone());
             Root::new(shell, window, cx)
         });

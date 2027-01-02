@@ -1,6 +1,6 @@
 //! Pretending to be the car, for modules on a desk with no car to listen to.
 //!
-//! [`Bench`] belongs to the window and not to its page, so it carries on while another page is open
+//! [`Bench`] belongs to the app and not to its page, so it carries on while another page is open
 //! and every page can say so. It keeps only what the person asked for. What the modules are hearing
 //! now is the engine's to say, and once the engine has ended it, it stays ended.
 

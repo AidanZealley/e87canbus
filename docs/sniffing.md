@@ -42,6 +42,9 @@ Click a test to see what each ID did at the time, with your marks shaded. Click 
 follow one ID from the start and read why it is still possible or not. None of this changes the
 investigation, so look around as much as you like.
 
+To see something else beside it, right-click any tab and choose **Move to new window**. Its tab comes
+back when you close that window.
+
 **New test** asks for quiet time, tries or a decoy without an agent, so you can do a whole search by
 yourself.
 

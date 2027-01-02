@@ -5,7 +5,7 @@ use gpui_kit::{Modifiers, MouseButton};
 use super::*;
 
 impl App<'_> {
-    fn use_practice_car(&mut self) {
+    pub(super) fn use_practice_car(&mut self) {
         self.run(Command::Disconnect);
         self.wait("the offer", |app| app.shows("use-practice-car"));
         self.click("use-practice-car");

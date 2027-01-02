@@ -23,12 +23,12 @@ use crate::problems::{Problem, problems};
 impl Shell {
     pub(super) fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = cx.palette();
-        let state = self.live.read(cx).state().clone();
+        let state = self.shared.live.read(cx).state().clone();
         let state = state.as_ref();
         let investigation = state.investigation.as_ref();
         let (colour, recording) = match investigation {
             Some(investigation) => {
-                let now_us = self.live.read(cx).trace().read(cx).now_us();
+                let now_us = self.shared.live.read(cx).trace().read(cx).now_us();
                 let clock = minutes(now_us.saturating_sub(investigation.info.started_us));
                 (palette.warning, format!("Recording {clock}"))
             }
@@ -112,14 +112,14 @@ impl Shell {
 
     /// Starts a marker at one click and ends it at the next. Holding the key does both.
     fn render_mark(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let held = self.marking.read(cx).is_held();
+        let held = self.shared.marking.read(cx).is_held();
         button("mark")
             .label(if held { "Stop marking" } else { "Mark" })
             .when(held, |this| this.primary())
             .child(Kbd::new(Keystroke::parse(MARK_KEY).expect("it is one key")))
             .tooltip("Click at the start and again at the end, or hold the key")
             .on_click(cx.listener(|this, _, window, cx| {
-                this.marking.update(cx, |marking, cx| {
+                this.shared.marking.update(cx, |marking, cx| {
                     if marking.is_held() {
                         marking.release(HeldBy::Click, cx);
                     } else {
@@ -130,7 +130,7 @@ impl Shell {
     }
 
     fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = self.preferences.appearance;
+        let chosen = self.shared.preferences.read(cx).appearance;
         let shell = cx.entity().downgrade();
         let icon = if cx.theme().is_dark() {
             IconName::Moon
@@ -150,10 +150,7 @@ impl Shell {
                             .checked(appearance == chosen)
                             .on_click(move |_, window, cx| {
                                 let _ = shell.update(cx, |this, cx| {
-                                    this.preferences.appearance = appearance;
-                                    appearance.apply(window, cx);
-                                    this.remember(window, cx);
-                                    cx.notify();
+                                    this.remember(|it| it.appearance = appearance, window, cx);
                                 });
                             }),
                     )

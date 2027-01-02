@@ -4,9 +4,9 @@ mod footer;
 mod sidebar;
 mod tabs;
 mod title_bar;
+mod windows;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use cancraft_core::can::{Access, Bus};
 use cancraft_core::module::uds::ModuleAddress;
@@ -26,19 +26,17 @@ use gpui_kit::{
     Styled, Subscription, Window, actions, div, px,
 };
 
-use tokio::runtime::Handle;
-
-use crate::bench::{Bench, BenchPage, is_bench};
+use crate::bench::{BenchPage, is_bench};
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
 use crate::investigations::{Investigations, OpenId, lists_saved, words};
 use crate::known::module_name;
-use crate::live::{self, Live};
+use crate::live;
 use crate::look::{self, Look as _, button};
-use crate::marking::{HeldBy, Marking};
+use crate::marking::HeldBy;
 use crate::module::{ChooseAccess, ModulePage};
-use crate::practice::{Practice, practice_button};
+use crate::practice::practice_button;
 use crate::preferences::Preferences;
 use crate::search::{Chosen, Search, Target};
 use crate::shortcut;
@@ -46,6 +44,7 @@ use crate::traffic::Traffic;
 pub use tabs::Place;
 use tabs::Tabs;
 pub use title_bar::{icon as place_icon, module_icon};
+pub use windows::{Shared, options};
 
 actions!(
     cancraft,
@@ -95,9 +94,7 @@ pub fn bind_keys(cx: &mut App) {
 const MARK_KEY: &str = "m";
 
 pub struct Shell {
-    live: Entity<Live>,
-    project: PathBuf,
-    preferences: Preferences,
+    shared: Shared,
     /// The one record of what is on screen. Pages ask to go somewhere by event.
     tabs: Tabs,
     sidebar: bool,
@@ -107,38 +104,36 @@ pub struct Shell {
     traffic: Entity<Traffic>,
     investigations: Entity<Investigations>,
     docs: Entity<Docs>,
-    bench: Entity<Bench>,
     bench_page: Entity<BenchPage>,
-    practice: Entity<Practice>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
     search: Entity<Search>,
-    marking: Entity<Marking>,
     /// Keeps the keyboard when no control has it, so shortcuts always work.
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
-    pub fn new(
-        live: Entity<Live>,
-        runtime: Handle,
-        project: PathBuf,
-        preferences: Preferences,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(shared: Shared, opens: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Shared {
+            live,
+            marking,
+            bench,
+            project,
+            ..
+        } = shared.clone();
+        // The rest are for one or two pages, which need the room.
+        let sidebar = shared.open(cx).is_empty();
+        shared.add(cx.entity().downgrade(), cx);
         let car = cx.new(|cx| CarPage::new(live.clone(), cx));
-        let traffic = cx.new(|cx| Traffic::new(live.clone(), window, cx));
-        let marking = cx.new(|cx| Marking::new(live.clone(), cx));
+        let traffic = cx.new(|cx| Traffic::new(live.clone(), shared.history.clone(), window, cx));
         let investigations = cx.new(|cx| {
-            Investigations::new(live.clone(), marking.clone(), project.clone(), window, cx)
+            let (marking, hunt) = (marking.clone(), shared.hunt.clone());
+            Investigations::new(live.clone(), marking, hunt, project.clone(), window, cx)
         });
         let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
-        let bench = cx.new(|_| Bench::new(live.clone()));
         let bench_page = cx.new(|cx| BenchPage::new(live.clone(), bench.clone(), window, cx));
-        let practice = cx.new(|cx| Practice::new(live.clone(), runtime, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -149,8 +144,10 @@ impl Shell {
                 }
                 cx.notify();
             }),
-            cx.observe_window_appearance(window, |this, window, cx| {
-                this.preferences.appearance.apply(window, cx);
+            cx.observe_window_appearance(window, |this, window, cx| this.apply_look(window, cx)),
+            cx.observe_in(&shared.preferences, window, |this, _, window, cx| {
+                this.apply_look(window, cx);
+                cx.notify();
             }),
             cx.observe(&marking, |_, _, cx| cx.notify()),
             cx.observe(&bench, |_, _, cx| cx.notify()),
@@ -171,7 +168,8 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 // Another window hears the key come up.
                 if !window.is_window_active() {
-                    this.marking
+                    this.shared
+                        .marking
                         .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
                 }
             }),
@@ -209,26 +207,33 @@ impl Shell {
                 this.open_found(chosen, window, cx);
             }),
         ];
-        Self {
-            live,
-            project,
-            preferences,
-            tabs: Tabs::new(Place::Car),
-            sidebar: true,
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = this.update(cx, |this, cx| this.give_back(cx));
+            true
+        });
+        let mut this = Self {
+            shared,
+            tabs: Tabs::new(opens),
+            sidebar,
             docs_listed: false,
             car,
             traffic,
             investigations,
             docs,
-            bench,
             bench_page,
-            practice,
             modules: BTreeMap::new(),
             search,
-            marking,
             focus,
             _subscriptions,
-        }
+        };
+        this.show_tab(window, cx);
+        this
+    }
+
+    fn apply_look(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let appearance = self.shared.preferences.read(cx).appearance;
+        appearance.apply(window, cx);
     }
 
     fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,12 +273,17 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         change(&mut self.tabs);
+        self.show_tab(window, cx);
+    }
+
+    fn show_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Place::Docs(page) = self.tabs.place().clone() {
             self.docs.update(cx, |docs, cx| docs.show(page, window, cx));
         }
         if let Place::Module(address) = self.tabs.place().clone() {
             self.open_module(address, window, cx);
         }
+        window.set_window_title(&self.title(self.tabs.place(), cx));
         self.take_focus(window, cx);
         cx.notify();
     }
@@ -282,7 +292,7 @@ impl Shell {
         if self.modules.contains_key(&address) {
             return;
         }
-        let (live, project) = (self.live.clone(), self.project.clone());
+        let (live, project) = (self.shared.live.clone(), self.shared.project.clone());
         let page = cx.new(|cx| ModulePage::new(live, address.clone(), project, window, cx));
         let choose = cx.subscribe_in(&page, window, |this, _, _: &ChooseAccess, window, cx| {
             this.choose_access(window, cx);
@@ -305,7 +315,7 @@ impl Shell {
     /// Gives the keyboard to the page, or to the window when there is no page to have it.
     fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let connected = matches!(
-            self.live.read(cx).state().connection,
+            self.shared.live.read(cx).state().connection,
             Connection::Connected { .. }
         );
         match self.tabs.place() {
@@ -326,7 +336,7 @@ impl Shell {
         match place {
             Place::Car => "Car".into(),
             Place::Traffic => "Traffic".into(),
-            Place::Investigations => match &self.live.read(cx).state().investigation {
+            Place::Investigations => match &self.shared.live.read(cx).state().investigation {
                 Some(investigation) => investigation.info.title.clone().into(),
                 None => "Investigations".into(),
             },
@@ -335,29 +345,31 @@ impl Shell {
                 let title = self.docs.read(cx).title(page.as_deref());
                 title.unwrap_or("Docs").to_owned().into()
             }
-            Place::Module(address) => module_name(self.live.read(cx).state(), address).into(),
+            Place::Module(address) => {
+                module_name(self.shared.live.read(cx).state(), address).into()
+            }
         }
     }
 
     fn stop_sending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.live
+        self.shared
+            .live
             .update(cx, |live, cx| live.stop_sending(window, cx));
     }
 
     fn change_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match &self.live.read(cx).state().connection {
+        let current = match &self.shared.live.read(cx).state().connection {
             Connection::Connecting { address, .. } | Connection::Connected { address, .. }
-                if !self.live.read(cx).state().is_practice() =>
+                if !self.shared.live.read(cx).state().is_practice() =>
             {
                 address.clone()
             }
-            _ => self.preferences.hub.clone(),
+            _ => self.shared.preferences.read(cx).hub.clone(),
         };
         let shell = cx.entity().downgrade();
         let connect = move |address, window: &mut Window, cx: &mut App| {
             let _ = shell.update(cx, |this, cx| {
-                this.preferences.hub = address;
-                this.remember(window, cx);
+                this.remember(|it| it.hub = address, window, cx);
                 this.connect(window, cx);
             });
         };
@@ -366,31 +378,43 @@ impl Shell {
     }
 
     #[cfg(test)]
-    pub fn practice(&self) -> &Entity<Practice> {
-        &self.practice
+    pub fn practice(&self) -> &Entity<crate::practice::Practice> {
+        &self.shared.practice
     }
 
     fn start_practice(&self) -> impl Fn(&mut Window, &mut App) + use<> {
-        let practice = self.practice.clone();
+        let practice = self.shared.practice.clone();
         move |window, cx| practice.update(cx, |practice, cx| practice.start(window, cx))
     }
 
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.practice.update(cx, |practice, cx| practice.leave(cx));
-        let address = self.preferences.hub.clone();
-        self.live.update(cx, |live, cx| {
+        self.shared
+            .practice
+            .update(cx, |practice, cx| practice.leave(cx));
+        let address = self.shared.preferences.read(cx).hub.clone();
+        self.shared.live.update(cx, |live, cx| {
             live.attempt(Command::Connect { address }, window, cx);
         });
     }
 
     fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.live.update(cx, |live, cx| {
+        self.shared.live.update(cx, |live, cx| {
             live.attempt(Command::Disconnect, window, cx);
         });
     }
 
-    fn remember(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(error) = self.preferences.save() {
+    fn remember(
+        &self,
+        change: impl FnOnce(&mut Preferences),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self.shared.preferences.update(cx, |preferences, cx| {
+            change(preferences);
+            cx.notify();
+            preferences.save()
+        });
+        if let Err(error) = saved {
             let text = format!("This will be forgotten: {error}.");
             window.push_notification(Notification::warning(text), cx);
         }
@@ -402,7 +426,7 @@ impl Shell {
         let detail = match place {
             Place::Traffic => self.traffic.read(cx).summary(cx),
             Place::Investigations => {
-                let investigation = self.live.read(cx).state().investigation.as_ref();
+                let investigation = self.shared.live.read(cx).state().investigation.as_ref();
                 let goal = investigation.map(|it| it.info.goal.clone());
                 goal.filter(|goal| !goal.is_empty()).map(SharedString::from)
             }
@@ -458,7 +482,7 @@ impl Shell {
 
     /// None on K-CAN without a hub, which is then what to sort out first.
     fn module_page(&self, address: &ModuleAddress, cx: &App) -> Option<&Entity<ModulePage>> {
-        let connection = &self.live.read(cx).state().connection;
+        let connection = &self.shared.live.read(cx).state().connection;
         let in_reach = match address {
             ModuleAddress::Can(_) => matches!(connection, Connection::Connected { .. }),
             ModuleAddress::Usb(_) => true,
@@ -468,7 +492,7 @@ impl Shell {
 
     /// Shown on every page for as long as anything may be sent.
     fn render_sending_warning(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let state = self.live.read(cx).state();
+        let state = self.shared.live.read(cx).state();
         let on: Vec<String> = live::sending(state)
             .map(|status| {
                 let may_send = match status.access {
@@ -498,7 +522,7 @@ impl Shell {
         if *self.tabs.place() == Place::Bench {
             return None;
         }
-        let bench = self.bench.read(cx);
+        let bench = self.shared.bench.read(cx);
         bench.asked()?;
         let kph = bench.kph(cx).unwrap_or_default();
         let text = format!("Pretending to be the car, {kph:.0} km/h");
@@ -506,7 +530,7 @@ impl Shell {
             .label("Stop")
             .tooltip("Modules stop hearing a car")
             .on_click(cx.listener(|this, _, _, cx| {
-                this.bench.update(cx, |bench, cx| bench.stop(cx));
+                this.shared.bench.update(cx, |bench, cx| bench.stop(cx));
             }));
         let colour = cx.palette().bus(Bus::Kcan);
         Some(under_way("pretending", colour, text, stop))
@@ -514,7 +538,7 @@ impl Shell {
 
     /// Shown wherever the saved investigation itself is not.
     fn render_playing(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let state = self.live.read(cx).state();
+        let state = self.shared.live.read(cx).state();
         let playing = state.playing.as_ref()?;
         if *self.tabs.place() == Place::Investigations && lists_saved(state) {
             return None;
@@ -527,7 +551,7 @@ impl Shell {
             .label("Stop")
             .tooltip("Modules stop hearing the recording")
             .on_click(cx.listener(|this, _, window, cx| {
-                this.live.update(cx, |live, cx| {
+                this.shared.live.update(cx, |live, cx| {
                     live.attempt(Command::StopPlaying, window, cx);
                 });
             }));
@@ -541,7 +565,10 @@ impl Shell {
         {
             return page.clone().into_any_element();
         }
-        match (self.tabs.place(), &self.live.read(cx).state().connection) {
+        match (
+            self.tabs.place(),
+            &self.shared.live.read(cx).state().connection,
+        ) {
             // Every page is made before its tab is shown.
             (Place::Module(_), Connection::Connected { .. }) => div().into_any_element(),
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
@@ -602,7 +629,10 @@ impl Shell {
                     .child(
                         Button::new("connect-again")
                             .primary()
-                            .label(format!("Connect to {}", self.preferences.hub))
+                            .label(format!(
+                                "Connect to {}",
+                                self.shared.preferences.read(cx).hub
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
                     )
                     .child(
@@ -668,6 +698,8 @@ fn no_hub(title: String, text: String) -> Empty {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.palette();
+        // A slider can only be in one place.
+        let practice = self.is_first(cx).then(|| self.shared.practice.clone());
         v_flex()
             .size_full()
             .track_focus(&self.focus)
@@ -679,12 +711,14 @@ impl Render for Shell {
                 this.go(Place::Investigations, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Mark, window, cx| {
-                this.marking
+                this.shared
+                    .marking
                     .update(cx, |marking, cx| marking.press(HeldBy::Key, window, cx));
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
                 if event.keystroke.key == MARK_KEY {
-                    this.marking
+                    this.shared
+                        .marking
                         .update(cx, |marking, cx| marking.release(HeldBy::Key, cx));
                 }
             }))
@@ -693,7 +727,7 @@ impl Render for Shell {
                 this.go(this.docs(cx), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowBench, window, cx| {
-                if is_bench(this.live.read(cx).state()) {
+                if is_bench(this.shared.live.read(cx).state()) {
                     this.go(Place::Bench, window, cx);
                 }
             }))
@@ -710,7 +744,13 @@ impl Render for Shell {
                 this.change_tabs(|tabs| tabs.step(-1), window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                this.change_tabs(|tabs| tabs.close(tabs.active()), window, cx);
+                // The last window keeps its last tab.
+                if this.tabs.open().len() == 1 && this.shared.open(cx).len() > 1 {
+                    this.give_back(cx);
+                    window.remove_window();
+                } else {
+                    this.change_tabs(|tabs| tabs.close(tabs.active()), window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
@@ -747,7 +787,7 @@ impl Render for Shell {
                             .rounded(px(8.))
                             .child(self.render_heading(cx))
                             .child(div().flex_1().min_h_0().child(self.render_page(cx)))
-                            .child(self.practice.clone()),
+                            .children(practice),
                     ),
             )
             .child(self.render_footer(cx))

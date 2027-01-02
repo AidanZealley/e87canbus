@@ -24,11 +24,10 @@ mod traffic;
 use std::path::PathBuf;
 
 use clap::Parser;
-use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
     Action, App, AppContext as _, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction,
-    TaskExt as _, TitlebarOptions, WindowOptions, actions, point, px, size,
+    TaskExt as _, actions,
 };
 
 use preferences::Preferences;
@@ -97,16 +96,7 @@ fn main() -> anyhow::Result<()> {
                 }
             })
             .detach();
-            let window = WindowOptions {
-                window_min_size: Some(size(px(960.), px(600.))),
-                titlebar: Some(TitlebarOptions {
-                    // In the middle of the title bar, in line with the sidebar.
-                    traffic_light_position: Some(point(px(16.), px(16.))),
-                    ..TitleBar::title_bar_options()
-                }),
-                ..TitleBar::window_options()
-            };
-            gpui_kit::open_window(window, cx, |window, cx| {
+            gpui_kit::open_window(shell::options(), cx, |window, cx| {
                 let Options { project, hub } = options;
                 cx.new(|cx| Startup::new(handle, project, hub, preferences, window, cx))
             })

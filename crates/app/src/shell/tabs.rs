@@ -68,10 +68,22 @@ impl Tabs {
     /// Goes to a place, in the tab that has its page or else in a new one.
     pub fn open_beside(&mut self, place: Place) {
         self.leave(&place);
-        if !self.open.iter().any(|open| open.shares_tab(&place)) {
-            self.open.push(place.clone());
-        }
+        self.add(place.clone());
         self.reveal(place);
+    }
+
+    /// Adds a tab without going to it.
+    pub fn add(&mut self, place: Place) {
+        if !self.open.iter().any(|open| open.shares_tab(&place)) {
+            self.open.push(place);
+        }
+    }
+
+    /// The tab that has a place's page, if there is one and it is not the last.
+    pub fn close_place(&mut self, place: &Place) {
+        if let Some(index) = self.open.iter().position(|open| open.shares_tab(place)) {
+            self.close(index);
+        }
     }
 
     /// The last tab stays open.
