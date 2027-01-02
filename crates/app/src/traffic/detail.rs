@@ -9,19 +9,20 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::plot::Curve;
 use gpui_kit::component::plot::shape::Line;
-use gpui_kit::component::{ActiveTheme as _, Icon, StyledExt as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, relative,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, relative,
 };
 
 use super::editor::label;
 use super::history::{SPAN_US, Sample, changes, flips, outline};
 use super::signal_text::covered;
 use super::{Traffic, rate};
+use crate::inspector::{block, fact, mono, section, spaced, title};
 use crate::known::{Key, Known, known, number, reading};
-use crate::look::{self, Look as _, Palette, button};
+use crate::look::{self, Look as _, button};
 use crate::problems::{frames, grouped};
 use crate::shell::dot;
 use e87_engine::Command;
@@ -66,7 +67,7 @@ impl Traffic {
         let changes = changes(samples, ignored, CHANGES);
         let gap = history.gap_us().is_some_and(|gap| gap >= from_us);
 
-        let (title, confidence, notes, evidence) = match known {
+        let (name, confidence, notes, evidence) = match known {
             Some(Known::Message(message)) => (
                 message.name.clone(),
                 Some(label(message.confidence)),
@@ -101,15 +102,7 @@ impl Traffic {
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(look::TITLE)
-                                    .font_semibold()
-                                    .child(title),
-                            )
+                            .child(title(name))
                             .when(editable, |this| {
                                 this.child(
                                     button("edit-message")
@@ -218,42 +211,6 @@ impl Traffic {
                 })
         });
     }
-}
-
-fn block(palette: &Palette) -> Div {
-    v_flex()
-        .flex_none()
-        .px_4()
-        .py_3()
-        .border_b_1()
-        .border_color(palette.line)
-}
-
-fn section(title: &'static str, palette: &Palette) -> Div {
-    block(palette).gap_2().child(
-        div()
-            .text_xs()
-            .font_medium()
-            .text_color(palette.quiet)
-            .child(title),
-    )
-}
-
-/// A named value. Add the value as a child.
-fn fact(name: &'static str, palette: &Palette) -> Div {
-    h_flex().gap_2().child(
-        div()
-            .flex_none()
-            .w_20()
-            .text_color(palette.quiet)
-            .child(name),
-    )
-}
-
-fn mono(cx: &App) -> Div {
-    div()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(look::MONO_TEXT)
 }
 
 fn whole_byte(byte: usize) -> Signal {
@@ -378,9 +335,4 @@ fn bits(data: &Payload, moved: &[u32; 64], signals: &[Signal], cx: &App) -> impl
         .font_family(cx.theme().mono_font_family.clone())
         .text_size(look::MONO_TEXT)
         .children(rows)
-}
-
-fn spaced(data: &Payload) -> SharedString {
-    let bytes = data.as_slice().iter().map(|byte| format!("{byte:02X}"));
-    bytes.collect::<Vec<_>>().join(" ").into()
 }

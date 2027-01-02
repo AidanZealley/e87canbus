@@ -17,6 +17,7 @@ use gpui_kit::{
     div, px,
 };
 
+use crate::car::{Part, module_node};
 use crate::docs::Docs;
 use crate::docs::library::Library;
 use crate::known::{Key, known};
@@ -53,6 +54,8 @@ pub enum Target {
         words: Range<usize>,
     },
     Message(Key),
+    /// On the Car page.
+    Part(Part),
     Place(Place),
 }
 
@@ -204,7 +207,7 @@ fn find(
         Hit {
             text: unit.name.clone(),
             about: buses.join(", "),
-            target: Target::Place(Place::Car),
+            target: Target::Part(Part::Unit(unit.key.clone())),
         }
     });
 
@@ -214,7 +217,7 @@ fn find(
         .map(|it| Hit {
             text: it.name.clone(),
             about: it.description.clone(),
-            target: Target::Place(Place::Car),
+            target: Target::Part(Part::Module(module_node(state, it))),
         });
 
     let open = state.session.iter().map(|Session { info, .. }| info);

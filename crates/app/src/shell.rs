@@ -24,7 +24,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Window, actions, div, px,
 };
 
-use crate::car::{CarPage, OpenBus};
+use crate::car::{self, CarPage};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
 use crate::live::{self, Live};
@@ -145,9 +145,11 @@ impl Shell {
                 this.go(Place::Traffic, window, cx);
             }),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
-            cx.subscribe_in(&car, window, |this, _, OpenBus(bus), window, cx| {
-                this.traffic
-                    .update(cx, |traffic, cx| traffic.show_bus(*bus, cx));
+            cx.subscribe_in(&car, window, |this, _, show, window, cx| {
+                this.traffic.update(cx, |traffic, cx| match show {
+                    car::Show::Bus(bus) => traffic.show_bus(*bus, cx),
+                    car::Show::Id(key) => traffic.show_id(*key, cx),
+                });
                 this.go(Place::Traffic, window, cx);
             }),
             cx.observe(&traffic, |_, _, cx| cx.notify()),
@@ -183,6 +185,7 @@ impl Shell {
         let place = match &chosen.target {
             Target::Doc { page, .. } => Place::Docs(Some(page.clone())),
             Target::Message(_) => Place::Traffic,
+            Target::Part(_) => Place::Car,
             Target::Place(place) => place.clone(),
         };
         let open = if chosen.new_tab {
@@ -198,6 +201,7 @@ impl Shell {
             Target::Message(key) => self
                 .traffic
                 .update(cx, |traffic, cx| traffic.show_id(*key, cx)),
+            Target::Part(part) => self.car.update(cx, |car, cx| car.select(part.clone(), cx)),
             Target::Place(_) => {}
         }
     }

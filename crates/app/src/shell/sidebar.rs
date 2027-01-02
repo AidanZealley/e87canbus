@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use e87_core::can::Bus;
-use e87_core::hub::HubRole;
 use e87_engine::Connection;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -203,7 +202,7 @@ impl Shell {
             }
             Connection::Connected { address, hub, .. } => (
                 hub.name.clone(),
-                format!("{}, {address}", role(hub.role)),
+                format!("{}, {address}", live::role(hub.role)),
                 palette.good,
             ),
         };
@@ -254,12 +253,4 @@ fn capitalised(name: &str) -> String {
     let mut letters = name.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).collect()
-}
-
-fn role(role: HubRole) -> &'static str {
-    match role {
-        HubRole::Car => "In the car",
-        HubRole::Bench => "Bench",
-        HubRole::Simulated => "Simulated",
-    }
 }
