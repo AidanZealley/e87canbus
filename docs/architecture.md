@@ -147,7 +147,15 @@ nothing plugged in, and not a copy of a pad. It names functions by their key and
 frames, so correcting a function corrects every profile, and a function that a profile uses cannot be
 removed. It does not include what the pad may send, which is chosen on the pad's own page.
 
-Only a person changes what buttons can do, or a profile.
+Nothing records which profile a pad has. The Profiles page compares the two whenever it is on screen,
+so it is right about a pad that was changed elsewhere. Putting one on is a single request to the pad's
+conversation. It writes the buttons that differ, reads them back and then saves once. Anything going
+wrong before that leaves the pad with what it had. It is refused while the pad has unsaved changes,
+because those would be saved too.
+
+What was found in a practice car cannot go on a pad plugged in by USB, because that pad is a real one.
+
+Only a person changes what buttons can do, or a profile, or a pad.
 
 ## Module ids on K-CAN
 

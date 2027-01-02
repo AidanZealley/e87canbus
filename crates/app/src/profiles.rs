@@ -3,10 +3,12 @@
 //! The engine owns the profiles and saves every change as it is made. All this page knows by itself
 //! is which profile and which button are being looked at.
 
+mod fitting;
 mod inspector;
 
 use std::rc::Rc;
 
+use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::profile::{Placed, Profile};
 use cancraft_engine::{Command, State};
 use gpui_kit::assets::IconName;
@@ -28,6 +30,9 @@ use gpui_kit::{
     Styled as _, Subscription, Window, div, rems,
 };
 
+pub use fitting::OpenModule;
+use fitting::{Comparing, Side};
+
 use crate::functions::find;
 use crate::inspector::notice;
 use crate::live::{Live, sentence};
@@ -41,6 +46,10 @@ pub struct ProfilesPage {
     /// The button being looked at, from 1.
     chosen: u16,
     pad: FocusHandle,
+    /// The pad to compare with, once a person has chosen between several.
+    beside: Option<ModuleAddress>,
+    /// Whether a profile is on its way to a pad.
+    putting: bool,
     _live_changed: Subscription,
 }
 
@@ -52,6 +61,8 @@ impl ProfilesPage {
             shown: None,
             chosen: 1,
             pad: cx.focus_handle().tab_stop(true),
+            beside: None,
+            putting: false,
         }
     }
 
@@ -327,7 +338,11 @@ impl ProfilesPage {
 }
 
 /// What is drawn on each button of a pad that has this profile.
-fn keys(state: &State, profile: &Profile) -> Vec<Key> {
+fn keys(state: &State, profile: &Profile, side: Option<&Side>) -> Vec<Key> {
+    let fitting = match side {
+        Some(Side::Here(fitting)) => Some(fitting),
+        _ => None,
+    };
     let keys = (1..=pad::count(state)).map(|number| Key {
         does: match profile.button(number) {
             None => Does::Nothing,
@@ -340,7 +355,10 @@ fn keys(state: &State, profile: &Profile) -> Vec<Key> {
             },
         },
         unsaved: false,
-        held_back: false,
+        on_pad: fitting
+            .and_then(|it| it.changes.get(&number))
+            .map(|it| it.now.clone()),
+        held_back: fitting.is_some_and(|it| it.held_back.contains(&number)),
     });
     keys.collect()
 }
@@ -379,34 +397,39 @@ impl Render for ProfilesPage {
         let Some(profile) = self.profile(&state) else {
             return page.child(self.render_none(cx));
         };
-        let keys = keys(&state, profile);
-        page.child(self.render_toolbar(&state, profile, cx)).child(
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_stretch()
-                .child(
-                    div()
-                        .id("profile")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .p_4()
-                        .overflow_y_scroll()
-                        .child(pad::render(self, keys, window, cx)),
-                )
-                .child(
-                    div()
-                        .id("profile-button")
-                        .flex_none()
-                        .w(look::INSPECTOR)
-                        .h_full()
-                        .overflow_y_scroll()
-                        .border_l_1()
-                        .border_color(palette.line)
-                        .child(self.render_chosen(&state, profile, cx))
-                        .child(self.render_functions(&state, profile, cx)),
-                ),
-        )
+        let this = cx.entity().downgrade();
+        window.use_keyed_state("comparing", cx, |_, cx| Comparing::start(this, cx));
+        let side = self.side(&state, profile);
+        let keys = keys(&state, profile, side.as_ref().map(|(_, side)| side));
+        page.child(self.render_toolbar(&state, profile, cx))
+            .child(self.render_side(&state, side.as_ref(), cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .id("profile")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .p_4()
+                            .overflow_y_scroll()
+                            .child(pad::render(self, keys, window, cx)),
+                    )
+                    .child(
+                        div()
+                            .id("profile-button")
+                            .flex_none()
+                            .w(look::INSPECTOR)
+                            .h_full()
+                            .overflow_y_scroll()
+                            .border_l_1()
+                            .border_color(palette.line)
+                            .child(self.render_chosen(&state, profile, cx))
+                            .child(self.render_functions(&state, profile, cx)),
+                    ),
+            )
     }
 }

@@ -94,6 +94,12 @@ pub enum ModuleRequest {
         id: u16,
         value: Value,
     },
+    /// Use all of these and save them, or none of them. Refused while the module has changes that
+    /// are not saved, as this would save those too.
+    SaveTogether {
+        /// By setting id.
+        values: Vec<(u16, Value)>,
+    },
     /// What the module itself may send on K-CAN. Like any setting, lost on restart until saved.
     SetAccess {
         access: Access,
@@ -115,6 +121,7 @@ impl ModuleRequest {
         match self {
             Self::Identify | Self::ReadSettings | Self::ReadReadings => false,
             Self::Try { .. }
+            | Self::SaveTogether { .. }
             | Self::SetAccess { .. }
             | Self::Save
             | Self::Revert

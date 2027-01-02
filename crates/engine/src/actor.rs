@@ -6,8 +6,8 @@ use std::time::Duration;
 use cancraft_core::can::{Access, Frame, TimedFrame};
 use cancraft_core::catalogue::{Actions, ActionsError, Messages};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
-use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Value, is_module_id};
 use cancraft_core::profile::{ProfileError, Profiles};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
@@ -364,6 +364,11 @@ impl Actor {
     fn ask_module(&mut self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
         if is_can(&address) && !self.state.borrow().reaches_modules() {
             let _ = reply.send(Err(CommandError::NeedsAccess));
+            return;
+        }
+        if self.state.borrow().is_practice() && !is_can(&address) && sends_to_the_car(&request) {
+            let reason = "this was found in a practice car, and that pad is a real one";
+            let _ = reply.send(Err(CommandError::NotAllowed(reason.into())));
             return;
         }
         self.modules.ask(address, request, reply);
@@ -1047,6 +1052,22 @@ impl Actor {
 
     fn change(&self, edit: impl FnOnce(&mut State)) {
         self.state.send_modify(|state| edit(Arc::make_mut(state)));
+    }
+}
+
+/// Whether this gives a button something to send that is not for one of our own modules.
+fn sends_to_the_car(request: &ModuleRequest) -> bool {
+    let button = |value: &Value| match value {
+        Value::Button(Some(button)) => {
+            let mut steps = button.sequence.steps.iter();
+            steps.any(|step| !is_module_id(step.id))
+        }
+        _ => false,
+    };
+    match request {
+        ModuleRequest::Try { value, .. } => button(value),
+        ModuleRequest::SaveTogether { values } => values.iter().any(|(_, value)| button(value)),
+        _ => false,
     }
 }
 

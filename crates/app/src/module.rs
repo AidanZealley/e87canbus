@@ -136,7 +136,7 @@ enum FirstRead {
 
 /// Whether the module can be asked anything now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reach {
+pub enum Reach {
     Ready,
     /// The hub may not send on K-CAN, so neither can we.
     HubOnlyListens,
@@ -148,7 +148,7 @@ enum Reach {
     Unknown,
 }
 
-fn reach(state: &State, address: &ModuleAddress) -> Reach {
+pub fn reach(state: &State, address: &ModuleAddress) -> Reach {
     match state.modules.get(address).map(|module| &module.status) {
         Some(ModuleStatus::Online { .. }) => match address {
             ModuleAddress::Usb(_) => Reach::Ready,
@@ -164,7 +164,7 @@ fn reach(state: &State, address: &ModuleAddress) -> Reach {
 }
 
 /// What the module at this address says it is.
-fn definition<'a>(state: &'a State, address: &ModuleAddress) -> Option<&'a Definition> {
+pub fn definition<'a>(state: &'a State, address: &ModuleAddress) -> Option<&'a Definition> {
     state.definition(state.modules.get(address)?.announcement()?)
 }
 

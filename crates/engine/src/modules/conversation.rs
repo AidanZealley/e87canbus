@@ -351,6 +351,9 @@ impl Talk {
                 tried = held.ok().map(|value| Tried::Value(id, value));
                 self.ask(line, &Request::Write(id, bytes)).await?
             }
+            ModuleRequest::SaveTogether { values } => {
+                self.save_together(line, &definition, values).await?
+            }
             ModuleRequest::SetAccess { access } => {
                 tried = Some(Tried::Access(access));
                 self.ask(line, &Request::Write(uds::ACCESS, vec![access.code()]))
@@ -386,6 +389,69 @@ impl Talk {
             Some(tried) => self.follow_try(line, tried).await,
             None => self.follow_settings(line).await,
         }
+    }
+
+    /// Every value goes to the module before any is saved, so until the end a restart undoes it all.
+    async fn save_together(
+        &mut self,
+        line: &mut Line,
+        definition: &Definition,
+        values: Vec<(u16, Value)>,
+    ) -> Result<Result<Response, CommandError>, Gone> {
+        let encoded = values.iter().map(|(id, value)| {
+            let setting = definition.setting(*id);
+            let setting = setting.ok_or_else(|| refused(uds::Refusal::Range))?;
+            let bytes = setting.kind.encode(value);
+            bytes
+                .map(|bytes| (*id, bytes))
+                .map_err(|error| CommandError::Failed(error.to_string()))
+        });
+        let encoded: Vec<_> = match encoded.collect::<Result<_, CommandError>>() {
+            Ok(encoded) => encoded,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        if let Err(problem) = self.identify_patiently(line).await? {
+            return Ok(Err(problem));
+        }
+        if matches!(&self.known, Known::Is { announcement, .. } if announcement.unsaved) {
+            let reason = "it has changes that are not saved, and this would save those too";
+            return Ok(Err(CommandError::Failed(reason.into())));
+        }
+        let saved = match self.write_and_check(line, &encoded).await? {
+            Ok(()) => self.ask(line, &Request::Start(Routine::Save)).await?,
+            Err(problem) => Err(problem),
+        };
+        if saved.is_err() {
+            // It had nothing unsaved, so this is what it was using. If it does not answer this
+            // either, the values are left unsaved and it says so.
+            let _ = self.ask(line, &Request::Start(Routine::Revert)).await?;
+        }
+        Ok(saved)
+    }
+
+    /// Reads them all back, because a module that restarted part way would have lost the first ones.
+    async fn write_and_check(
+        &mut self,
+        line: &mut Line,
+        values: &[(u16, Vec<u8>)],
+    ) -> Result<Result<(), CommandError>, Gone> {
+        for (id, bytes) in values {
+            let request = Request::Write(*id, bytes.clone());
+            if let Err(problem) = self.ask(line, &request).await? {
+                return Ok(Err(problem));
+            }
+        }
+        for (id, bytes) in values {
+            match self.ask(line, &Request::Read(*id)).await? {
+                Ok(Response::Value(_, held)) if held == *bytes => {}
+                Ok(_) => {
+                    let reason = "it did not keep everything it was given";
+                    return Ok(Err(CommandError::Failed(reason.into())));
+                }
+                Err(problem) => return Ok(Err(problem)),
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// Updates the copy when what was tried is all that can have happened, which is much quicker
@@ -699,6 +765,7 @@ mod tests {
 
     use cancraft_core::can::Bus;
     use cancraft_core::hub::{BusStatus, HubRole, Link};
+    use cancraft_core::module::Kind;
     use cancraft_core::module::usb::{self as text, Line as UsbText};
     use cancraft_hub::simulated::module::{SimulatedModule, Surroundings};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
@@ -992,6 +1059,56 @@ mod tests {
         let active = |it: &Module| it.settings.get(&ACTIVE).cloned();
         assert_ne!(active(&bench.shown), Some(Value::Choice(1)));
         bench.until(|it| active(it) == Some(Value::Choice(3))).await;
+    }
+
+    const FIRST_CURVE: u16 = 0x0110;
+
+    fn together(curve: u8) -> ModuleRequest {
+        let definition = Definition::parse(STEERING).unwrap();
+        let Kind::SteeringCurve { default } = &definition.setting(FIRST_CURVE).unwrap().kind else {
+            panic!("not a curve");
+        };
+        let first = Value::SteeringCurve(default.clone());
+        ModuleRequest::SaveTogether {
+            values: vec![(ACTIVE, Value::Choice(curve)), (FIRST_CURVE, first)],
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn values_are_saved_together_or_not_at_all() {
+        let module = Steering::new();
+        let mut bench = watching(&module).await;
+        bench.ask(together(1)).await.unwrap();
+        assert_eq!(bench.shown.settings[&ACTIVE], Value::Choice(1));
+        assert_eq!(bench.shown.saved[&ACTIVE], Value::Choice(1));
+        assert!(!bench.shown.announcement().unwrap().unsaved);
+
+        // One that makes no sense stops it before anything is sent.
+        let before = module.0.lock().unwrap().reads;
+        let values = vec![(ACTIVE, Value::Choice(2)), (ACTIVE, Value::Number(1.))];
+        let refused = bench.ask(ModuleRequest::SaveTogether { values }).await;
+        assert!(matches!(refused, Err(CommandError::Failed(_))));
+        assert_eq!(module.0.lock().unwrap().reads, before);
+
+        // Something else that a person has not decided to keep.
+        bench.ask(attempt(3)).await.unwrap();
+        let refused = bench.ask(together(2)).await;
+        assert!(matches!(refused, Err(CommandError::Failed(_))));
+        assert_eq!(bench.shown.settings[&ACTIVE], Value::Choice(3));
+        assert_eq!(bench.shown.saved[&ACTIVE], Value::Choice(1));
+    }
+
+    /// At every frame between the first value being written and it being read back.
+    #[tokio::test(start_paused = true)]
+    async fn a_restart_part_way_saves_none_of_them() {
+        for restart in 3..=10 {
+            let mut bench = over_can(Steering::new(), move |number| number == restart).await;
+            let refused = bench.ask(together(1)).await;
+            assert!(matches!(refused, Err(CommandError::Failed(_))), "{restart}");
+            bench.ask(ModuleRequest::ReadSettings).await.unwrap();
+            assert_eq!(bench.shown.saved[&ACTIVE], Value::Choice(0), "{restart}");
+            assert_eq!(bench.shown.settings[&ACTIVE], Value::Choice(0), "{restart}");
+        }
     }
 
     /// Over USB it would still answer. Over K-CAN silence is what success looks like.

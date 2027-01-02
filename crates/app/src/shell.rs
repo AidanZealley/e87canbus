@@ -38,7 +38,7 @@ use crate::marking::HeldBy;
 use crate::module::{ChooseAccess, ModulePage};
 use crate::practice::practice_button;
 use crate::preferences::Preferences;
-use crate::profiles::ProfilesPage;
+use crate::profiles::{OpenModule, ProfilesPage};
 use crate::search::{Chosen, Search, Target};
 use crate::shortcut;
 use crate::traffic::Traffic;
@@ -161,6 +161,20 @@ impl Shell {
                 window,
                 |this, _, _: &ChooseAccess, window, cx| {
                     this.choose_access(window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &profiles,
+                window,
+                |this, _, _: &ChooseAccess, window, cx| {
+                    this.choose_access(window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &profiles,
+                window,
+                |this, _, OpenModule(address), window, cx| {
+                    this.go(Place::Module(address.clone()), window, cx);
                 },
             ),
             cx.subscribe_in(
