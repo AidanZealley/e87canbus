@@ -7,9 +7,12 @@
 
 mod buttons;
 mod detail;
+mod firmware;
+mod log;
 mod settings;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use e87_core::can::{Access, Bus};
@@ -21,15 +24,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{
-    Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
+    Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    Anchor, App, Context, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, actions, div,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions, div, px,
 };
 use tokio::sync::mpsc;
 
@@ -38,6 +42,7 @@ use crate::live::{Live, sentence};
 use crate::look::{self, Look as _, button};
 use crate::shell::dot;
 use crate::shortcut;
+use firmware::{Builds, Install, Looking};
 use settings::{Edit, NumberField};
 
 actions!(module, [Save]);
@@ -70,6 +75,14 @@ pub struct ModulePage {
     chosen: Option<u16>,
     /// The pad is one stop for the Tab key, and the arrows go round it.
     pad: FocusHandle,
+    project: PathBuf,
+    /// Chosen to go on the board next, by its definition key.
+    firmware: Option<String>,
+    builds: Builds,
+    /// How the last one went, until the next.
+    install: Option<Install>,
+    /// Where the debug log is scrolled to.
+    log: ScrollHandle,
     focus: FocusHandle,
     _live_changed: Subscription,
     _asking: Task<()>,
@@ -152,6 +165,7 @@ impl ModulePage {
     pub fn new(
         live: Entity<Live>,
         address: ModuleAddress,
+        project: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -179,6 +193,11 @@ impl ModulePage {
             tries: Tries::Known { unsaved: false },
             chosen: None,
             pad: cx.focus_handle().tab_stop(true),
+            project,
+            firmware: None,
+            builds: Builds::new(),
+            install: None,
+            log: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _live_changed,
             _asking,
@@ -198,6 +217,10 @@ impl ModulePage {
         }
         if module.is_none_or(|module| module.settings.is_empty()) {
             self.edits.clear();
+        }
+        if module.is_none() && matches!(self.install, Some(Install::Done { .. })) {
+            // The next board on this port may be another one.
+            self.install = None;
         }
         if let Some(definition) = definition(&state, &self.address) {
             self.make_fields(definition, window, cx);
@@ -246,6 +269,7 @@ impl ModulePage {
                     self.follow(window, cx);
                 }
             }
+            ModuleRequest::Install { module } => self.install_finished(&module, problem, cx),
             _ => {
                 if let Some(problem) = problem {
                     window.push_notification(Notification::error(problem), cx);
@@ -335,11 +359,7 @@ impl ModulePage {
     }
 
     /// Anything to know before changing a setting.
-    fn render_notices(
-        &self,
-        definition: &Definition,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui_kit::AnyElement> {
+    fn render_notices(&self, definition: &Definition, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let palette = cx.palette();
         let state = self.live.read(cx).state();
         let read = state
@@ -408,11 +428,11 @@ impl ModulePage {
     }
 
     /// Shown instead of the settings until the module says what it is.
-    fn render_unknown(&self, cx: &App) -> Empty {
-        let state = self.live.read(cx).state();
-        let name = module_name(state, &self.address);
-        let module = state.modules.get(&self.address);
-        let (title, text) = match (module.map(|it| &it.status), &self.address) {
+    fn render_unknown(&self, cx: &mut Context<Self>) -> Empty {
+        let state = self.live.read(cx).state().clone();
+        let name = module_name(&state, &self.address);
+        let status = state.modules.get(&self.address).map(|it| &it.status);
+        let (title, text) = match (status, &self.address) {
             (None, ModuleAddress::Can(_)) => (
                 format!("{name} has not been heard"),
                 "It may not be fitted or have power. A new module also stays silent on K-CAN until \
@@ -421,26 +441,51 @@ impl ModulePage {
             ),
             (None, ModuleAddress::Usb(_)) => (
                 "Nothing is plugged in here".into(),
-                "Plug the module back in, and it will be on the left.".into(),
+                "Plug the board back in, and it will be on the left.".into(),
             ),
-            (Some(ModuleStatus::Asking), _) => ("Asking what this is".into(), String::new()),
+            (Some(ModuleStatus::Asking), _) => (
+                "Asking what this is".into(),
+                "A board takes a few seconds to start.".into(),
+            ),
             (Some(ModuleStatus::Silent), _) => (
                 "No answer".into(),
-                "It may be a blank board, or something else entirely.".into(),
+                "It may be a blank board, or something else entirely. Installing firmware replaces \
+                 whatever is on it."
+                    .into(),
             ),
             (Some(ModuleStatus::Unavailable { problem }), _) => {
                 ("This cannot be opened".into(), sentence(problem))
             }
-            (Some(ModuleStatus::Installing { progress, .. }), _) => (
-                "Installing firmware".into(),
-                format!("{:.0}% done. Leave it plugged in.", progress * 100.),
-            ),
+            (Some(ModuleStatus::Installing { module, progress }), _) => {
+                let mut definitions = state.definitions.iter();
+                let firmware = definitions.find(|it| it.key == *module);
+                (
+                    format!("Installing {}", firmware.map_or(module, |it| &it.name)),
+                    format!("{:.0}% done. Leave the cable in.", progress * 100.),
+                )
+            }
             (Some(ModuleStatus::Online { .. } | ModuleStatus::Offline { .. }), _) => (
                 "This kind of module is not known".into(),
                 "No file in the modules folder describes it.".into(),
             ),
         };
-        Empty::new().header(
+        let more = match status {
+            Some(ModuleStatus::Installing { progress, .. }) => Some(
+                Progress::new("install-progress")
+                    .w(px(240.))
+                    .value(progress * 100.)
+                    .accessibility_label("Installing")
+                    .into_any_element(),
+            ),
+            Some(ModuleStatus::Silent) => Some(
+                button("ask-again")
+                    .label("Ask again")
+                    .on_click(cx.listener(|this, _, _, _| this.ask(ModuleRequest::Identify)))
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
+        let empty = Empty::new().header(
             EmptyHeader::new()
                 .media(
                     EmptyMedia::new()
@@ -449,7 +494,11 @@ impl ModulePage {
                 )
                 .title(EmptyTitle::new().child(title))
                 .description(EmptyDescription::new().child(text)),
-        )
+        );
+        match more {
+            Some(more) => empty.content(EmptyContent::new().child(more)),
+            None => empty,
+        }
     }
 }
 
@@ -503,6 +552,13 @@ impl Render for ModulePage {
             Reading::start(self.live.clone(), self.address.clone(), cx)
         });
         let state = self.live.read(cx).state().clone();
+        let on_usb = matches!(self.address, ModuleAddress::Usb(_));
+        if on_usb {
+            let (page, project) = (cx.entity().downgrade(), self.project.clone());
+            window.use_keyed_state("looking", cx, |_, cx| Looking::start(page, project, cx));
+        }
+        let module = state.modules.get(&self.address);
+        let definition = definition(&state, &self.address);
         let page = v_flex()
             .id("module")
             .test_support()
@@ -510,22 +566,44 @@ impl Render for ModulePage {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
             .size_full();
-        let Some(definition) = definition(&state, &self.address) else {
+        // On K-CAN there is nothing to do here for a module that has said nothing.
+        if definition.is_none() && !on_usb {
             return page.child(self.render_unknown(cx));
+        }
+        let main = match definition {
+            Some(definition) => self
+                .render_settings(definition, window, cx)
+                .into_any_element(),
+            None => self.render_unknown(cx).h_full().into_any_element(),
         };
-        page.children(self.render_notices(definition, cx)).child(
+        let log = module
+            .filter(|_| on_usb)
+            .map(|module| self.render_log(module, cx));
+        page.children(
+            definition
+                .map(|it| self.render_notices(it, cx))
+                .into_iter()
+                .flatten(),
+        )
+        .child(
             h_flex()
                 .flex_1()
                 .min_h_0()
                 .items_stretch()
                 .child(
-                    div()
-                        .id("settings")
+                    v_flex()
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .overflow_y_scroll()
-                        .child(self.render_settings(definition, window, cx)),
+                        .child(
+                            div()
+                                .id("settings")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .child(main),
+                        )
+                        .children(log),
                 )
                 .child(
                     div()
@@ -536,7 +614,9 @@ impl Render for ModulePage {
                         .overflow_y_scroll()
                         .border_l_1()
                         .border_color(cx.palette().line)
-                        .child(self.render_detail(definition, cx)),
+                        .children(definition.map(|it| self.render_detail(it, cx)))
+                        .child(self.render_firmware(cx))
+                        .child(self.render_about(definition, cx)),
                 ),
         )
     }

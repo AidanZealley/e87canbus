@@ -84,7 +84,10 @@ pub fn module_name(state: &State, address: &ModuleAddress) -> String {
     match (definition, address) {
         (Some(definition), _) => definition.name.clone(),
         (None, ModuleAddress::Can(node)) => format!("Module {}", node.number()),
-        (None, ModuleAddress::Usb(port)) => format!("USB board on {port}"),
+        (None, ModuleAddress::Usb(port)) => {
+            // Its full path is too long for a tab, and its end is what tells two apart.
+            port.rsplit('/').next().unwrap_or(port).to_owned()
+        }
     }
 }
 

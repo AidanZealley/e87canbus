@@ -121,6 +121,14 @@ impl Live {
         self.state = state;
     }
 
+    /// Shows a state the engine did not report, such as a board on a USB port that is not there.
+    /// Lasts until the engine has something to report.
+    #[cfg(test)]
+    pub fn pretend(&mut self, state: State, cx: &mut Context<Self>) {
+        self.show(Arc::new(state), Instant::now());
+        cx.notify();
+    }
+
     pub fn engine(&self) -> &Engine {
         &self.engine
     }

@@ -70,6 +70,29 @@ impl ModulePage {
                 )
         });
 
+        v_flex()
+            .children(self.render_chosen_button(definition, cx))
+            .children((!wrong.is_empty()).then(|| section("Faults", palette).children(wrong)))
+            .children((!definition.readings.is_empty()).then(|| {
+                let title = if ready {
+                    "Live readings"
+                } else {
+                    "Last readings"
+                };
+                section(title, palette).children(readings)
+            }))
+            .children(announced.map(|it| self.render_access(definition, it.access, ready, cx)))
+    }
+
+    pub(super) fn render_about(
+        &self,
+        definition: Option<&Definition>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let state = self.live.read(cx).state();
+        let module = state.modules.get(&self.address);
+        let announced = module.and_then(Module::announcement);
         let how = match &self.address {
             ModuleAddress::Can(node) => format!("K-CAN, number {}", node.number()),
             ModuleAddress::Usb(port) => format!("USB, {port}"),
@@ -84,28 +107,12 @@ impl ModulePage {
             Some(fact(name, palette).child(value))
         });
 
-        v_flex()
-            .children(self.render_chosen_button(definition, cx))
-            .children((!wrong.is_empty()).then(|| section("Faults", palette).children(wrong)))
-            .children((!definition.readings.is_empty()).then(|| {
-                let title = if ready {
-                    "Live readings"
-                } else {
-                    "Last readings"
-                };
-                section(title, palette).children(readings)
-            }))
-            .children(announced.map(|it| self.render_access(definition, it.access, ready, cx)))
-            .child(
-                block(palette)
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_color(palette.text)
-                            .child(definition.description.clone()),
-                    )
-                    .child(v_flex().gap_1p5().children(facts)),
+        block(palette)
+            .gap_3()
+            .children(
+                definition.map(|it| div().text_color(palette.text).child(it.description.clone())),
             )
+            .child(v_flex().gap_1p5().children(facts))
     }
 
     /// Kept away from the settings, because it decides what reaches the car.

@@ -90,6 +90,7 @@ const MARK_KEY: &str = "m";
 
 pub struct Shell {
     live: Entity<Live>,
+    project: PathBuf,
     preferences: Preferences,
     /// The one record of what is on screen. Pages ask to go somewhere by event.
     tabs: Tabs,
@@ -122,7 +123,7 @@ impl Shell {
         let marking = cx.new(|cx| Marking::new(live.clone(), cx));
         let sessions =
             cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
-        let docs = cx.new(|cx| Docs::new(project, cx));
+        let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -177,6 +178,7 @@ impl Shell {
         ];
         Self {
             live,
+            project,
             preferences,
             tabs: Tabs::new(Place::Car),
             sidebar: true,
@@ -244,8 +246,8 @@ impl Shell {
         if self.modules.contains_key(&address) {
             return;
         }
-        let live = self.live.clone();
-        let page = cx.new(|cx| ModulePage::new(live, address.clone(), window, cx));
+        let (live, project) = (self.live.clone(), self.project.clone());
+        let page = cx.new(|cx| ModulePage::new(live, address.clone(), project, window, cx));
         let choose = cx.subscribe_in(&page, window, |this, _, _: &ChooseAccess, window, cx| {
             this.car.update(cx, |car, cx| car.select(Part::Hub, cx));
             this.go(Place::Car, window, cx);

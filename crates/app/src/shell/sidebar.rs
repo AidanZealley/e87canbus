@@ -4,7 +4,7 @@ use std::path::Path;
 
 use e87_core::can::Bus;
 use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Connection, Module};
+use e87_engine::{Command, Connection, Module};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -66,6 +66,7 @@ impl Shell {
                     .child("Modules"),
             )
             .children(self.render_modules(cx))
+            .child(self.render_usb(cx))
             .child(div().flex_1())
             .children(
                 Bus::ALL
@@ -160,6 +161,37 @@ impl Shell {
                     }))
             })
             .collect()
+    }
+
+    /// Whether boards plugged in by USB are listed too. Never turned on by itself, as that opens
+    /// every board's port.
+    fn render_usb(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let on = self.live.read(cx).state().usb;
+        let (name, about) = match on {
+            false => (
+                "Look for USB boards",
+                "Opens the port of any module plugged into this computer, which can restart it",
+            ),
+            true => (
+                "Looking for USB boards…",
+                "Click to stop, so another program can use their ports",
+            ),
+        };
+        Button::new("use-usb")
+            .ghost()
+            .w_full()
+            .h(look::TAB)
+            .px_2()
+            .text_color(palette.quiet)
+            .accessibility_label(name)
+            .tooltip(about)
+            .child(named(Icon::new(IconName::Usb).small(), name.into()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.live.update(cx, |live, cx| {
+                    live.attempt(Command::UseUsb { on: !on }, window, cx);
+                });
+            }))
     }
 
     /// Opens and closes the list of docs. It shows none itself, so looking for a page loses nothing.

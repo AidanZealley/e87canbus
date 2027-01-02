@@ -2,6 +2,7 @@
 
 mod module;
 mod sessions;
+mod usb;
 
 use std::fs;
 use std::path::Path;
