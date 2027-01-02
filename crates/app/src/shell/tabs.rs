@@ -10,6 +10,7 @@ pub enum Place {
     Car,
     Traffic,
     Sessions,
+    Bench,
     /// A file in `docs/`, or none when that could not be read.
     Docs(Option<PathBuf>),
     /// Each has a page of its own, so several can be open.

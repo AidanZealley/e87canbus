@@ -1,5 +1,6 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
+mod bench;
 mod curve;
 mod module;
 mod sessions;
@@ -13,6 +14,7 @@ use cancraft_core::can::{Access, Bus, CanId};
 use cancraft_core::catalogue::{Confidence, Messages};
 use cancraft_core::hub::HubRole;
 use cancraft_engine::{Command, Connection, Engine, Project};
+use cancraft_hub::buses::Received;
 use cancraft_hub::server::{Identity, serve};
 use cancraft_hub::simulated::Simulated;
 use gpui_kit::component::{IndexPath, Root};
@@ -62,6 +64,14 @@ impl<'a> App<'a> {
     }
 
     fn open_on(role: HubRole, cx: &'a mut TestAppContext) -> Self {
+        Self::open_with(role, Simulated::start, cx)
+    }
+
+    fn open_with(
+        role: HubRole,
+        simulated: fn() -> (Simulated, Received),
+        cx: &'a mut TestAppContext,
+    ) -> Self {
         // The engine and hub run on real threads, in real time.
         cx.executor().allow_parking();
         let runtime = Runtime::new().unwrap();
@@ -69,7 +79,7 @@ impl<'a> App<'a> {
         let (engine, address) = runtime.block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap().to_string();
-            let (buses, received) = Simulated::start();
+            let (buses, received) = simulated();
             let identity = Identity {
                 name: "test hub".into(),
                 role,
@@ -100,6 +110,24 @@ impl<'a> App<'a> {
         app
     }
 
+    /// Another laptop on the same hub, with its project's folder.
+    fn another_laptop(&mut self) -> (Engine, TempDir) {
+        let connection = self.engine.state().borrow().connection.clone();
+        let Connection::Connected { address, .. } = connection else {
+            panic!("not connected");
+        };
+        let folder = project_folder();
+        let start = async { Engine::start(Project::open(folder.path()).unwrap()) };
+        let other = self.runtime.block_on(start);
+        let connect = other.run(Command::Connect { address });
+        self.runtime.block_on(connect).unwrap();
+        self.wait("the other laptop", |_| {
+            let state = other.state().borrow().clone();
+            matches!(state.connection, Connection::Connected { .. })
+        });
+        (other, folder)
+    }
+
     fn run(&self, command: Command) {
         self.runtime.block_on(self.engine.run(command)).unwrap();
     }
@@ -124,6 +152,12 @@ impl<'a> App<'a> {
             std::thread::sleep(Duration::from_millis(10));
             self.cx.executor().advance_clock(Duration::from_millis(10));
         }
+    }
+
+    /// Long enough for anything sent by mistake to have arrived.
+    fn let_things_settle(&mut self) {
+        let until = Instant::now() + Duration::from_millis(150);
+        self.wait("a moment", |_| Instant::now() > until);
     }
 
     fn shows(&mut self, id: impl Into<ElementId>) -> bool {

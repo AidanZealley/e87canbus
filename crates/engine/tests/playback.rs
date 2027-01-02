@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId};
-use cancraft_core::hub::HubRole;
+use cancraft_core::hub::{HubRole, RepeatingFrame};
 use cancraft_engine::{Command, CommandError, Engine};
 use cancraft_hub::simulated::Simulated;
-use common::{connected_in, hub, hub_as, project_folder, until};
+use common::{connected_in, frame, hub, hub_as, project_folder, until};
 use tokio::time::timeout;
 
 /// Two seconds of a message every 20 ms, with frames that must not be played.
@@ -137,4 +137,44 @@ async fn only_a_person_plays_and_never_to_a_car() {
     until(&engine, |state| state.access(Bus::Kcan) == Access::Car).await;
     let refused = engine.run(play()).await;
     assert!(matches!(refused, Err(CommandError::Failed(_))));
+}
+
+#[tokio::test]
+async fn nothing_else_speaks_for_the_car_while_playing() {
+    let engine = ready(&folder_with_a_recording()).await;
+    let agent = engine.for_agent();
+    let speed = frame(Bus::Kcan, 0x1A0, "2093008000FF0F00");
+    let dsc = frame(Bus::Kcan, 0x19E, "00E0B3FCF0430065");
+    let ours = frame(Bus::Kcan, 0x711, "01");
+    let repeat = |frames: &[_]| {
+        let every_ms = 20;
+        let frames = frames
+            .iter()
+            .map(|&frame| RepeatingFrame { frame, every_ms });
+        let frames = frames.collect();
+        Command::SetRepeating { frames }
+    };
+    let (title, goal) = ("Bench".into(), String::new());
+    engine
+        .run(Command::StartSession { title, goal })
+        .await
+        .unwrap();
+    let frames = vec![speed, dsc];
+    engine.run(Command::Approve { frames }).await.unwrap();
+    engine.run(repeat(&[speed, ours])).await.unwrap();
+    agent.run(repeat(&[dsc])).await.unwrap();
+
+    engine.run(play()).await.unwrap();
+    let state = until(&engine, |state| state.repeating.len() == 1).await;
+    assert!(state.playing.is_some());
+    assert_eq!(state.repeating[0].frame, ours);
+    let approved = &state.session.as_ref().unwrap().approved;
+    assert!(approved.iter().all(|it| it.every_ms.is_none()));
+    for refused in [engine.run(repeat(&[speed])), agent.run(repeat(&[dsc]))] {
+        assert!(matches!(refused.await, Err(CommandError::Failed(_))));
+    }
+
+    engine.run(Command::StopPlaying).await.unwrap();
+    assert_eq!(engine.state().borrow().repeating.len(), 1, "it came back");
+    engine.run(repeat(&[speed])).await.unwrap();
 }

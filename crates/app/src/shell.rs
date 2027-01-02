@@ -8,7 +8,7 @@ mod title_bar;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use cancraft_core::can::Access;
+use cancraft_core::can::{Access, Bus};
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
@@ -22,10 +22,11 @@ use gpui_kit::component::{Icon, StyledExt as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement as _, Render, Rgba,
-    SharedString, Styled as _, Subscription, Window, actions, div, px,
+    InteractiveElement as _, IntoElement, KeyUpEvent, ParentElement, Render, Rgba, SharedString,
+    Styled, Subscription, Window, actions, div, px,
 };
 
+use crate::bench::{Bench, BenchPage, is_bench};
 use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
@@ -50,6 +51,7 @@ actions!(
         ShowTraffic,
         ShowSessions,
         ShowDocs,
+        ShowBench,
         Mark,
         Back,
         Forward,
@@ -69,6 +71,7 @@ pub fn bind_keys(cx: &mut App) {
         shortcut("secondary-2", ShowTraffic, None, cx),
         shortcut("secondary-3", ShowSessions, None, cx),
         shortcut("secondary-4", ShowDocs, None, cx),
+        shortcut("secondary-5", ShowBench, None, cx),
         // Not while typing, where m is a letter.
         shortcut(MARK_KEY, Mark, Some("!Input"), cx),
         shortcut("secondary-[", Back, None, cx),
@@ -101,6 +104,8 @@ pub struct Shell {
     traffic: Entity<Traffic>,
     sessions: Entity<Sessions>,
     docs: Entity<Docs>,
+    bench: Entity<Bench>,
+    bench_page: Entity<BenchPage>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
     search: Entity<Search>,
@@ -125,6 +130,8 @@ impl Shell {
             cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
         let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
+        let bench = cx.new(|_| Bench::new(live.clone()));
+        let bench_page = cx.new(|cx| BenchPage::new(live.clone(), bench.clone(), window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -139,6 +146,14 @@ impl Shell {
                 this.preferences.appearance.apply(window, cx);
             }),
             cx.observe(&marking, |_, _, cx| cx.notify()),
+            cx.observe(&bench, |_, _, cx| cx.notify()),
+            cx.subscribe_in(
+                &bench_page,
+                window,
+                |this, _, _: &ChooseAccess, window, cx| {
+                    this.choose_access(window, cx);
+                },
+            ),
             cx.observe_window_activation(window, |this, window, cx| {
                 // Another window hears the key come up.
                 if !window.is_window_active() {
@@ -187,6 +202,8 @@ impl Shell {
             traffic,
             sessions,
             docs,
+            bench,
+            bench_page,
             modules: BTreeMap::new(),
             search,
             marking,
@@ -249,11 +266,16 @@ impl Shell {
         let (live, project) = (self.live.clone(), self.project.clone());
         let page = cx.new(|cx| ModulePage::new(live, address.clone(), project, window, cx));
         let choose = cx.subscribe_in(&page, window, |this, _, _: &ChooseAccess, window, cx| {
-            this.car.update(cx, |car, cx| car.select(Part::Hub, cx));
-            this.go(Place::Car, window, cx);
+            this.choose_access(window, cx);
         });
         self._subscriptions.push(choose);
         self.modules.insert(address, page);
+    }
+
+    /// Goes to where a person chooses what may be sent.
+    fn choose_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.car.update(cx, |car, cx| car.select(Part::Hub, cx));
+        self.go(Place::Car, window, cx);
     }
 
     /// The docs at whichever page was open last.
@@ -275,7 +297,9 @@ impl Shell {
                 let focus = page.map_or(self.focus.clone(), |page| page.focus_handle(cx));
                 window.focus(&focus, cx);
             }
-            Place::Car | Place::Traffic | Place::Sessions => window.focus(&self.focus, cx),
+            Place::Car | Place::Traffic | Place::Sessions | Place::Bench => {
+                window.focus(&self.focus, cx);
+            }
         }
     }
 
@@ -287,6 +311,7 @@ impl Shell {
                 Some(session) => session.info.title.clone().into(),
                 None => words::MANY.into(),
             },
+            Place::Bench => "Bench".into(),
             Place::Docs(page) => {
                 let title = self.docs.read(cx).title(page.as_deref());
                 title.unwrap_or("Docs").to_owned().into()
@@ -352,7 +377,7 @@ impl Shell {
                 let summary = page.and_then(|page| page.read(cx).summary(cx));
                 summary.map(SharedString::from)
             }
-            Place::Car | Place::Docs(_) => None,
+            Place::Car | Place::Bench | Place::Docs(_) => None,
         };
         let page = match place {
             Place::Module(address) => self.module_page(address, cx).cloned(),
@@ -378,6 +403,7 @@ impl Shell {
                 detail.map(|detail| div().flex_none().text_color(palette.quiet).child(detail)),
             )
             .child(div().flex_1())
+            .children(self.render_pretending(cx))
             .children(self.render_sending_warning(cx))
             .children(actions)
     }
@@ -408,23 +434,31 @@ impl Shell {
             return None;
         }
         let warning = cx.palette().warning;
+        let stop = button("stop-sending")
+            .label("Stop")
+            .tooltip_with_action("Back to listening on every bus", &StopSending, None)
+            .on_click(cx.listener(|this, _, window, cx| this.stop_sending(window, cx)));
         Some(
-            h_flex()
-                .id("sending-warning")
-                .test_support()
-                .min_w_0()
-                .gap_2()
+            under_way("sending-warning", warning, on.join(", "), stop)
                 .text_color(warning)
-                .font_medium()
-                .child(dot(warning))
-                .child(div().min_w_0().truncate().child(on.join(", ")))
-                .child(
-                    button("stop-sending")
-                        .label("Stop")
-                        .tooltip_with_action("Back to listening on every bus", &StopSending, None)
-                        .on_click(cx.listener(|this, _, window, cx| this.stop_sending(window, cx))),
-                ),
+                .font_medium(),
         )
+    }
+
+    /// Shown on every page too, as it goes on without its own.
+    fn render_pretending(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let bench = self.bench.read(cx);
+        bench.asked()?;
+        let kph = bench.kph(cx).unwrap_or_default();
+        let text = format!("Pretending to be the car, {kph:.0} km/h");
+        let stop = button("stop-pretending")
+            .label("Stop")
+            .tooltip("Modules stop hearing a car")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.bench.update(cx, |bench, cx| bench.stop(cx));
+            }));
+        let colour = cx.palette().bus(Bus::Kcan);
+        Some(under_way("pretending", colour, text, stop))
     }
 
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -438,6 +472,9 @@ impl Shell {
             (Place::Module(_), Connection::Connected { .. }) => div().into_any_element(),
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
             (Place::Sessions, _) => self.sessions.clone().into_any_element(),
+            (Place::Bench, Connection::Connected { .. }) => {
+                self.bench_page.clone().into_any_element()
+            }
             (Place::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
             (Place::Traffic, Connection::Connected { .. }) => {
                 self.traffic.clone().into_any_element()
@@ -517,6 +554,23 @@ fn named(mark: impl IntoElement, name: SharedString) -> Div {
         .child(div().min_w_0().truncate().child(name))
 }
 
+/// Something that goes on whichever page is open, and the button that ends it.
+fn under_way(
+    id: &'static str,
+    colour: Rgba,
+    text: String,
+    stop: Button,
+) -> impl ParentElement + IntoElement + Styled + use<> {
+    h_flex()
+        .id(id)
+        .test_support()
+        .min_w_0()
+        .gap_2()
+        .child(dot(colour))
+        .child(div().min_w_0().truncate().child(text))
+        .child(stop)
+}
+
 /// A small round mark in a bus's colour, or another that means something.
 pub fn dot(colour: Rgba) -> Div {
     div().flex_none().size(look::DOT).rounded_full().bg(colour)
@@ -561,6 +615,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ShowDocs, window, cx| {
                 this.docs_listed = true;
                 this.go(this.docs(cx), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowBench, window, cx| {
+                if is_bench(this.live.read(cx).state()) {
+                    this.go(Place::Bench, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &Back, window, cx| {
                 this.change_tabs(Tabs::go_back, window, cx);

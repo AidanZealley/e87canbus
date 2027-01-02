@@ -239,7 +239,8 @@ impl Session {
         }
     }
 
-    pub(crate) fn repeats(&self) -> impl Iterator<Item = RepeatingFrame> {
+    /// What the agent is repeating.
+    pub fn repeats(&self) -> impl Iterator<Item = RepeatingFrame> {
         self.approved.iter().filter_map(|it| {
             let (frame, every_ms) = (it.frame, it.every_ms?);
             Some(RepeatingFrame { frame, every_ms })

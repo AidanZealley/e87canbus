@@ -8,6 +8,7 @@ use std::time::Duration;
 use cancraft_core::can::{Access, Bus, CanId, Frame, Payload, TimedFrame};
 use cancraft_core::hub::Link;
 use cancraft_core::module::Definition;
+use cancraft_core::pretend::{self, Dsc};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -28,7 +29,6 @@ pub struct Simulated {
     sent: mpsc::Sender<Frame>,
 }
 
-const ROAD_SPEED: CanId = CanId::new(0x1A0);
 /// As long as the firmware believes it.
 const SPEED_LASTS: Duration = Duration::from_millis(200);
 
@@ -122,11 +122,10 @@ async fn drive(mut car: Car, frames: mpsc::Sender<TimedFrame>, mut sent: mpsc::R
             }
             frame = sent.recv() => {
                 let Some(frame) = frame else { return };
-                if let (Car::Absent { heard }, ROAD_SPEED) = (&mut car, frame.id)
-                    && let &[low, high, ..] = frame.data.as_slice()
+                if let (Car::Absent { heard }, pretend::ROAD_SPEED) = (&mut car, frame.id)
+                    && let Some(kph) = pretend::kph(&frame.data)
                 {
-                    let decikph = u16::from_le_bytes([low, high & 0x0F]);
-                    *heard = Some((f64::from(decikph) / 10.0, Instant::now()));
+                    *heard = Some((kph, Instant::now()));
                 }
                 let around = around(&car);
                 let heard = modules
@@ -180,14 +179,13 @@ fn traffic(step: u64) -> Vec<Frame> {
     };
 
     if due(20) {
-        let [low, high] = ((kph(step) * 10.0) as u16).to_le_bytes();
-        let speed = [low, 0x90 | high, 0, 0x80, 0, 0xFF, counter << 4 | 0x0F, 0];
-        add(Bus::Kcan, 0x1A0, &speed);
-        add(Bus::Ptcan, 0x1A0, &speed);
+        let speed = pretend::road_speed(kph(step), counter);
+        add(Bus::Kcan, 0x1A0, speed.as_slice());
+        add(Bus::Ptcan, 0x1A0, speed.as_slice());
     }
     if due(100) {
-        let [low, high] = (((900.0 + effort * 5600.0) * 4.0) as u16).to_le_bytes();
-        add(Bus::Kcan, 0x0AA, &[0x5F, counter, 0, 0, low, high, 0x80, 0]);
+        let rpm = pretend::engine_speed(900.0 + effort * 5600.0, counter);
+        add(Bus::Kcan, 0x0AA, rpm.as_slice());
         add(Bus::Kcan, 0x130, &[0x45, 0x41, 0x21, 0x8F, counter]);
         add(Bus::Kcan, 0x316, &[0xFC, 0xFF]);
     }
@@ -201,11 +199,7 @@ fn traffic(step: u64) -> Vec<Frame> {
         );
     }
     if due(200) {
-        add(
-            Bus::Kcan,
-            0x19E,
-            &[0x00, 0xE0, 0xB3, 0xFC, 0xF0, 0x43, 0x00, 0x65],
-        );
+        add(Bus::Kcan, 0x19E, pretend::dsc_status(Dsc::On).as_slice());
     }
     if due(1000) {
         for address in [0x00, 0x01, 0x40, 0x60, 0x72] {

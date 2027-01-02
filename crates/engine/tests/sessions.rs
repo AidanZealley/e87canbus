@@ -322,3 +322,43 @@ async fn nothing_repeats_while_another_laptop_has_the_bus() {
     // Nor was anything sent for the hub to refuse.
     assert_eq!(person.state().borrow().refusal, None);
 }
+
+#[tokio::test]
+async fn a_person_and_an_agent_never_repeat_the_same_message() {
+    let person = connected(&hub().await).await;
+    let agent = person.for_agent();
+    let (ping, pong) = (frame(Bus::Kcan, 0x711, "01"), frame(Bus::Kcan, 0x711, "02"));
+    let repeat = |frames: Vec<Frame>| {
+        let every_ms = 20;
+        let frames = frames.into_iter();
+        let frames = frames.map(|frame| RepeatingFrame { frame, every_ms });
+        let frames = frames.collect();
+        Command::SetRepeating { frames }
+    };
+    let failed = |result| match result {
+        Err(CommandError::Failed(reason)) => reason,
+        other => panic!("expected a failure, not {other:?}"),
+    };
+    let (bus, access) = (Bus::Kcan, Access::Modules);
+    person
+        .run(Command::SetAccess { bus, access })
+        .await
+        .unwrap();
+    until(&person, |it| it.may_send(Bus::Kcan, ping.id)).await;
+    person.run(start("Repeat")).await.unwrap();
+    let frames = vec![ping];
+    person.run(Command::Approve { frames }).await.unwrap();
+
+    person.run(repeat(vec![pong])).await.unwrap();
+    let reason = failed(agent.run(repeat(vec![ping])).await);
+    assert_eq!(reason, "the person is already repeating 0x711");
+    // Their own can be changed.
+    person.run(repeat(vec![ping])).await.unwrap();
+    person.run(repeat(vec![])).await.unwrap();
+
+    agent.run(repeat(vec![ping])).await.unwrap();
+    let reason = failed(person.run(repeat(vec![pong])).await);
+    assert_eq!(reason, "an agent is already repeating 0x711");
+    agent.run(repeat(vec![])).await.unwrap();
+    person.run(repeat(vec![pong])).await.unwrap();
+}

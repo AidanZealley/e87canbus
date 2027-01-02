@@ -53,12 +53,6 @@ impl App<'_> {
         self.type_text(text);
     }
 
-    /// Long enough for anything sent by mistake to have arrived.
-    fn let_things_settle(&mut self) {
-        let until = Instant::now() + Duration::from_millis(150);
-        self.wait("a moment", |_| Instant::now() > until);
-    }
-
     /// A place this far along the slider, from 0 to 1.
     fn on_slider(&mut self, share: f32) -> Point<Pixels> {
         let bounds = self
@@ -320,20 +314,8 @@ fn settings_that_could_not_be_read_are_asked_for_again_by_hand(cx: &mut TestAppC
 fn nothing_is_asked_while_another_laptop_has_kcan(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.wait("the button pad", |app| app.module(&PAD).is_some());
-    let Connection::Connected { address, .. } = app.engine.state().borrow().connection.clone()
-    else {
-        panic!("not connected");
-    };
-    let folder = project_folder();
-    let other = app
-        .runtime
-        .block_on(async { Engine::start(Project::open(folder.path()).unwrap()) });
+    let (other, _folder) = app.another_laptop();
     let run = |app: &App, command| app.runtime.block_on(other.run(command)).unwrap();
-    run(&app, Command::Connect { address });
-    app.wait("the other laptop", |_| {
-        let state = other.state().borrow().clone();
-        matches!(state.connection, Connection::Connected { .. })
-    });
     let (bus, access) = (Bus::Kcan, Access::Modules);
     run(&app, Command::SetAccess { bus, access });
     app.wait("the sending warning", |app| app.shows("sending-warning"));
