@@ -20,7 +20,7 @@ use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatu
 use crate::playback::Playback;
 use crate::project::Project;
 use crate::recording::{self, Recording, SavedInvestigation};
-use crate::state::{Connection, HubInfo, Playing, State, Trace};
+use crate::state::{Agent, Connection, HubInfo, Playing, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
@@ -50,13 +50,15 @@ pub fn start(project: Project, attended: bool) -> Engine {
         trace: trace_view,
         frames: Some(frames.downgrade()),
     };
-    if let Err(error) = project.claim.serve(&engine) {
+    let agent = project.claim.serve(&engine).unwrap_or_else(|error| {
         eprintln!("cancraft cannot join: {error}");
-    }
+        watch::channel(Agent::NeverSeen).1
+    });
     let definitions = project.definitions.clone().into();
     let actor = Actor {
         modules: Conversations::new(definitions, project.firmware(), state.subscribe()),
         project,
+        agent,
         recording: None,
         link: None,
         latest: Trace::default(),
@@ -99,6 +101,8 @@ fn client_name() -> String {
 
 struct Actor {
     project: Project,
+    /// Written by whoever lets agents in. [`State`] holds a copy.
+    agent: watch::Receiver<Agent>,
     /// The open investigation. [`State`] holds a copy of what it says.
     recording: Option<Recording>,
     link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
@@ -127,6 +131,10 @@ impl Actor {
                 happened = self.modules.next() => self.module_did(happened),
                 Some(event) = next_event(&mut self.link) => self.heard(event),
                 position = progress(&mut self.playback) => self.played(position),
+                Ok(()) = self.agent.changed() => {
+                    let agent = *self.agent.borrow_and_update();
+                    self.change(|state| state.agent = agent);
+                }
                 _ = refresh.tick() => self.refresh(),
             }
             self.update_repeats();
@@ -224,7 +232,12 @@ impl Actor {
             Command::Finding { text, ids } => {
                 self.add_entry(at_us, by, What::Finding { text, ids })
             }
-            Command::Ask { text, frames } => {
+            Command::Ask {
+                text,
+                frames,
+                expects,
+                why,
+            } => {
                 check_sendable(&frames)?;
                 if !self.state.borrow().attended {
                     return Err(CommandError::NoOneThere);
@@ -234,8 +247,18 @@ impl Actor {
                     frames,
                     answer: None,
                 };
-                self.add_entry(at_us, by, ask)
+                self.in_investigation(|investigation| {
+                    let of = investigation.add(at_us, by, ask);
+                    if let Some(expects) = expects {
+                        investigation.test(at_us, by, expects, vec![of], why)?;
+                    }
+                    Ok(Done::Added(of))
+                })
             }
+            Command::Test { expects, of, why } => self.in_investigation(|investigation| {
+                let number = investigation.test(at_us, by, expects, of, why)?;
+                Ok(Done::Added(number))
+            }),
             Command::Answer { entry, yes, text } => self.in_investigation(|investigation| {
                 investigation.answer(entry, Answer { at_us, yes, text })?;
                 Ok(Done::Done)
@@ -339,6 +362,7 @@ impl Actor {
             | Command::Note { .. }
             | Command::Finding { .. }
             | Command::Ask { .. }
+            | Command::Test { .. }
             | Command::Highlight { .. } => return Ok(()),
         };
         for frame in frames {

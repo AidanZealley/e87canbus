@@ -10,6 +10,7 @@ pub mod compare;
 mod investigation;
 mod link;
 mod modules;
+pub mod narrow;
 mod playback;
 mod project;
 mod recording;
@@ -22,8 +23,8 @@ pub use investigation::{
 };
 pub use modules::{Build, Firmware, LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
-pub use recording::SavedInvestigation;
-pub use state::{Connection, HubInfo, Playing, State, Trace, TraceRow};
+pub use recording::{Follower, SavedInvestigation};
+pub use state::{Agent, Connection, HubInfo, Playing, State, Trace, TraceRow};
 
 use std::collections::BTreeSet;
 use std::io;
@@ -37,6 +38,8 @@ use cancraft_core::module::uds::ModuleAddress;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+
+use crate::narrow::Expects;
 
 /// Everything a user or agent can ask for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,6 +112,17 @@ pub enum Command {
     Ask {
         text: String,
         frames: Vec<Frame>,
+        /// Also make it a test, as [`Command::Test`] would.
+        #[serde(default)]
+        expects: Option<Expects>,
+        #[serde(default)]
+        why: String,
+    },
+    /// Say what the right id should have done while these were tried, which rules out the rest.
+    Test {
+        expects: Expects,
+        of: Vec<EntryNumber>,
+        why: String,
     },
     /// Answer an `Ask`. Saying yes to its frames approves them. Only for people.
     Answer {

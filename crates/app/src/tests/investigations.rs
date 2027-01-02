@@ -23,6 +23,8 @@ impl App<'_> {
         let command = Command::Ask {
             text: text.into(),
             frames,
+            expects: None,
+            why: String::new(),
         };
         let done = self.runtime.block_on(agent.run(command)).unwrap();
         let Done::Added(number) = done else {

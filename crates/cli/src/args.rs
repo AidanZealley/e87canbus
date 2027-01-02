@@ -4,7 +4,8 @@ use std::str::FromStr;
 use cancraft_core::can::{Bus, CanId, Frame};
 use cancraft_core::hub::DEFAULT_PORT;
 use cancraft_engine::EntryNumber;
-use clap::{Parser, Subcommand};
+use cancraft_engine::narrow::Expects;
+use clap::{Parser, Subcommand, ValueEnum};
 
 /// Explore the car's CAN traffic together with the person at the app.
 ///
@@ -24,9 +25,12 @@ const GUIDE: &str = "\
 How to find what a button does:
   cancraft status                                 is the hub connected, is an investigation open?
   cancraft start \"DTC button\" --goal \"Find its message\"
-  cancraft ask \"Leave everything alone for 15 seconds, then press Done\"
-  cancraft ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\"
-  cancraft compare                                what changed in every try, and never otherwise?
+  cancraft ask \"Leave everything alone for 15 seconds, then press Done\" --expect quiet
+  cancraft ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\" \\
+      --expect change --why \"Its message should change every time, and not by itself\"
+  cancraft ask \"Now hold the lock button, three times\" --expect no-change
+  cancraft narrow                                 which ids are left after each of those?
+  cancraft next                                   wait for whatever the person does next
   cancraft history kcan:0x316 --entries 5         check one candidate closely
   cancraft highlight kcan:0x316                   show the person which one you mean
   cancraft finding \"Bit 0 of byte 0 is the DTC button\" --id kcan:0x316
@@ -80,19 +84,55 @@ pub enum Action {
         after: EntryNumber,
     },
 
-    /// Ask the person to do something and wait for their answer.
+    /// Ask the person to do something. Returns when they answer, or send you a message instead.
     Ask {
         text: String,
+        /// Make it a test: what should the id you are looking for do meanwhile?
+        #[arg(long)]
+        expect: Option<Expect>,
+        /// Why this helps, shown to the person beside it.
+        #[arg(long, default_value = "", requires = "expect")]
+        why: String,
         /// Ask whether you may send this frame. Repeat it for several.
-        #[arg(long, value_name = "FRAME")]
+        #[arg(long, value_name = "FRAME", conflicts_with = "expect")]
         send: Vec<FrameArg>,
         #[arg(long, default_value_t = PATIENCE)]
         timeout: u64,
     },
-    /// Wait for an answer, for an id to change, or for the person to add something.
-    Wait {
-        #[command(subcommand)]
-        what: WaitFor,
+    /// Wait until the person does anything: finishes a try, answers, writes to you, or starts or
+    /// ends an investigation. Stay in this whenever you have nothing else to do.
+    Next {
+        /// Only what came after this many seconds into the investigation, as the last `next` or
+        /// `ask` printed. Your own latest entry by default.
+        #[arg(long)]
+        since: Option<f64>,
+        #[arg(long, default_value_t = PATIENCE)]
+        timeout: u64,
+    },
+    /// Wait for an id's data to change, ignoring bytes that are always changing.
+    Watch {
+        #[arg(required = true)]
+        ids: Vec<IdArg>,
+        /// Watch only these bytes, numbered from 0, even if they are always changing.
+        #[arg(long, value_delimiter = ',')]
+        bytes: Vec<usize>,
+        #[arg(long, default_value_t = PATIENCE)]
+        timeout: u64,
+    },
+    /// Make a test of something already marked: what should the right id have done meanwhile?
+    Test {
+        expect: Expect,
+        /// Markers, or a request to use all its tries.
+        #[arg(required = true)]
+        entries: Vec<EntryNumber>,
+        /// Why this helps, shown to the person beside it.
+        #[arg(long, default_value = "")]
+        why: String,
+    },
+    /// Show how many ids each test left, and what those did.
+    Narrow {
+        #[arg(long)]
+        investigation: Option<String>,
     },
     /// Mark something happening now. Better done by the person, who can time it.
     Mark {
@@ -114,7 +154,7 @@ pub enum Action {
         ids: Vec<IdArg>,
     },
 
-    /// Find the ids that changed in every try, ignoring counters, checksums and other noise.
+    /// Compare some tries by themselves, without making a test of them.
     Compare {
         /// Markers, or a request to use all its tries. The latest request by default.
         entries: Vec<EntryNumber>,
@@ -169,32 +209,25 @@ pub enum Action {
 /// Just under the two minutes after which agent harnesses stop a command.
 const PATIENCE: u64 = 100;
 
-#[derive(Subcommand)]
-pub enum WaitFor {
-    /// Wait for the person to answer a request.
-    Answer {
-        entry: EntryNumber,
-        #[arg(long, default_value_t = PATIENCE)]
-        timeout: u64,
-    },
-    /// Wait for data to change, ignoring bytes that are always changing.
-    Change {
-        #[arg(required = true)]
-        ids: Vec<IdArg>,
-        /// Watch only these bytes, numbered from 0, even if they are always changing.
-        #[arg(long, value_delimiter = ',')]
-        bytes: Vec<usize>,
-        #[arg(long, default_value_t = PATIENCE)]
-        timeout: u64,
-    },
-    /// Wait for the person to add a marker or note.
-    Entry {
-        /// Only count entries after this number. The latest by default.
-        #[arg(long)]
-        after: Option<EntryNumber>,
-        #[arg(long, default_value_t = PATIENCE)]
-        timeout: u64,
-    },
+/// What the right id should do.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Expect {
+    /// Nothing is touched, which shows what changes by itself.
+    Quiet,
+    /// It changes every time.
+    Change,
+    /// It never changes, because this is something else.
+    NoChange,
+}
+
+impl From<Expect> for Expects {
+    fn from(expect: Expect) -> Self {
+        match expect {
+            Expect::Quiet => Self::Quiet,
+            Expect::Change => Self::Change,
+            Expect::NoChange => Self::NoChange,
+        }
+    }
 }
 
 #[derive(Subcommand)]

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
 use cancraft_core::catalogue::{Message, Messages};
-use cancraft_engine::compare::{Comparison, Step, Try};
+use cancraft_engine::compare::{Change, Comparison, Step, Try};
+use cancraft_engine::narrow::{Expects, Narrowing};
 use cancraft_engine::{
     Author, Connection, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, State, Trace,
     TraceRow, What, now_us,
@@ -227,6 +228,10 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
             let ids: Vec<_> = ids.iter().map(|it| IdArg(it.0, it.1).to_string()).collect();
             format!("finding: {text} {}", ids.join(" "))
         }
+        What::Test { expects, of, why } => {
+            let of: Vec<_> = of.iter().map(|entry| entry.to_string()).collect();
+            format!("test {} in {}: {why}", expected(*expects), of.join(", "))
+        }
         What::Ask {
             text,
             frames,
@@ -289,27 +294,7 @@ pub fn comparison(
         println!("Nothing changed in every try that does not also change by itself.");
     }
     for change in &found.changes {
-        let name = messages
-            .get(change.bus, change.id)
-            .map_or("unknown", |message| &message.name);
-        let elsewhere = match change.elsewhere {
-            0 => "never otherwise".into(),
-            1 => "once otherwise".into(),
-            times => format!("{times} times otherwise"),
-        };
-        println!("{} {name} ({elsewhere})", IdArg(change.bus, change.id));
-        if change.appeared {
-            println!("    only sent during the tries");
-        }
-        for byte in &change.bytes {
-            let values: Vec<String> = byte.values.iter().map(step).collect();
-            println!(
-                "    byte {} mask {:02X}: {}",
-                byte.index,
-                byte.mask,
-                values.join(", ")
-            );
-        }
+        print_change(change, messages);
     }
     if all {
         let usual: Vec<_> = found
@@ -321,6 +306,118 @@ pub fn comparison(
     } else if !found.usual.is_empty() {
         println!("{} other ids changed as they always do.", found.usual.len());
     }
+    Ok(())
+}
+
+fn print_change(change: &Change, messages: &Messages) {
+    let name = messages
+        .get(change.bus, change.id)
+        .map_or("unknown", |message| &message.name);
+    let elsewhere = match change.elsewhere {
+        0 => "never otherwise".into(),
+        1 => "once otherwise".into(),
+        times => format!("{times} times otherwise"),
+    };
+    println!("{} {name} ({elsewhere})", IdArg(change.bus, change.id));
+    if change.appeared {
+        println!("    only sent during the tries");
+    }
+    for byte in &change.bytes {
+        let values: Vec<String> = byte.values.iter().map(step).collect();
+        println!(
+            "    byte {} mask {:02X}: {}",
+            byte.index,
+            byte.mask,
+            values.join(", ")
+        );
+    }
+}
+
+/// How many are worth reading about one by one.
+const FEW: usize = 12;
+
+pub fn narrowing(narrowing: &Narrowing, messages: &Messages) {
+    if narrowing.steps.is_empty() {
+        println!("No tests yet. Use `cancraft ask --expect`, or `cancraft test` on a marker.");
+        return;
+    }
+    println!("{} ids heard. Left after each step:", narrowing.ids.len());
+    for step in &narrowing.steps {
+        let expects = expected(step.expects);
+        let marker = step
+            .marker
+            .map_or(String::new(), |marker| format!(" (marker {marker})"));
+        let left = match step.when {
+            Some(_) => step.left.to_string(),
+            None => "not done yet".into(),
+        };
+        println!(
+            "    test {} {expects}, {}{marker}: {left}",
+            step.test, step.number
+        );
+    }
+    if narrowing.quiet_us < 10_000_000 {
+        println!("Too little quiet time to recognise noise. Ask for 15 s with nothing touched.");
+    }
+    let changes = narrowing.ids.iter().filter_map(|id| id.change.as_ref());
+    let mut changes: Vec<&Change> = changes.collect();
+    changes.sort_by_key(|change| change.elsewhere);
+    for change in changes.iter().take(FEW) {
+        print_change(change, messages);
+    }
+    if changes.len() > FEW {
+        println!("And {} more.", changes.len() - FEW);
+    }
+}
+
+fn expected(expects: Expects) -> &'static str {
+    match expects {
+        Expects::Quiet => "quiet",
+        Expects::Change => "change",
+        Expects::NoChange => "no change",
+    }
+}
+
+/// Seconds into the investigation, as `cancraft next --since` reads it.
+pub fn since(at_us: u64, investigation: &Investigation) -> String {
+    let since = at_us.saturating_sub(investigation.info.started_us);
+    format!("{:.6}", since as f64 / 1e6)
+}
+
+pub fn news(
+    investigation: &Investigation,
+    since_us: u64,
+    found: &Narrowing,
+    messages: &Messages,
+    as_json: bool,
+) -> anyhow::Result<()> {
+    let news = investigation.news(since_us);
+    let latest = news.last().map_or(since_us, |(at_us, _)| *at_us);
+    let since = since(latest, investigation);
+    let ended = investigation.info.ended_us.is_some();
+    if as_json {
+        let entries: Vec<&Entry> = news.iter().map(|(_, entry)| *entry).collect();
+        return json(&json!({
+            "news": entries,
+            "narrowing": found,
+            "since": since,
+            "ended": ended,
+        }));
+    }
+    for (_, entry) in news {
+        println!("{}", entry_line(entry, investigation));
+    }
+    if !found.steps.is_empty() {
+        narrowing(found, messages);
+    }
+    if ended {
+        println!("The person ended the investigation.");
+        return Ok(());
+    }
+    for ask in investigation.unanswered() {
+        println!("Still waiting: {}", entry_line(ask, investigation));
+    }
+    println!("For what they do after this: cancraft next --since {since}");
     Ok(())
 }
 

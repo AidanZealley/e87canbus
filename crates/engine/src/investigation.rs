@@ -5,6 +5,7 @@ use cancraft_core::hub::RepeatingFrame;
 use serde::{Deserialize, Serialize};
 
 use crate::compare::Try;
+use crate::narrow::{Expects, Step};
 
 /// The open investigation. Everything said in it is in `entries`, oldest first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -99,6 +100,16 @@ pub enum What {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ids: Vec<(Bus, CanId)>,
     },
+    /// What the right id should have done while something was tried. Together, in order, these are
+    /// the steps that narrow down the ids.
+    Test {
+        expects: Expects,
+        /// The markers that say when, or requests, which stand for every try at them.
+        of: Vec<EntryNumber>,
+        /// Why this test, for whoever is learning from it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        why: String,
+    },
     /// Something for the person to do or decide.
     Ask {
         text: String,
@@ -141,6 +152,21 @@ impl Investigation {
             .filter(|entry| matches!(entry.what, What::Ask { answer: None, .. }))
     }
 
+    /// What the person has finished since, oldest first.
+    pub fn news(&self, since_us: u64) -> Vec<(u64, &Entry)> {
+        let finished = |entry| Some((Entry::finished_us(entry)?, entry));
+        let entries = self.entries.iter().filter_map(finished);
+        let mut news: Vec<_> = entries.filter(|(at_us, _)| *at_us > since_us).collect();
+        news.sort_by_key(|(at_us, _)| *at_us);
+        news
+    }
+
+    /// Whether something is being marked right now.
+    pub fn is_marking(&self) -> bool {
+        let ongoing = |entry: &Entry| matches!(entry.what, What::Marker { lasted, .. } if lasted == Lasted::Ongoing);
+        self.entries.iter().any(ongoing)
+    }
+
     /// When things were happening: these markers, and every marker that was a try at these
     /// requests.
     pub fn tries(&self, entries: &[EntryNumber]) -> Result<Vec<(EntryNumber, Try)>, String> {
@@ -164,6 +190,93 @@ impl Investigation {
         tries.sort_by_key(|(number, _)| *number);
         tries.dedup();
         Ok(tries)
+    }
+
+    /// Every test's tries in order, with a place held for one that has none yet.
+    pub(crate) fn steps(&self) -> Vec<Step> {
+        let mut steps = Vec::new();
+        for entry in &self.entries {
+            let What::Test { expects, of, .. } = &entry.what else {
+                continue;
+            };
+            let mut number = 0;
+            let mut step = |marker, when| {
+                number += 1;
+                Step {
+                    test: entry.number,
+                    expects: *expects,
+                    number,
+                    marker,
+                    when,
+                    left: 0,
+                }
+            };
+            for &of in of {
+                let Some(of) = self.entry(of) else { continue };
+                let asked = match &of.what {
+                    What::Ask { answer, .. } => Some(answer),
+                    _ => None,
+                };
+                // Whatever was tried did not go as it was meant to.
+                if matches!(asked, Some(Some(Answer { yes: false, .. }))) {
+                    continue;
+                }
+                let tries: Vec<Step> = match asked {
+                    Some(_) => self.tries_at(of.number).collect(),
+                    None => vec![of],
+                }
+                .into_iter()
+                .filter_map(|marker| Some(step(Some(marker.number), Some(marker.when().ok()?))))
+                .collect();
+                match (asked, expects) {
+                    (Some(Some(answer)), Expects::Quiet) if tries.is_empty() => {
+                        let when = Try {
+                            from_us: of.at_us,
+                            until_us: answer.at_us,
+                        };
+                        steps.push(step(None, Some(when)));
+                    }
+                    (Some(None), _) if tries.is_empty() => steps.push(step(None, None)),
+                    _ => steps.extend(tries),
+                }
+            }
+        }
+        steps
+    }
+
+    /// Every time something was going on in the car.
+    pub fn marked(&self) -> Vec<Try> {
+        let markers = self.entries.iter();
+        markers.filter_map(|entry| entry.when().ok()).collect()
+    }
+
+    pub(crate) fn test(
+        &mut self,
+        at_us: u64,
+        by: Author,
+        expects: Expects,
+        of: Vec<EntryNumber>,
+        why: String,
+    ) -> Result<EntryNumber, String> {
+        if of.is_empty() {
+            return Err("name the markers or requests to test".into());
+        }
+        for &number in &of {
+            match self.entry(number).map(|entry| &entry.what) {
+                Some(What::Marker { .. }) => {}
+                Some(What::Ask { frames, .. }) if frames.is_empty() => {}
+                _ => return Err(format!("entry {number} is not something that was tried")),
+            }
+            let another = self
+                .entries
+                .iter()
+                .find(|entry| matches!(&entry.what, What::Test { of, .. } if of.contains(&number)));
+            if let Some(another) = another {
+                let another = another.number;
+                return Err(format!("entry {number} is already tested by {another}"));
+            }
+        }
+        Ok(self.add(at_us, by, What::Test { expects, of, why }))
     }
 
     /// The markers made while trying what a request asked for.
@@ -269,6 +382,20 @@ impl Investigation {
 }
 
 impl Entry {
+    /// When the person had done their part of it, if they have one and it is done.
+    fn finished_us(&self) -> Option<u64> {
+        match &self.what {
+            What::Ask { answer, .. } => answer.as_ref().map(|answer| answer.at_us),
+            _ if self.by != Author::Person => None,
+            What::Marker { lasted, .. } => match lasted {
+                Lasted::Moment => Some(self.at_us),
+                Lasted::Until(until_us) => Some(*until_us),
+                Lasted::Ongoing => None,
+            },
+            What::Note { .. } | What::Finding { .. } | What::Test { .. } => Some(self.at_us),
+        }
+    }
+
     fn when(&self) -> Result<Try, String> {
         let What::Marker { lasted, .. } = self.what else {
             return Err(format!("entry {} is not a marker", self.number));

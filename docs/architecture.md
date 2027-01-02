@@ -56,6 +56,12 @@ agents add markers, notes, findings and requests to the same list. An agent asks
 `Ask`. The person marks each try against that request, then answers it. Asking with frames asks
 permission to send them, and a yes approves exactly those frames until the investigation ends.
 
+A `Test` says what the right id should have done while something was tried: changed, not changed, or
+nothing while the car was left alone. Taken in order, the tests narrow down the ids. Which are left
+is never saved. `narrow` in the engine works it out from the frames and the entries, for the app and
+`cancraft` alike, so the two cannot disagree and a corrected mark or a later test is enough to change
+the answer.
+
 Each investigation is a folder in `investigations/`, named after the date and title:
 
 | File | Contents |
@@ -91,6 +97,9 @@ starting one, so nothing else needs to know which process it is in.
 Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
 arriving through `cancraft` speaks for an agent, so a command cannot claim to be someone else. An
 agent may read a module but not change it.
+
+Each `cancraft` command joins, does one thing and leaves. One that waits for the person stays joined,
+so the engine can show whether an agent is listening, and when one was last there.
 
 An agent's repeating frames are part of their approvals. The engine compares what should be
 repeating with what it last told the hub after everything it does, so ending an approval, an
