@@ -20,6 +20,7 @@ pub fn icon(place: &Place) -> IconName {
         Place::Traffic => IconName::TextAlignStart,
         Place::Investigations => IconName::ScanSearch,
         Place::Bench => IconName::Gauge,
+        Place::Profiles => IconName::LayoutGrid,
         Place::Docs(_) => IconName::BookOpen,
         Place::Module(_) => module_icon(),
     }
@@ -200,7 +201,8 @@ impl Shell {
         let shell = cx.entity().downgrade();
         let bench = is_bench(self.shared.live.read(cx).state()).then_some(Place::Bench);
         let places = [Place::Car, Place::Traffic, Place::Investigations];
-        let places = places.into_iter().chain(bench).chain([self.docs(cx)]);
+        let places = places.into_iter().chain(bench);
+        let places = places.chain([Place::Profiles, self.docs(cx)]);
         let modules = self.modules_listed(cx).into_iter().map(Place::Module);
         let places: Vec<_> = places
             .chain(modules)
@@ -209,9 +211,11 @@ impl Shell {
                 let name = match &place {
                     Place::Investigations => "Investigations".into(),
                     Place::Docs(_) => "Docs".into(),
-                    Place::Car | Place::Traffic | Place::Bench | Place::Module(_) => {
-                        self.title(&place, cx)
-                    }
+                    Place::Car
+                    | Place::Traffic
+                    | Place::Bench
+                    | Place::Profiles
+                    | Place::Module(_) => self.title(&place, cx),
                 };
                 (place, name)
             })

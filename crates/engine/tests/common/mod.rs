@@ -59,6 +59,8 @@ pub fn project_folder() -> PathBuf {
             fs::copy(file.path(), root.join(folder).join(file.file_name())).unwrap();
         }
     }
+    // Whatever pads are laid out like now, tests start with none.
+    let _ = fs::remove_file(root.join("car/profiles.toml"));
     root
 }
 

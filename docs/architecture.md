@@ -22,7 +22,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 |---|---|---|
 | A module's settings | The module | The app reads them, edits a draft and writes it back. None are saved on the laptop |
 | Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
-| Live traffic, known messages, what buttons can do, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
+| Live traffic, known messages, what buttons can do, profiles for a pad, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | The countdown under way | The engine | Only which request and when it began. What to do now follows from that and the clock, so every window agrees |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
@@ -142,7 +142,12 @@ function and writing to a pad both pass through it, so it is the one place that 
 errs towards needing the check: the DSC mode request, the DTC button and every diagnostic request need
 it, except for those known to be harmless. Something a pad already has can always be read and shown.
 
-Only a person changes what buttons can do.
+A profile in `car/profiles.toml` is a layout for all of a pad's buttons. It is a document made with
+nothing plugged in, and not a copy of a pad. It names functions by their key and holds none of their
+frames, so correcting a function corrects every profile, and a function that a profile uses cannot be
+removed. It does not include what the pad may send, which is chosen on the pad's own page.
+
+Only a person changes what buttons can do, or a profile.
 
 ## Module ids on K-CAN
 

@@ -5,6 +5,7 @@ use cancraft_core::can::{Access, Bus, CanId, TimedFrame};
 use cancraft_core::catalogue::{Actions, Messages, Units};
 use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
 use cancraft_core::module::{Announcement, Definition};
+use cancraft_core::profile::Profiles;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::countdown::Counting;
@@ -32,6 +33,8 @@ pub struct State {
     /// What a button can make the car do. A practice car has its own, like `messages`.
     /// [`Self::button_actions`] adds what it can make our modules do.
     pub actions: Actions,
+    /// Layouts for button pads. A practice car has its own of these too.
+    pub profiles: Profiles,
     pub definitions: Vec<Definition>,
     /// Whether someone at the app can see and answer requests.
     pub attended: bool,

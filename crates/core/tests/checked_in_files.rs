@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use cancraft_core::can::{Bus, CanId};
 use cancraft_core::catalogue::{Actions, Messages, Units};
 use cancraft_core::module::{Definition, is_module_id};
+use cancraft_core::profile::Profiles;
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -57,7 +58,7 @@ fn known_messages_load_and_leave_module_ids_free() {
 }
 
 #[test]
-fn units_and_actions_load() {
+fn units_actions_and_profiles_load() {
     let units = Units::parse(&read("car/units.toml")).unwrap();
     assert!(units.units.iter().all(|unit| !unit.buses.is_empty()));
 
@@ -69,4 +70,9 @@ fn units_and_actions_load() {
     assert!(actions.actions.len() >= 4 && from_modules >= 4);
     // The engine rewrites it like this.
     assert_eq!(read("car/actions.toml"), actions.to_toml().unwrap());
+
+    // Absent until someone makes a profile.
+    if let Ok(text) = fs::read_to_string(repository().join("car/profiles.toml")) {
+        Profiles::parse(&text).unwrap();
+    }
 }

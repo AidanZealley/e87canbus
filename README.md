@@ -48,7 +48,7 @@ macOS asks to allow access to devices on your local network, which is how it see
 
 | Folder | Contents |
 |---|---|
-| `car/` | What is known about the car: messages, control units and button actions |
+| `car/` | What is known about the car: messages, control units and what buttons can do. Also the profiles made for a button pad |
 | `modules/` | One definition file per module type |
 | `crates/core` | Shared data types and both wire protocols |
 | `crates/engine` | The live state behind the app and the `cancraft` command |

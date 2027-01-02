@@ -8,6 +8,7 @@ use cancraft_core::catalogue::{Actions, ActionsError, Messages};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::profile::{ProfileError, Profiles};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -38,6 +39,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
         messages: project.messages.clone(),
         units: project.units.clone(),
         actions: project.actions.clone(),
+        profiles: project.profiles.clone(),
         definitions: project.definitions.clone(),
         attended,
         investigations,
@@ -206,7 +208,32 @@ impl Actor {
                 self.check_evidence(&action.evidence)?;
                 self.edit_actions(|actions| actions.upsert(action))
             }
-            Command::RemoveAction { key } => self.edit_actions(|actions| actions.remove(&key)),
+            Command::RemoveAction { key } => {
+                let using = self.state.borrow().profiles.using(&key).join(", ");
+                if !using.is_empty() {
+                    return Err(CommandError::Failed(format!("still used by {using}")));
+                }
+                self.edit_actions(|actions| actions.remove(&key))
+            }
+            Command::AddProfile { profile } => {
+                let mut wanted = profile.buttons.iter();
+                wanted.try_for_each(|it| self.check_action(&it.action))?;
+                self.edit_profiles(|profiles| profiles.add(profile))
+            }
+            Command::RenameProfile { from, to } => {
+                self.edit_profiles(|profiles| profiles.rename(&from, &to))
+            }
+            Command::SetProfileButton { profile, button } => {
+                self.check_action(&button.action)?;
+                self.edit_profiles(|profiles| profiles.place(&profile, button))
+            }
+            Command::ClearProfileButton { profile, number } => {
+                self.edit_profiles(|profiles| profiles.clear(&profile, number))
+            }
+            Command::RemoveProfile { name } => self.edit_profiles(|profiles| {
+                profiles.remove(&name);
+                Ok(())
+            }),
             Command::UseUsb { on } => {
                 self.modules.use_usb(on);
                 self.change(|state| {
@@ -400,6 +427,13 @@ impl Actor {
             }
             Command::SaveAction { .. } | Command::RemoveAction { .. } => {
                 return refuse("only a person can change what buttons can do, in the app".into());
+            }
+            Command::AddProfile { .. }
+            | Command::RenameProfile { .. }
+            | Command::SetProfileButton { .. }
+            | Command::ClearProfileButton { .. }
+            | Command::RemoveProfile { .. } => {
+                return refuse("only a person can change a profile, in the app".into());
             }
             Command::UseUsb { .. } => {
                 return refuse("only a person can use USB boards, in the app".into());
@@ -840,6 +874,30 @@ impl Actor {
         Ok(true)
     }
 
+    /// Saves first, and apart from a practice car's. A profile only names functions that are already
+    /// known, so it says nothing about whatever investigation is open.
+    fn edit_profiles(
+        &mut self,
+        edit: impl FnOnce(&mut Profiles) -> Result<(), ProfileError>,
+    ) -> Result<Done, CommandError> {
+        let mut profiles = self.state.borrow().profiles.clone();
+        edit(&mut profiles).map_err(|error| CommandError::Failed(error.to_string()))?;
+        if !self.state.borrow().is_practice() {
+            self.project
+                .save_profiles(profiles.clone())
+                .map_err(|error| CommandError::Failed(error.to_string()))?;
+        }
+        self.change(|state| state.profiles = profiles);
+        Ok(Done::Done)
+    }
+
+    fn check_action(&self, key: &str) -> Result<(), CommandError> {
+        let state = self.state.borrow();
+        let known = state.button_actions().any(|it| it.key == key);
+        let missing = || CommandError::Failed(format!("there is no function {key:?}"));
+        known.then_some(()).ok_or_else(missing)
+    }
+
     /// A recording of a practice car says nothing about the real one, whichever is connected now.
     fn check_evidence(&self, evidence: &[String]) -> Result<(), CommandError> {
         let state = self.state.borrow();
@@ -886,7 +944,8 @@ impl Actor {
                 }
                 self.change(|state| {
                     if practice {
-                        (state.messages, state.units, state.actions) = Default::default();
+                        (state.messages, state.units) = Default::default();
+                        (state.actions, state.profiles) = Default::default();
                     }
                     if let Connection::Connecting { address, .. } = &state.connection {
                         state.connection = Connection::Connected {
@@ -982,6 +1041,7 @@ impl Actor {
             state.messages = self.project.messages.clone();
             state.units = self.project.units.clone();
             state.actions = self.project.actions.clone();
+            state.profiles = self.project.profiles.clone();
         });
     }
 

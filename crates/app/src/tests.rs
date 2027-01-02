@@ -5,6 +5,7 @@ mod curve;
 mod investigations;
 mod module;
 mod practice;
+mod profiles;
 mod usb;
 mod windows;
 
@@ -44,6 +45,8 @@ fn project_folder() -> TempDir {
             fs::copy(file.path(), copy.path().join(folder).join(file.file_name())).unwrap();
         }
     }
+    // Whatever pads are laid out like now, tests start with none.
+    let _ = fs::remove_file(copy.path().join("car/profiles.toml"));
     save_a_recording(&copy.path().join("investigations/drive"));
     fs::create_dir(copy.path().join("docs")).unwrap();
     fs::write(

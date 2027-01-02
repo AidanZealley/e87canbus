@@ -38,6 +38,7 @@ use crate::marking::HeldBy;
 use crate::module::{ChooseAccess, ModulePage};
 use crate::practice::practice_button;
 use crate::preferences::Preferences;
+use crate::profiles::ProfilesPage;
 use crate::search::{Chosen, Search, Target};
 use crate::shortcut;
 use crate::traffic::Traffic;
@@ -54,6 +55,7 @@ actions!(
         ShowInvestigations,
         ShowDocs,
         ShowBench,
+        ShowProfiles,
         Mark,
         Back,
         Forward,
@@ -74,6 +76,7 @@ pub fn bind_keys(cx: &mut App) {
         shortcut("secondary-3", ShowInvestigations, None, cx),
         shortcut("secondary-4", ShowDocs, None, cx),
         shortcut("secondary-5", ShowBench, None, cx),
+        shortcut("secondary-6", ShowProfiles, None, cx),
         // Not while typing, where m is a letter.
         shortcut(MARK_KEY, Mark, Some("!Input"), cx),
         shortcut("secondary-[", Back, None, cx),
@@ -105,6 +108,7 @@ pub struct Shell {
     investigations: Entity<Investigations>,
     docs: Entity<Docs>,
     bench_page: Entity<BenchPage>,
+    profiles: Entity<ProfilesPage>,
     /// Those that have been opened, because someone may be part way through a change.
     modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
     search: Entity<Search>,
@@ -134,6 +138,7 @@ impl Shell {
         let docs = cx.new(|cx| Docs::new(project.clone(), cx));
         let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
         let bench_page = cx.new(|cx| BenchPage::new(live.clone(), bench.clone(), window, cx));
+        let profiles = cx.new(|cx| ProfilesPage::new(live.clone(), cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -222,6 +227,7 @@ impl Shell {
             investigations,
             docs,
             bench_page,
+            profiles,
             modules: BTreeMap::new(),
             search,
             focus,
@@ -245,6 +251,7 @@ impl Shell {
             Target::Doc { page, .. } => Place::Docs(Some(page.clone())),
             Target::Message(_) => Place::Traffic,
             Target::Part(_) => Place::Car,
+            Target::Profile(_) => Place::Profiles,
             Target::Place(place) => place.clone(),
         };
         let open = if chosen.new_tab {
@@ -261,6 +268,9 @@ impl Shell {
                 .traffic
                 .update(cx, |traffic, cx| traffic.show_id(*key, cx)),
             Target::Part(part) => self.car.update(cx, |car, cx| car.select(part.clone(), cx)),
+            Target::Profile(name) => self
+                .profiles
+                .update(cx, |profiles, cx| profiles.show(name.clone(), cx)),
             Target::Place(_) => {}
         }
     }
@@ -321,6 +331,7 @@ impl Shell {
         match self.tabs.place() {
             Place::Traffic if connected => window.focus(&self.traffic.focus_handle(cx), cx),
             Place::Docs(_) => window.focus(&self.docs.focus_handle(cx), cx),
+            Place::Profiles => window.focus(&self.profiles.focus_handle(cx), cx),
             Place::Module(address) => {
                 let page = self.module_page(address, cx);
                 let focus = page.map_or(self.focus.clone(), |page| page.focus_handle(cx));
@@ -341,6 +352,7 @@ impl Shell {
                 None => "Investigations".into(),
             },
             Place::Bench => "Bench".into(),
+            Place::Profiles => "Profiles".into(),
             Place::Docs(page) => {
                 let title = self.docs.read(cx).title(page.as_deref());
                 title.unwrap_or("Docs").to_owned().into()
@@ -435,7 +447,7 @@ impl Shell {
                 let summary = page.and_then(|page| page.read(cx).summary(cx));
                 summary.map(SharedString::from)
             }
-            Place::Car | Place::Bench | Place::Docs(_) => None,
+            Place::Car | Place::Bench | Place::Profiles | Place::Docs(_) => None,
         };
         let page = match place {
             Place::Module(address) => self.module_page(address, cx).cloned(),
@@ -572,6 +584,7 @@ impl Shell {
             // Every page is made before its tab is shown.
             (Place::Module(_), Connection::Connected { .. }) => div().into_any_element(),
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
+            (Place::Profiles, _) => self.profiles.clone().into_any_element(),
             (Place::Investigations, _) => self.investigations.clone().into_any_element(),
             (Place::Bench, Connection::Connected { .. }) => {
                 self.bench_page.clone().into_any_element()
@@ -730,6 +743,9 @@ impl Render for Shell {
                 if is_bench(this.shared.live.read(cx).state()) {
                     this.go(Place::Bench, window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &ShowProfiles, window, cx| {
+                this.go(Place::Profiles, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Back, window, cx| {
                 this.change_tabs(Tabs::go_back, window, cx);

@@ -10,3 +10,4 @@ pub mod catalogue;
 pub mod hub;
 pub mod module;
 pub mod pretend;
+pub mod profile;

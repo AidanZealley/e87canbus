@@ -54,7 +54,6 @@ const CONTEXT: &str = "ModulePage";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([shortcut("secondary-s", Save, Some(CONTEXT), cx)]);
-    buttons::bind_keys(cx);
     curve::bind_keys(cx);
 }
 
@@ -76,8 +75,8 @@ pub struct ModulePage {
     numbers: BTreeMap<u16, NumberField>,
     tries: Tries,
     first_read: FirstRead,
-    /// The button being looked at, by its setting id.
-    chosen: Option<u16>,
+    /// The button being looked at, from 1.
+    chosen: u16,
     /// The pad is one stop for the Tab key, and the arrows go round it.
     pad: FocusHandle,
     project: PathBuf,
@@ -223,7 +222,7 @@ impl ModulePage {
             numbers: BTreeMap::new(),
             tries: Tries::Known { unsaved: false },
             first_read: FirstRead::NotYet,
-            chosen: None,
+            chosen: 1,
             pad: cx.focus_handle().tab_stop(true),
             project,
             firmware: None,
