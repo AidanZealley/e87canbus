@@ -20,6 +20,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 cancraft-hub.workspace = true
+tokio = { workspace = true, features = ["process"] }
 
 [[bin]]
 name = "cancraft"
