@@ -11,23 +11,11 @@ together on a Pi with the earlier software in September 2026.
 | F-CAN | HAT+ channel 1 | `spi1.2` | GPIO 13 | 16 MHz |
 
 The HAT+ sits on the Pi and the RS485 CAN HAT on top. Leave the HAT+ in its factory SPI1 setting and
-put its logic jumper at 3.3 V. In `/boot/firmware/config.txt`:
+put its logic jumper at 3.3 V.
 
-```ini
-dtparam=spi=on
-dtoverlay=spi1-3cs
-dtoverlay=mcp2515-can0,oscillator=12000000,interrupt=25,spimaxfrequency=2000000
-dtoverlay=mcp2515,spi1-1,oscillator=16000000,interrupt=22,speed=10000000
-dtoverlay=mcp2515,spi1-2,oscillator=16000000,interrupt=13,speed=10000000
-```
-
-Linux numbers CAN interfaces unpredictably, so udev names them by SPI connection:
-
-```text
-SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi0.0", NAME="kcan"
-SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi1.1", NAME="ptcan"
-SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi1.2", NAME="fcan"
-```
+[hub-setup.md](../hub-setup.md) explains how to install the software. The settings that describe this
+wiring are in `crates/hub/pi`: `config.txt` tells the Pi about the boards, and `can.rules`
+names each CAN interface by its SPI connection, because Linux numbers them unpredictably.
 
 ## Before connecting it to the car
 

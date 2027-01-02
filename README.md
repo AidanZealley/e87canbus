@@ -26,6 +26,8 @@ without a screen, leave `cargo run -p e87-cli -- serve` running instead of the a
 
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
 
+[Setting up a hub](docs/hub-setup.md) turns a Raspberry Pi into the real one.
+
 To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/E87.app`, and `--install`
 also copies it to Applications. The first time, the app may ask for this folder, and macOS asks to
 allow access to devices on your local network, which is how it sees the hub.

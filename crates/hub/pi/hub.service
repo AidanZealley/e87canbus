@@ -1,0 +1,27 @@
+[Unit]
+Description=Shares the car's CAN buses with a laptop
+# Keep trying, however often it fails.
+StartLimitIntervalSec=0
+
+[Service]
+# A hub that was killed leaves its links up, perhaps able to send. So they are taken down whenever
+# it stops, for any reason, and before it starts. "-" allows for a board that is not there.
+ExecStartPre=-/usr/sbin/ip link set kcan down
+ExecStartPre=-/usr/sbin/ip link set ptcan down
+ExecStartPre=-/usr/sbin/ip link set fcan down
+ExecStopPost=-/usr/sbin/ip link set kcan down
+ExecStopPost=-/usr/sbin/ip link set ptcan down
+ExecStopPost=-/usr/sbin/ip link set fcan down
+# Without this the hub does not start. "+" runs it as root.
+ExecStartPre=+/usr/sbin/nft --file /etc/@hub@.nft
+ExecStart=/usr/local/bin/@hub@ --config /etc/@hub@.toml
+Restart=always
+RestartSec=1
+# A user that exists only while it runs, named after the service.
+DynamicUser=yes
+# For CAN links, and nothing else.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target
