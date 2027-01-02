@@ -122,6 +122,8 @@ Settings, readings and faults use four UDS services: read, write, start routine 
 - Over USB the same messages travel as text lines beside the debug log. See
   `crates/core/src/module/usb.rs`. One module on a desk needs no hub and no CAN bus.
 - Firmware is flashed over USB only. K-CAN would take several minutes.
+- A built file says which module it is for and its version, from the same constant the module
+  announces. The engine reads that from the file, and installs nothing that names another module.
 - Every ESP32 board looks the same over USB, so a board is asked what it is. One that does not answer
   is shown as silent, which may mean blank.
 
@@ -131,7 +133,8 @@ A hub at `listen` does not.
 ## Adding a module
 
 1. Add `modules/<name>.toml` with a new `type` and `node`.
-2. Write its firmware in `firmware/<name>/`, using the shared library.
+2. Write its firmware in `firmware/<name>/`, using the shared library. Its `main.cpp` holds its
+   version and defines `esp_app_desc` from it, or the engine will not install it.
 
 The app shows its settings, readings, faults and version with no app changes, and the button pad can
 target its actions. A custom screen is worth building only when the standard one is awkward, as it is

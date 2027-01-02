@@ -16,7 +16,7 @@ mod socket;
 mod state;
 
 pub use clock::now_us;
-pub use modules::{LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
+pub use modules::{Build, Firmware, LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
 pub use recording::SavedSession;
 pub use session::{

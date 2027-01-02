@@ -4,13 +4,12 @@
 //! chose, which files have been built, and how the last attempt ended.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use e87_core::module::Definition;
 use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Module, ModuleRequest, ModuleStatus, State};
+use e87_engine::{Build, Firmware, Module, ModuleRequest, ModuleStatus, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -38,32 +37,11 @@ pub enum Install {
     },
 }
 
-/// When the firmware for each definition was built, for those that have been.
-pub type Builds = BTreeMap<String, SystemTime>;
-
-/// Where PlatformIO puts what it builds, and what the engine needs from there to install it.
-const BUILDS: &str = "firmware/.pio/build";
-const PARTS: [&str; 3] = ["bootloader.bin", "partitions.bin", "firmware.bin"];
+/// The firmware that is ready to install, by definition key.
+pub type Builds = BTreeMap<String, Build>;
 
 /// Someone may be building it in a terminal while this is on screen.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
-
-fn built(project: &Path, module: &str) -> Option<SystemTime> {
-    let times = PARTS.map(|part| {
-        let file = project.join(BUILDS).join(module).join(part);
-        fs::metadata(file).and_then(|it| it.modified()).ok()
-    });
-    let [_, _, firmware] = times
-        .into_iter()
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()?;
-    Some(firmware)
-}
-
-fn build_command(module: &str) -> String {
-    format!("pio run -d firmware -e {module}")
-}
 
 /// Looks for built firmware for as long as the page of a USB board is on screen.
 pub struct Looking {
@@ -80,11 +58,11 @@ impl Looking {
                 }) else {
                     return;
                 };
-                let project = project.clone();
+                let firmware = Firmware::in_project(&project);
                 let found = cx.background_spawn(async move {
                     let found = keys.into_iter();
                     found
-                        .filter_map(|key| Some((key.clone(), built(&project, &key)?)))
+                        .filter_map(|key| Some((key.clone(), firmware.built(&key)?)))
                         .collect::<Builds>()
                 });
                 let found = found.await;
@@ -164,19 +142,15 @@ impl ModulePage {
                 })
             });
         let on_board = on_board(&state, module);
-        let next =
-            chosen.map(|it| match self.builds.get(&it.key) {
-                Some(built) => {
-                    let (page, key) = (cx.entity().downgrade(), it.key.clone());
-                    v_flex()
+        let next = chosen.map(|it| match self.builds.get(&it.key) {
+            Some(build) => {
+                let (page, key) = (cx.entity().downgrade(), it.key.clone());
+                v_flex()
                     .gap_2()
                     .child(
                         fact("To install", palette)
-                            .child(div().min_w_0().child(format!("Built {}", age(*built)))),
+                            .child(div().min_w_0().child(to_install(it, build))),
                     )
-                    .child(div().text_color(palette.quiet).child(
-                        "The built file does not say its version. The board will, once it runs it.",
-                    ))
                     .child(
                         h_flex().child(
                             button("install")
@@ -189,37 +163,37 @@ impl ModulePage {
                         ),
                     )
                     .into_any_element()
-                }
-                None => {
-                    let command = build_command(&it.key);
-                    let copied = command.clone();
-                    v_flex()
-                        .id("not-built")
-                        .test_support()
-                        .gap_2()
-                        .child(div().child(
-                            "This has not been built yet. Run this in the e87canbus folder:",
-                        ))
-                        .child(
-                            mono(cx)
-                                .px_2()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(palette.selected)
-                                .child(command),
-                        )
-                        .child(
-                            h_flex().child(button("copy-build").label("Copy command").on_click(
-                                move |_, window, cx| {
-                                    let text = copied.clone();
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                                    window.push_notification("Copied", cx);
-                                },
-                            )),
-                        )
-                        .into_any_element()
-                }
-            });
+            }
+            None => {
+                let command = Firmware::build_command(&it.key);
+                let copied = command.clone();
+                v_flex()
+                    .id("not-built")
+                    .test_support()
+                    .gap_2()
+                    .child(div().child(
+                        "There is no firmware for this yet. Run this in the e87canbus folder:",
+                    ))
+                    .child(
+                        mono(cx)
+                            .px_2()
+                            .py_1p5()
+                            .rounded_md()
+                            .bg(palette.selected)
+                            .child(command),
+                    )
+                    .child(
+                        h_flex().child(button("copy-build").label("Copy command").on_click(
+                            move |_, window, cx| {
+                                let text = copied.clone();
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                window.push_notification("Copied", cx);
+                            },
+                        )),
+                    )
+                    .into_any_element()
+            }
+        });
         panel
             .children(outcome)
             .child(fact("On board", palette).child(div().min_w_0().child(on_board)))
@@ -244,13 +218,13 @@ impl ModulePage {
             return None;
         }
         let next = state.definitions.iter().find(|it| it.key == key)?;
-        let built = age(*self.builds.get(key)?);
+        let build = self.builds.get(key)?;
         Some(Question {
             name: next.name.clone(),
             facts: [
                 ("Port", port.clone()),
                 ("On board", on_board(state, module)),
-                ("To install", format!("{}, built {built}", next.name)),
+                ("To install", to_install(next, build)),
             ],
             warnings: warnings(state, module, next),
         })
@@ -325,6 +299,11 @@ fn on_board(state: &State, module: &Module) -> String {
         (ModuleStatus::Silent, _) => "Nothing that answers".into(),
         _ => "Not known yet".into(),
     }
+}
+
+/// What the built file says it is, such as `Steering 0.1.0, built 5 min ago`.
+fn to_install(next: &Definition, build: &Build) -> String {
+    format!("{} {}, built {}", next.name, build.version, age(build.at))
 }
 
 /// What someone should think twice about.
@@ -423,22 +402,7 @@ fn age(at: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use tempfile::TempDir;
-
     use super::*;
-
-    #[test]
-    fn firmware_is_built_once_every_part_of_it_is_there() {
-        let project = TempDir::new().unwrap();
-        let folder = project.path().join(BUILDS).join("steering");
-        fs::create_dir_all(&folder).unwrap();
-        for part in PARTS {
-            assert_eq!(built(project.path(), "steering"), None);
-            fs::write(folder.join(part), "").unwrap();
-        }
-        assert!(built(project.path(), "steering").is_some());
-        assert_eq!(built(project.path(), "button-pad"), None);
-    }
 
     #[test]
     fn ages_are_rough() {

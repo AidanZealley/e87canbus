@@ -1,10 +1,12 @@
 //! Writing firmware to a board over USB.
 
 use std::borrow::Cow;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use e87_core::module::Version;
 use e87_core::module::usb::BAUD;
 use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation};
 use espflash::flasher::Flasher;
@@ -23,33 +25,91 @@ const FLASH_BAUD: u32 = 460_800;
 const PARTS: [(&str, u32); 3] = [
     ("bootloader.bin", 0x1000),
     ("partitions.bin", 0x8000),
-    ("firmware.bin", 0x10000),
+    (PROGRAM, 0x10000),
 ];
+/// The only part that differs between modules, and so the one that says what it is.
+const PROGRAM: &str = "firmware.bin";
 
 /// Where built firmware is found: one folder per definition key.
 #[derive(Debug, Clone)]
 pub struct Firmware(PathBuf);
+
+/// Firmware that is ready to install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Build {
+    pub at: SystemTime,
+    /// What a board will announce once it runs this.
+    pub version: Version,
+}
 
 impl Firmware {
     pub fn in_project(root: &Path) -> Self {
         Self(root.join("firmware/.pio/build"))
     }
 
+    /// What someone types in the project's folder to build it.
+    pub fn build_command(module: &str) -> String {
+        format!("pio run -d firmware -e {module}")
+    }
+
+    /// None until every part is there and the program says it is for this module.
+    pub fn built(&self, module: &str) -> Option<Build> {
+        let folder = self.0.join(module);
+        if !PARTS.iter().all(|(file, _)| folder.join(file).is_file()) {
+            return None;
+        }
+        let program = File::open(folder.join(PROGRAM)).ok()?;
+        let at = program.metadata().and_then(|it| it.modified()).ok()?;
+        let version = version(program, module).ok()?;
+        Some(Build { at, version })
+    }
+
     fn load(&self, module: &str) -> Result<Vec<Segment<'static>>, String> {
         let read = |(file, addr): (&str, u32)| {
             let path = self.0.join(module).join(file);
-            let mut data = fs::read(&path).map_err(|error| {
-                format!(
-                    "{}: {error}. Build it first: pio run -d firmware -e {module}",
-                    path.display()
-                )
-            })?;
+            let explain = |error: String| {
+                let command = Self::build_command(module);
+                format!("{}: {error}. Build it first: {command}", path.display())
+            };
+            let mut data = fs::read(&path).map_err(|error| explain(error.to_string()))?;
+            if file == PROGRAM {
+                version(data.as_slice(), module).map_err(explain)?;
+            }
             // Flash is written in whole words.
             data.resize(data.len().next_multiple_of(4), 0xFF);
             let data = Cow::Owned(data);
             Ok(Segment { addr, data })
         };
         PARTS.into_iter().map(read).collect()
+    }
+}
+
+/// The version of a built program, if it is for this module.
+///
+/// ESP-IDF puts a description of the program at the same place in every one. Ours is filled in by
+/// `describe` in `firmware/lib/module/src/esp_board.h`, from the version the module announces.
+fn version(mut program: impl Read, module: &str) -> Result<Version, String> {
+    // The file's header and the first segment's, then `esp_app_desc_t` as far as the name.
+    let mut start = [0; 32 + 80];
+    program
+        .read_exact(&mut start)
+        .map_err(|error| error.to_string())?;
+    let description = &start[32..];
+    if description[..4] != 0xABCD_5432_u32.to_le_bytes() {
+        return Err("it does not say what it is".into());
+    }
+    let text = |field: &[u8]| {
+        let text = field.split(|byte| *byte == 0).next().unwrap_or_default();
+        String::from_utf8_lossy(text).into_owned()
+    };
+    let (version, name) = (text(&description[16..48]), text(&description[48..80]));
+    if name != module {
+        return Err(format!("it is {name:?}, not {module:?}"));
+    }
+    let parts = version.split('.').map(|part| part.parse().ok());
+    match parts.collect::<Option<Vec<u8>>>().as_deref() {
+        Some(&[major, minor, patch]) => Ok(Version(major, minor, patch)),
+        _ => Err(format!("its version is {version:?}")),
     }
 }
 
@@ -156,5 +216,53 @@ impl ProgressCallbacks for Progress<'_> {
         self.written += self.sizes[self.part];
         self.part += 1;
         self.report(0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// The start of a real build, without what does not matter here.
+    fn program(version: &str, name: &str) -> Vec<u8> {
+        let mut file = vec![0; 32 + 256];
+        file[0] = 0xE9;
+        file[32..36].copy_from_slice(&[0x32, 0x54, 0xCD, 0xAB]);
+        file[48..48 + version.len()].copy_from_slice(version.as_bytes());
+        file[80..80 + name.len()].copy_from_slice(name.as_bytes());
+        file
+    }
+
+    #[test]
+    fn a_build_is_known_by_what_the_program_says() {
+        let project = TempDir::new().unwrap();
+        let firmware = Firmware::in_project(project.path());
+        let folder = project.path().join("firmware/.pio/build/steering");
+        fs::create_dir_all(&folder).unwrap();
+        for (file, _) in PARTS {
+            assert_eq!(firmware.built("steering"), None);
+            assert!(firmware.load("steering").is_err());
+            fs::write(folder.join(file), program("0.3.12", "steering")).unwrap();
+        }
+        let built = firmware.built("steering").unwrap();
+        assert_eq!(built.version, Version(0, 3, 12));
+        assert_eq!(firmware.load("steering").unwrap().len(), 3);
+        assert_eq!(firmware.built("button-pad"), None);
+
+        let of_arduino = program("1088015", "arduino-lib-builder");
+        for wrong in [
+            program("0.3.12", "button-pad"),
+            program("0.3", "steering"),
+            program("0.3.256", "steering"),
+            of_arduino,
+            vec![0; 400],
+            vec![],
+        ] {
+            fs::write(folder.join(PROGRAM), wrong).unwrap();
+            assert_eq!(firmware.built("steering"), None);
+            assert!(firmware.load("steering").is_err());
+        }
     }
 }

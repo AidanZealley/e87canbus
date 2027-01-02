@@ -22,4 +22,5 @@ toml.workspace = true
 
 [dev-dependencies]
 e87-hub.workspace = true
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }

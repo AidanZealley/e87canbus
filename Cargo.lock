@@ -1772,6 +1772,7 @@ dependencies = [
  "jiff 0.2.46",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.31",
  "tokio",
  "tokio-serial",
