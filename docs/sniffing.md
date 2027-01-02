@@ -8,8 +8,8 @@ highlights and known messages.
 
 1. Plug the hub into the laptop and open the app. Wait for it to name the hub.
 2. On the Investigations page, name what you want to find and press **Start**. Everything is recorded
-   from then on. Press **Copy agent prompt** and paste it into an agent started in the project folder.
-   It tells the agent what you want to find and to read this page.
+   from then on. Press **Copy prompt** and paste it into an agent started in the project folder. It
+   tells the agent what you want to find and to read this page.
 3. Keep the car's state steady. Ignition on with the engine off is best, because fewer values move.
 
 Listening is electrically silent, so the hub cannot affect the car until you allow sending.
@@ -26,6 +26,28 @@ makes a test of that.
 
 If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same. `cargo install
 --path crates/cli` installs it.
+
+## What the page shows
+
+Every line is an ID, and they all start on the left. Each test is an upright, named at the top, and
+the IDs that did something else there fall away. The lines that reach the right are still possible.
+
+| Name | What it means |
+|---|---|
+| **Quiet time** | Nothing was touched. Whatever changed does so by itself, and that part of it is ignored |
+| **Try** | You did the thing, so the right ID changed |
+| **Decoy** | You did something else, so the right ID did not change |
+
+Click a test to see what each ID did at the time, with your marks shaded. Click a line or a row to
+follow one ID from the start and read why it is still possible or not. None of this changes the
+investigation, so look around as much as you like.
+
+**New test** asks for quiet time, tries or a decoy without an agent, so you can do a whole search by
+yourself.
+
+On the right is everything between you and the agent. The dot is green while it is listening, which
+means it will notice what you do or write straight away. If it says no agent is there, copy the
+prompt again.
 
 ## For the person
 

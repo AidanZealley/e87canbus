@@ -1,8 +1,8 @@
 //! What investigations say, as text.
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
-use cancraft_engine::narrow::Expects;
-use cancraft_engine::{Author, Entry, InvestigationInfo, Lasted, Playing, State, What};
+use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Out, Step, Why};
+use cancraft_engine::{Agent, Author, Entry, InvestigationInfo, Lasted, Playing, State, What};
 
 use crate::known::{Key, known};
 use crate::live;
@@ -27,6 +27,123 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
          without me coming back to this chat.",
         investigation.title
     )
+}
+
+/// What each step is called. Tries are numbered on from one test to the next, so that no two share
+/// a name.
+pub fn steps(steps: &[Step]) -> Vec<String> {
+    let all = |expects| steps.iter().filter(|it| it.expects == expects).count();
+    let (quiet, wrong) = (all(Expects::Quiet), all(Expects::NoChange));
+    let mut counts = [0; 3];
+    let names = steps.iter().map(|step| {
+        let (kind, name, only) = match step.expects {
+            Expects::Quiet => (0, "Quiet time", quiet == 1),
+            Expects::Change => (1, "Try", false),
+            Expects::NoChange => (2, "Decoy", wrong == 1),
+        };
+        counts[kind] += 1;
+        match only {
+            true => name.into(),
+            false => format!("{name} {}", counts[kind]),
+        }
+    });
+    names.collect()
+}
+
+/// What a step is for, unless whoever asked for it said so.
+pub fn purpose(expects: Expects) -> &'static str {
+    match expects {
+        Expects::Quiet => {
+            "Nothing was touched, so whatever changed here does so by itself and is ignored."
+        }
+        Expects::Change => "The right ID changes every time. One that missed a try is out.",
+        Expects::NoChange => {
+            "This was something else, so the right ID stays still. One that changed is out."
+        }
+    }
+}
+
+/// How many a step ruled out, and why. Quiet time only shows which are always changing.
+pub fn ruled_out(narrowing: &Narrowing, step: usize) -> (usize, &'static str) {
+    if narrowing.steps[step].expects == Expects::Quiet {
+        let restless = narrowing.ids.iter().filter(|id| id.restless);
+        return (restless.count(), "always changing");
+    }
+    let outs = narrowing.ids.iter().filter_map(|id| id.out);
+    let whys: Vec<Why> = outs
+        .filter(|out| out.step == step)
+        .map(|out| out.why)
+        .collect();
+    // Everything ruled out by one step failed in much the same way.
+    (
+        whys.len(),
+        whys.first().map_or("ruled out", |why| failing(*why)),
+    )
+}
+
+pub fn failing(why: Why) -> &'static str {
+    match why {
+        Why::Still | Why::Usual => "did not react",
+        Why::Missed => "missed this one",
+        Why::Also => "changed too",
+    }
+}
+
+/// What became of one id, as a sentence. `names` are of the steps.
+pub fn story(id: &Narrowed, names: &[String]) -> String {
+    let ignored = if id.restless {
+        " Part of it is always changing, and that part is ignored."
+    } else {
+        ""
+    };
+    let Some(Out { step, why }) = id.out else {
+        return match names {
+            [] => format!("Nothing has been tested yet.{ignored}"),
+            _ => format!("Still possible. It has done what every test expected.{ignored}"),
+        };
+    };
+    let name = names[step].to_lowercase();
+    match why {
+        Why::Still => format!("Ruled out by {name}. It did not change."),
+        Why::Usual => format!("Ruled out by {name}. It changed, but only as it always does."),
+        Why::Missed => format!("Ruled out by {name}. It changed before, but not this time."),
+        Why::Also => format!("Ruled out by {name}. It changed for that too."),
+    }
+}
+
+/// Whether an agent is there, and whether that is good news.
+pub fn agent(agent: Agent, now_us: u64) -> (Presence, String) {
+    /// A command that does one thing is over sooner than this.
+    const WAITING_US: u64 = 1_000_000;
+    /// How long one may think before it is worth saying.
+    const THINKING_US: u64 = 120_000_000;
+    let since = |at_us: u64| now_us.saturating_sub(at_us);
+    match agent {
+        Agent::NeverSeen => (Presence::Absent, "No agent has joined yet".into()),
+        Agent::Here { since_us } if since(since_us) > WAITING_US => {
+            (Presence::Listening, "The agent is listening".into())
+        }
+        Agent::Here { .. } => (Presence::Working, "The agent is working".into()),
+        Agent::Gone { since_us } if since(since_us) < THINKING_US => {
+            (Presence::Working, "The agent is working".into())
+        }
+        Agent::Gone { since_us } => {
+            let minutes = since(since_us) / 60_000_000;
+            (
+                Presence::Absent,
+                format!("The agent was last here {minutes} min ago"),
+            )
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// It will notice whatever happens next.
+    Listening,
+    /// It will notice once it has finished what it is doing.
+    Working,
+    Absent,
 }
 
 /// The ids written in some text as `kcan:0x316`.
@@ -152,7 +269,8 @@ pub fn minutes(us: u64) -> String {
 /// One entry in the investigation's log: what kind of thing happened, and what was said.
 pub fn entry(entry: &Entry) -> (String, String) {
     match &entry.what {
-        What::Note { text } => ("Note".into(), text.clone()),
+        // Its author is beside it, and that it was said is plain.
+        What::Note { text } => (String::new(), text.clone()),
         What::Finding { text, .. } => ("Finding".into(), text.clone()),
         What::Marker { label, ask, lasted } => {
             let lasted = match lasted {
@@ -263,6 +381,38 @@ mod tests {
         assert!(one.contains("on K-CAN only. PT-CAN is left out"), "{one}");
         let both = said(&[Bus::Kcan, Bus::Ptcan], &[]);
         assert!(both.contains("on K-CAN and PT-CAN only. Nothing"), "{both}");
+    }
+
+    #[test]
+    fn no_two_steps_share_a_name() {
+        let step = |expects| Step {
+            test: 1,
+            expects,
+            number: 1,
+            marker: None,
+            when: None,
+            left: 0,
+        };
+        let (quiet, change, wrong) = (Expects::Quiet, Expects::Change, Expects::NoChange);
+        let names = |all: &[Expects]| steps(&all.iter().copied().map(step).collect::<Vec<_>>());
+        assert_eq!(
+            names(&[quiet, change, change, wrong, change]),
+            ["Quiet time", "Try 1", "Try 2", "Decoy", "Try 3"]
+        );
+        assert_eq!(names(&[wrong, wrong]), ["Decoy 1", "Decoy 2"]);
+    }
+
+    #[test]
+    fn an_agent_is_listening_only_while_it_waits() {
+        let second = 1_000_000;
+        let said = |it, now| agent(it, now * second).0;
+        let here = Agent::Here { since_us: second };
+        let gone = Agent::Gone { since_us: second };
+        assert_eq!(said(Agent::NeverSeen, 9), Presence::Absent);
+        assert_eq!(said(here, 1), Presence::Working);
+        assert_eq!(said(here, 9), Presence::Listening);
+        assert_eq!(said(gone, 60), Presence::Working);
+        assert_eq!(said(gone, 200), Presence::Absent);
     }
 
     #[test]
