@@ -82,6 +82,12 @@ pub struct Step {
     pub left: usize,
 }
 
+impl Narrowing {
+    pub fn id(&self, key: (Bus, CanId)) -> Option<&Narrowed> {
+        self.ids.iter().find(|id| id.key() == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Narrowed {
     pub bus: Bus,
@@ -98,6 +104,12 @@ pub struct Narrowed {
     /// It changed in every try, but only as it always does.
     #[serde(skip)]
     pub(crate) usual_every_time: bool,
+}
+
+impl Narrowed {
+    pub fn key(&self) -> (Bus, CanId) {
+        (self.bus, self.id)
+    }
 }
 
 /// When and why an id was ruled out.

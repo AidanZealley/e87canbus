@@ -80,7 +80,7 @@ pub fn compare(
     let (mut changes, mut usual) = (Vec::new(), Vec::new());
     for id in judged.ids {
         if id.usual_every_time {
-            usual.push((id.bus, id.id));
+            usual.push(id.key());
         } else if id.out.is_none() {
             changes.extend(id.change);
         }

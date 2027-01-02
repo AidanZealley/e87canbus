@@ -69,6 +69,11 @@ unplug its USB cable once it has another supply on `VIN`.
    pad's page.
 2. Point button 1 at a steering curve and press it. `0x732` should appear in Traffic.
 
+To give every button something at once, open **Profiles** and choose **New profile…**. Choose a button
+in the drawing, then what it does in the list beside it. When the pad is reached, **Put on pad** saves
+the whole layout in it. This works over USB and through the hub, and a profile can be made with
+nothing plugged in.
+
 To try a button that commands the car, such as DSC off, choose **Command the car** for the pad and for K-CAN. Do
 that only on a bench. DSC off first checks that stability control is not busy, so on a bench
 something has to be the car: press **Start** on the **Fake car** page. Without it, the button does

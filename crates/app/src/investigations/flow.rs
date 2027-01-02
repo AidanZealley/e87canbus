@@ -362,7 +362,7 @@ fn draw(
             }
         }
     }
-    if let Some((_, line)) = ids().find(|(id, _)| Some((id.bus, id.id)) == followed) {
+    if let Some((_, line)) = ids().find(|(id, _)| Some(id.key()) == followed) {
         let mut path = PathBuilder::stroke(px(2.));
         let end = layout.trace(line, &mut path, origin);
         layout.fall(line, &mut path, origin, end);
@@ -412,7 +412,7 @@ fn around(narrowing: Rc<Narrowing>, labels: Labels, pointed: OnPointed) -> impl 
             }
             for (key, label) in labels.left {
                 let mut ids = narrowing.ids.iter().zip(&layout.lines);
-                let line = ids.find(|(id, _)| (id.bus, id.id) == key);
+                let line = ids.find(|(id, _)| id.key() == key);
                 if let Some(level) = line.and_then(|(_, line)| line.levels.last()) {
                     place(label, layout.end() + 4., level - 17., RIGHT - 12., 34.);
                 }
@@ -436,7 +436,7 @@ fn around(narrowing: Rc<Narrowing>, labels: Labels, pointed: OnPointed) -> impl 
                     );
                     let inside = y > TOP - NEAR && y < layout.floor();
                     let id = &narrowing.ids[layout.nearest(x, y).filter(|_| inside)?];
-                    Some((id.bus, id.id))
+                    Some(id.key())
                 }
             };
             let (moved, near_move) = (pointed.clone(), near.clone());

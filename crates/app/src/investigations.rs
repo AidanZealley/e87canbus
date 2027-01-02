@@ -8,6 +8,7 @@ mod flow;
 mod hunt;
 mod open;
 mod target;
+mod together;
 pub mod words;
 
 use std::collections::BTreeMap;

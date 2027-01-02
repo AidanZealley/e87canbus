@@ -239,7 +239,7 @@ fn evidence(
 ) -> Evidence {
     if let Chosen::Id(key) = chosen {
         let between = investigation.info.started_us..history.last_us();
-        let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
+        let id = narrowing.id(key);
         return Evidence {
             step: None,
             heard_us: between.end,
@@ -362,7 +362,7 @@ fn row(history: &History, id: &Narrowed, between: &Range<u64>) -> Row {
         }
     }
     Row {
-        key: (id.bus, id.id),
+        key: id.key(),
         points,
         other_way: dial.is_some_and(|dial| dial.like < 0.),
     }

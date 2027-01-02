@@ -98,6 +98,8 @@ off.
   `crates/hub/pi/hub.nft` and install again.
 - **Something is wrong.** On the Pi, `sudo journalctl -u cancraft-hub` shows what the hub said since
   it started.
+- **Failures that do not matter.** The Pi may list `systemd-remount-fs` as failed, and swap as not
+  started. Both want to write to the card, which is locked.
 
 | Message | Meaning |
 |---|---|
