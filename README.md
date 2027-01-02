@@ -37,7 +37,8 @@ modules on a real bench.
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run an
 investigation.
 
-[Setting up a hub](docs/hub-setup.md) turns a Raspberry Pi into the real one.
+[Setting up a hub](docs/hub-setup.md) turns a Raspberry Pi into the real one, and
+[the bench](docs/bench.md) joins it to a button pad on a desk.
 
 To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/CANcraft.app`, and
 `--install` also copies it to Applications. The first time, the app may ask for this folder, and

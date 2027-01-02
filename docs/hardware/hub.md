@@ -17,10 +17,20 @@ put its logic jumper at 3.3 V.
 wiring are in `crates/hub/pi`: `config.txt` tells the Pi about the boards, and `can.rules`
 names each CAN interface by its SPI connection, because Linux numbers them unpredictably.
 
+| Bus | Terminals | Ground | Terminator |
+|---|---|---|---|
+| K-CAN | `H` and `L` on the RS485 CAN HAT | No terminal. Use a ground pin of the Pi, or `GND` in the row of seven holes on that board | May be fixed. See below |
+| PT-CAN, F-CAN | `H` and `L` on the HAT+ | `G` beside them | A switch for each |
+
 ## Before connecting it to the car
 
 - **Turn off every 120 ohm terminator.** The car's buses are already terminated. With everything off,
   about 60 ohms between CAN-H and CAN-L is right and about 40 means one too many.
+- **Measure the K-CAN one.** Waveshare's
+  [schematic](https://files.waveshare.com/upload/1/1d/RS485_CAN_HAT_Schematic.pdf) shows a 120 ohm
+  resistor, `R12`, that is always connected. With the Pi off and nothing wired to it, measure between
+  that board's `H` and `L`. If it reads about 120 ohms and there is nothing to switch it off, that
+  hub must not join the car's K-CAN until `R12` is removed. On a bench it is useful.
 - **Power it only through USB-C.** Leave the HAT+ external supply disconnected.
 - **Grounds.** The two HAT+ channels share an isolated ground. The RS485 CAN HAT is not isolated, so
   its ground is the Pi's, and the laptop's.

@@ -95,14 +95,12 @@ These lines change it. An answer starting `<7F` means it refused.
 
 ## 6. Connect the buttons
 
-1. Unplug USB. Wire the NeoTrellis as [module board](hardware/module-board.md) says, except SDA and
-   SCL.
-2. Plug in USB and measure the NeoTrellis's SDA and SCL against ground. **Both must be 3.3 V, not
-   5 V.** Unplug again before connecting them.
-3. Plug in USB and open the monitor. It should say `buttons: found`, and the faults should be `00`.
+1. Unplug USB. Wire the NeoTrellis as [module board](hardware/module-board.md) says. It has one check
+   that matters: SDA and SCL must be at 3.3 V, not 5 V, before they are connected.
+2. Plug in USB and open the monitor. It should say `buttons: found`, and the faults should be `00`.
    Every button is dark, because none has anything to do.
 
-**Which corner is button 1?** Paste these. They make button 1 green, button 2 blue and button 16
+**Is button 1 top left?** Paste these. They make button 1 green, button 2 blue and button 16
 white:
 
 ```text
@@ -111,8 +109,8 @@ white:
 >2E020F01FFFFFF0000010100000000000000000000000007320201000000000000000000*3D20
 ```
 
-Button 1 should be in a corner, with button 2 beside it and button 16 in the opposite corner. Note
-which way round the board has to be for button 1 to be top left.
+With `1` on the board at the top left, button 1 should light there, button 2 to its right and button
+16 at the bottom right.
 
 **Do the keys bounce?** At `listen` every press flashes red and adds one line to the log, such as
 `button 1: 0x732 was not sent`. Press button 1 fifty times, some quickly and some slowly, and count
@@ -206,7 +204,7 @@ pio test -d firmware -e native
 |---|---|
 | Port name on the Mac | |
 | SDA and SCL voltage | |
-| Which way round puts button 1 top left | |
+| Button 1 lights where the board says `1` | |
 | Lines logged for fifty presses | |
 | Current with the buttons dark, all white, and at the brightest | |
 | Supply reading against a multimeter at 12 V | |
