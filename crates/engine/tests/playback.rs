@@ -58,11 +58,11 @@ async fn a_recording_is_sent_in_order_at_the_speed_it_was_made() {
     let engine = ready(&folder_with_a_recording()).await;
     let mut frames = engine.frames().unwrap();
     engine.run(play()).await.unwrap();
-    assert!(engine.state().borrow().playing.is_some());
+    assert!(engine.state().borrow().playing().is_some());
 
     let mut sent: BTreeMap<(Bus, CanId), Vec<(u64, u8)>> = BTreeMap::new();
     let collecting = async {
-        while engine.state().borrow().playing.is_some() {
+        while engine.state().borrow().playing().is_some() {
             for it in frames.recv().await.unwrap().iter().filter(|it| it.sent) {
                 let values = sent.entry((it.frame.bus, it.frame.id)).or_default();
                 values.push((it.at_us, it.frame.data.as_slice()[0]));
@@ -87,11 +87,11 @@ async fn playing_ends_when_told_to_and_with_its_access() {
     let engine = ready(&folder_with_a_recording()).await;
     engine.run(play()).await.unwrap();
     engine.run(Command::StopPlaying).await.unwrap();
-    assert!(engine.state().borrow().playing.is_none());
+    assert!(engine.state().borrow().playing().is_none());
 
     engine.run(play()).await.unwrap();
     engine.run(access(Access::Listen)).await.unwrap();
-    until(&engine, |state| state.playing.is_none()).await;
+    until(&engine, |state| state.playing().is_none()).await;
     let refused = engine.run(play()).await;
     assert!(matches!(refused, Err(CommandError::Failed(_))));
 }
@@ -115,7 +115,7 @@ async fn playing_ends_when_another_laptop_takes_the_bus() {
     other.run(access(Access::Car)).await.unwrap();
     until(&other, |_| mine(&other)).await;
     until(&engine, |state| {
-        state.access(Bus::Kcan) == Access::Car && state.playing.is_none()
+        state.access(Bus::Kcan) == Access::Car && state.playing().is_none()
     })
     .await;
     let refused = engine.run(play()).await;
@@ -166,7 +166,7 @@ async fn nothing_else_speaks_for_the_car_while_playing() {
 
     engine.run(play()).await.unwrap();
     let state = until(&engine, |state| state.repeating.len() == 1).await;
-    assert!(state.playing.is_some());
+    assert!(state.playing().is_some());
     assert_eq!(state.repeating[0].frame, ours);
     let approved = &state.investigation.as_ref().unwrap().approved;
     assert!(approved.iter().all(|it| it.every_ms.is_none()));

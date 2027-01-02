@@ -8,6 +8,7 @@ mod actor;
 mod clock;
 pub mod compare;
 mod countdown;
+mod fake_car;
 mod follow;
 mod investigation;
 mod link;
@@ -30,7 +31,7 @@ pub use investigation::{
 pub use modules::{Build, Firmware, LOG_LINES, Module, ModuleRequest, ModuleStatus, Modules};
 pub use project::{Project, ProjectError};
 pub use recording::{Follower, SavedInvestigation};
-pub use state::{Agent, Connection, HubInfo, Playing, State, Trace, TraceRow};
+pub use state::{Agent, Connection, HubInfo, Playing, StandIn, State, Trace, TraceRow};
 
 use std::collections::BTreeSet;
 use std::io;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 
 use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
 use cancraft_core::catalogue::{CarAction, Message};
+use cancraft_core::fake_car::{Controls, Looks};
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::profile::{Placed, Profile};
@@ -74,6 +76,15 @@ pub enum Command {
     Play {
         investigation: String,
     },
+    /// Be the car on a bench, as a fake one that hears the modules there. Only for people.
+    StartFakeCar {
+        controls: Controls,
+    },
+    /// Put the fake car's controls somewhere else. Does not start it. Only for people.
+    WorkFakeCar {
+        controls: Controls,
+    },
+    /// Stop whatever is speaking for the car.
     StopPlaying,
     /// Add or replace a known message, and save the file.
     SaveMessage {
@@ -269,6 +280,8 @@ pub struct Engine {
     trace: watch::Receiver<Arc<Trace>>,
     /// `None` when joined to an engine in another program.
     frames: Option<broadcast::WeakSender<Arc<[TimedFrame]>>>,
+    /// The same.
+    looks: Option<watch::Receiver<Option<Looks>>>,
 }
 
 impl Engine {
@@ -329,6 +342,12 @@ impl Engine {
     pub fn frames(&self) -> Option<broadcast::Receiver<Arc<[TimedFrame]>>> {
         let frames = self.frames.as_ref()?.upgrade()?;
         Some(frames.subscribe())
+    }
+
+    /// What can be seen of the fake car on a bench, a hundred times a second. It holds nothing while
+    /// there is none. `None` for a joined engine.
+    pub fn looks(&self) -> Option<watch::Receiver<Option<Looks>>> {
+        self.looks.clone()
     }
 }
 

@@ -59,6 +59,6 @@ It also does what other things on the bus ask:
 
 ## Hidden ids
 
-The practice car is `Car::shuffled`, which is the same car with every id moved somewhere new, and none of our modules.
-`Car::answers` works every control and compares what is sent, so its answers cannot disagree with the
-car.
+The practice car is `Car::shuffled`, which is the same car with every id moved somewhere new, and
+none of our modules. `Car::answers` works every control and compares what is sent, so its answers
+cannot disagree with the car.

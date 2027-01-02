@@ -305,7 +305,7 @@ impl Investigations {
         let name = investigation.name.clone();
         let id = |control: &str| SharedString::from(format!("{control}-{name}"));
         let folder = self.project.join("investigations").join(&name);
-        let playing = state.playing.as_ref();
+        let playing = state.playing();
         let playing = playing.filter(|it| it.investigation == name);
         let about = match playing {
             Some(playing) => {
