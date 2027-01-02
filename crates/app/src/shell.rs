@@ -25,17 +25,19 @@ use gpui_kit::{
 };
 
 use crate::car::{CarPage, OpenBus};
-use crate::docs::{Docs, Opened};
+use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
 use crate::live::{self, Live};
 use crate::look::{self, Look as _, button};
 use crate::marking::{HeldBy, Marking};
 use crate::preferences::Preferences;
+use crate::search::{Chosen, Search, Target};
 use crate::sessions::{OpenId, Sessions, words};
 use crate::shortcut;
 use crate::traffic::Traffic;
 pub use tabs::Place;
 use tabs::Tabs;
+pub use title_bar::icon as place_icon;
 
 actions!(
     e87,
@@ -51,6 +53,7 @@ actions!(
         PreviousTab,
         CloseTab,
         ToggleSidebar,
+        ShowSearch,
         StopSending,
         ChangeHub,
     ]
@@ -70,6 +73,9 @@ pub fn bind_keys(cx: &mut App) {
         shortcut("ctrl-shift-tab", PreviousTab, None, cx),
         shortcut("secondary-w", CloseTab, None, cx),
         shortcut("secondary-b", ToggleSidebar, None, cx),
+        shortcut("secondary-k", ShowSearch, None, cx),
+        // Traffic has its own, which narrows the table.
+        shortcut("secondary-f", ShowSearch, Some(docs::CONTEXT), cx),
         shortcut("secondary-.", StopSending, None, cx),
     ];
     cx.bind_keys(keys);
@@ -84,10 +90,13 @@ pub struct Shell {
     /// The one record of what is on screen. Pages ask to go somewhere by event.
     tabs: Tabs,
     sidebar: bool,
+    /// Whether the sidebar lists the docs.
+    docs_listed: bool,
     car: Entity<CarPage>,
     traffic: Entity<Traffic>,
     sessions: Entity<Sessions>,
     docs: Entity<Docs>,
+    search: Entity<Search>,
     marking: Entity<Marking>,
     /// Keeps the keyboard when no control has it, so shortcuts always work.
     focus: FocusHandle,
@@ -107,7 +116,8 @@ impl Shell {
         let marking = cx.new(|cx| Marking::new(live.clone(), cx));
         let sessions =
             cx.new(|cx| Sessions::new(live.clone(), marking.clone(), project.clone(), window, cx));
-        let docs = cx.new(|cx| Docs::new(project, window, cx));
+        let docs = cx.new(|cx| Docs::new(project, cx));
+        let search = cx.new(|cx| Search::new(live.clone(), docs.clone(), window, cx));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let _subscriptions = vec![
@@ -144,16 +154,21 @@ impl Shell {
             cx.subscribe_in(&docs, window, |this, _, Opened(page), window, cx| {
                 this.go(Place::Docs(Some(page.clone())), window, cx);
             }),
+            cx.subscribe_in(&search, window, |this, _, chosen, window, cx| {
+                this.open_found(chosen, window, cx);
+            }),
         ];
         Self {
             live,
             preferences,
             tabs: Tabs::new(Place::Car),
             sidebar: true,
+            docs_listed: false,
             car,
             traffic,
             sessions,
             docs,
+            search,
             marking,
             focus,
             _subscriptions,
@@ -162,6 +177,29 @@ impl Shell {
 
     fn go(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.change_tabs(|tabs| tabs.go(place), window, cx);
+    }
+
+    fn open_found(&mut self, chosen: &Chosen, window: &mut Window, cx: &mut Context<Self>) {
+        let place = match &chosen.target {
+            Target::Doc { page, .. } => Place::Docs(Some(page.clone())),
+            Target::Message(_) => Place::Traffic,
+            Target::Place(place) => place.clone(),
+        };
+        let open = if chosen.new_tab {
+            Tabs::open_beside
+        } else {
+            Tabs::go
+        };
+        self.change_tabs(|tabs| open(tabs, place), window, cx);
+        match &chosen.target {
+            Target::Doc { words, .. } => self
+                .docs
+                .update(cx, |docs, cx| docs.point_out(words.clone(), cx)),
+            Target::Message(key) => self
+                .traffic
+                .update(cx, |traffic, cx| traffic.show_id(*key, cx)),
+            Target::Place(_) => {}
+        }
     }
 
     /// Every change to what is on screen goes through here.
@@ -448,6 +486,7 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowDocs, window, cx| {
+                this.docs_listed = true;
                 this.go(this.docs(cx), window, cx);
             }))
             .on_action(cx.listener(|this, _: &Back, window, cx| {
@@ -468,6 +507,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.sidebar = !this.sidebar;
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShowSearch, window, cx| {
+                this.search.update(cx, |search, cx| search.open(window, cx));
             }))
             .on_action(
                 cx.listener(|this, _: &StopSending, window, cx| this.stop_sending(window, cx)),

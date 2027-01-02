@@ -12,7 +12,7 @@ use e87_core::hub::HubRole;
 use e87_engine::{Command, Connection, Engine, Project};
 use e87_hub::server::{Identity, serve};
 use e87_hub::simulated::Simulated;
-use gpui_kit::component::Root;
+use gpui_kit::component::{IndexPath, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext};
 use tempfile::TempDir;
@@ -36,7 +36,11 @@ fn project_folder() -> TempDir {
         }
     }
     fs::create_dir(copy.path().join("docs")).unwrap();
-    fs::write(copy.path().join("docs/car.md"), "# The car\n").unwrap();
+    fs::write(
+        copy.path().join("docs/car.md"),
+        "# The car\n\nIts battery is in the boot.\n",
+    )
+    .unwrap();
     copy
 }
 
@@ -289,6 +293,31 @@ fn looking_at_another_id_keeps_an_unsaved_edit(cx: &mut TestAppContext) {
     let state = app.engine.state().borrow().clone();
     let saved = state.messages.get(Bus::Fcan, CanId::new(0x0C4));
     assert_eq!(saved.unwrap().name, "Half a name");
+}
+
+#[gpui_kit::test]
+fn anything_can_be_searched_for_from_any_page(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.press("secondary-k");
+    app.type_text("0x316");
+    app.wait("the message", |app| app.shows(IndexPath::new(0)));
+    app.press("enter");
+    app.wait("the message in Traffic", |app| app.shows("detail"));
+    assert!(!app.shows("search"));
+
+    app.press("secondary-k");
+    app.wait("the box to open empty", |app| {
+        app.shows("search") && !app.shows(IndexPath::new(0))
+    });
+    app.type_text("battery");
+    app.wait("the page", |app| app.shows(IndexPath::new(0)));
+    app.press("secondary-enter");
+    app.wait("the page in a tab of its own", |app| {
+        app.shows("docs") && app.shows(("tab", 1_usize))
+    });
+    // The page has the keyboard, so its shortcuts work at once.
+    app.press("secondary-f");
+    app.wait("the box again", |app| app.shows("search"));
 }
 
 #[gpui_kit::test]

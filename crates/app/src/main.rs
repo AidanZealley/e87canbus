@@ -9,6 +9,7 @@ mod look;
 mod marking;
 mod preferences;
 mod problems;
+mod search;
 mod sessions;
 mod shell;
 mod startup;
@@ -49,7 +50,7 @@ fn init(cx: &mut App) {
     cx.bind_keys([shortcut("secondary-q", Quit, None, cx)]);
     shell::bind_keys(cx);
     traffic::bind_keys(cx);
-    docs::bind_keys(cx);
+    search::bind_keys(cx);
     // Last, because menus show the shortcuts that exist when they are made.
     cx.set_menus([
         Menu::new("E87").items([MenuItem::action("Quit E87", Quit)]),

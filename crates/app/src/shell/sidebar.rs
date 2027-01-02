@@ -1,18 +1,22 @@
 //! What is plugged in, where to go, and how busy each bus is.
 
+use std::path::Path;
+
 use e87_core::can::Bus;
 use e87_core::hub::HubRole;
 use e87_engine::Connection;
+use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::title_bar::icon;
-use super::{ChangeHub, Place, Shell, dot, named};
+use super::{ChangeHub, Place, Shell, ShowSearch, dot, named};
 use crate::live;
 use crate::look::{self, Look as _};
 use crate::problems::{frames, grouped};
@@ -25,12 +29,29 @@ impl Shell {
             .w(look::SIDEBAR)
             .px_2()
             .gap_0p5()
-            .child(self.render_hub(cx))
+            .child(
+                h_flex()
+                    .mb_2()
+                    .gap_0p5()
+                    .child(div().flex_1().min_w_0().child(self.render_hub(cx)))
+                    .child(
+                        Button::new("search-everything")
+                            .ghost()
+                            .small()
+                            .text_color(cx.palette().quiet)
+                            .icon(Icon::new(IconName::Search))
+                            .accessibility_label("Search")
+                            .tooltip_with_action("Search", &ShowSearch, None)
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(ShowSearch), cx);
+                            }),
+                    ),
+            )
             .child(self.render_link("Car", Place::Car, cx))
             .child(self.render_link("Traffic", Place::Traffic, cx))
             .child(self.render_link(words::MANY, Place::Sessions, cx))
-            .child(self.render_link("Docs", self.docs(cx), cx))
-            .child(div().flex_1())
+            .child(self.render_docs(cx))
+            .child(self.render_docs_list(cx))
             .children(
                 Bus::ALL
                     .into_iter()
@@ -61,6 +82,112 @@ impl Shell {
             }))
     }
 
+    /// Opens and closes the list of docs. It shows none itself, so looking for a page loses nothing.
+    fn render_docs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let listed = self.docs_listed;
+        // The list marks the page itself.
+        let here = matches!(self.tabs.place(), Place::Docs(_)) && !listed;
+        Button::new("Docs")
+            .ghost()
+            .w_full()
+            .h(look::TAB)
+            .px_2()
+            .font_medium()
+            .text_color(if here { palette.ink } else { palette.text })
+            .when(here, |this| this.bg(palette.selected))
+            .accessibility_label(if listed {
+                "Hide the docs"
+            } else {
+                "List the docs"
+            })
+            .child(
+                named(Icon::new(IconName::BookOpen).small(), "Docs".into())
+                    .child(div().flex_1())
+                    .child(
+                        Icon::new(if listed {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .small()
+                        .text_color(palette.quiet),
+                    ),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.docs_listed = !this.docs_listed;
+                if this.docs_listed {
+                    this.docs.update(cx, |docs, cx| docs.reload(window, cx));
+                }
+                cx.notify();
+            }))
+    }
+
+    /// Every page, each folder's after its name. Takes up the room left over either way.
+    fn render_docs_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let palette = cx.palette();
+        let pages = match self.docs_listed {
+            true => self.docs.read(cx).library().pages.clone(),
+            false => Vec::new(),
+        };
+        let mut rows = Vec::new();
+        let mut folder = None;
+        for page in pages {
+            let inside = page.path.parent().filter(|it| !it.as_os_str().is_empty());
+            if inside != folder.as_deref() {
+                folder = inside.map(Path::to_path_buf);
+                let name = folder
+                    .iter()
+                    .map(|it| capitalised(&it.display().to_string()));
+                rows.extend(name.map(|name| {
+                    h_flex()
+                        .flex_none()
+                        .h(look::BUTTON)
+                        .px_3()
+                        .text_color(palette.quiet)
+                        .child(name)
+                        .into_any_element()
+                }));
+            }
+            let indent = if folder.is_some() { px(30.) } else { px(12.) };
+            let place = Place::Docs(Some(page.path.clone()));
+            let here = *self.tabs.place() == place;
+            let id = SharedString::from(format!("doc-{}", page.path.display()));
+            rows.push(
+                Button::new(id)
+                    .ghost()
+                    .w_full()
+                    .h(look::BUTTON)
+                    .pl(indent)
+                    .pr_2()
+                    .text_color(if here { palette.ink } else { palette.text })
+                    .when(here, |this| this.bg(palette.selected))
+                    .accessibility_label(page.title.clone())
+                    .child(div().w_full().min_w_0().truncate().child(page.title))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.go(place.clone(), window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("docs-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .when(!rows.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        // Below the middle of the icon above it.
+                        .ml(px(15.))
+                        .pl_1()
+                        .border_l_1()
+                        .border_color(palette.line)
+                        .children(rows),
+                )
+            })
+    }
+
     /// The name of what is plugged in, which is the car's when the hub is in one. Opens the choice
     /// of another.
     fn render_hub(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -84,7 +211,6 @@ impl Shell {
             .ghost()
             .w_full()
             .h(px(32.))
-            .mb_2()
             .px_2()
             .accessibility_label(format!("{name}. {about}. Change hub"))
             .tooltip_with_action(format!("{about}. Change hub…"), &ChangeHub, None)
@@ -122,6 +248,12 @@ impl Shell {
                 }),
         )
     }
+}
+
+fn capitalised(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 fn role(role: HubRole) -> &'static str {
