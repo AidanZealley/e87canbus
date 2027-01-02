@@ -136,7 +136,7 @@ pub enum CommandError {
     NoModule(ModuleAddress),
     /// The hub only listens until asked, or another laptop holds K-CAN, so the module could not be
     /// sent a request.
-    #[error("allow sending to modules on K-CAN first")]
+    #[error("sending to modules on K-CAN is off, or another computer on this hub has it")]
     NeedsAccess,
     #[error("the module did not answer")]
     NoAnswer,
