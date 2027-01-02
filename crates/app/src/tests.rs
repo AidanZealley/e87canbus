@@ -1,5 +1,6 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
+mod curve;
 mod module;
 mod sessions;
 mod usb;

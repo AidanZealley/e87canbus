@@ -9,6 +9,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
@@ -25,10 +26,22 @@ use crate::look::{self, Look as _, button};
 pub enum Edit {
     /// Being typed or dragged. Nothing has been sent.
     Changing,
+    /// The same for a steering curve, as it would be if they let go now.
+    Drawing(Curve),
     /// Sent, and not answered yet.
     Trying(Value),
     /// The module has its own value still, for this reason.
     Refused(String),
+}
+
+impl Edit {
+    /// The module has been asked, whatever it said.
+    pub fn is_sent(&self) -> bool {
+        match self {
+            Self::Changing | Self::Drawing(_) => false,
+            Self::Trying(_) | Self::Refused(_) => true,
+        }
+    }
 }
 
 /// A number can be dragged or typed. Both show the module's value unless it is being changed.
@@ -185,9 +198,14 @@ impl ModulePage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut rows = Vec::new();
+        let mut curves = None;
         for setting in &definition.settings {
             if let Kind::Button = setting.kind {
                 rows.push(self.render_pad(setting, window, cx).into_any_element());
+                continue;
+            }
+            if let Kind::SteeringCurve { .. } = setting.kind {
+                curves = Some(self.render_curves(definition, setting, window, cx));
                 continue;
             }
             for (index, id) in setting.ids().enumerate() {
@@ -198,7 +216,17 @@ impl ModulePage {
                 rows.push(self.render_setting(id, name, about, &setting.kind, cx));
             }
         }
-        v_flex().max_w(look::ARTICLE).px_4().py_2().children(rows)
+        v_flex()
+            .min_h_full()
+            .child(
+                v_flex()
+                    .flex_none()
+                    .max_w(look::ARTICLE)
+                    .px_4()
+                    .py_2()
+                    .children(rows),
+            )
+            .children(curves)
     }
 
     fn render_setting(
@@ -243,7 +271,7 @@ impl ModulePage {
                     .child(
                         h_flex()
                             .flex_none()
-                            .w(px(320.))
+                            .when(matches!(kind, Kind::Number { .. }), |it| it.w(px(320.)))
                             .min_h(look::BUTTON)
                             .justify_end()
                             .child(self.render_control(id, name, kind, cx)),
@@ -351,10 +379,6 @@ impl ModulePage {
                     }))
                     .into_any_element()
             }
-            (_, Value::SteeringCurve(curve)) => div()
-                .text_color(palette.text)
-                .child(ends(&curve))
-                .into_any_element(),
             // The file changed under it.
             _ => div().into_any_element(),
         }
@@ -442,14 +466,6 @@ fn not_changed(kind: &Kind) -> String {
         }
         _ => "Not changed. The module has no such value.".into(),
     }
-}
-
-fn ends(curve: &Curve) -> String {
-    let (first, last) = (curve.points()[0], curve.points()[curve.points().len() - 1]);
-    format!(
-        "{} mA at {} km/h, {} mA at {} km/h",
-        first.milliamps, first.kph, last.milliamps, last.kph
-    )
 }
 
 #[cfg(test)]

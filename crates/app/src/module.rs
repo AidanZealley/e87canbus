@@ -6,6 +6,7 @@
 //! all this page knows by itself.
 
 mod buttons;
+mod curve;
 mod detail;
 mod firmware;
 mod log;
@@ -52,6 +53,7 @@ const CONTEXT: &str = "ModulePage";
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([shortcut("secondary-s", Save, Some(CONTEXT), cx)]);
     buttons::bind_keys(cx);
+    curve::bind_keys(cx);
 }
 
 /// The user wants to change what may be sent on K-CAN.
@@ -84,8 +86,14 @@ pub struct ModulePage {
     install: Option<Install>,
     /// Where the debug log is scrolled to.
     log: ScrollHandle,
+    /// The steering curve being looked at, by its setting id, and the point on it.
+    curve: Option<u16>,
+    point: usize,
+    /// One stop too. The arrows choose a point and move it.
+    chart: FocusHandle,
     focus: FocusHandle,
     _live_changed: Subscription,
+    _left_chart: Subscription,
     _asking: Task<()>,
 }
 
@@ -198,6 +206,13 @@ impl ModulePage {
         let _live_changed = cx.observe_in(&live, window, |this, _, window, cx| {
             this.follow(window, cx);
         });
+        let chart = cx.focus_handle().tab_stop(true);
+        let _left_chart = cx.on_blur(&chart, window, |this, window, cx| {
+            // Also said when another app comes to the front.
+            if !this.chart.is_focused(window) {
+                this.finish_drawing(window, cx);
+            }
+        });
         let mut page = Self {
             live,
             address,
@@ -213,8 +228,12 @@ impl ModulePage {
             builds: Builds::new(),
             install: None,
             log: ScrollHandle::new(),
+            curve: None,
+            point: 0,
+            chart,
             focus: cx.focus_handle(),
             _live_changed,
+            _left_chart,
             _asking,
         };
         page.follow(window, cx);
@@ -228,7 +247,7 @@ impl ModulePage {
         self.tries = self.tries.next(module);
         if reach(&state, &self.address) != Reach::Ready {
             // Never sent later, when it might surprise someone.
-            self.edits.retain(|_, edit| *edit != Edit::Changing);
+            self.edits.retain(|_, edit| edit.is_sent());
         }
         if module.is_none_or(|module| module.settings.is_empty()) {
             self.edits.clear();
@@ -319,6 +338,7 @@ impl ModulePage {
         if reach(state, &self.address) != Reach::Ready {
             return;
         }
+        self.finish_drawing(window, cx);
         // A number still being typed is part of what they want saved. If it makes no sense they
         // need to see that first.
         let mut changing = self.numbers.keys().copied().collect::<Vec<_>>().into_iter();
