@@ -8,10 +8,11 @@ use std::collections::VecDeque;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write as _};
 use std::os::unix::net::UnixListener as StdListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, watch};
@@ -28,9 +29,9 @@ const LOCK: &str = "engine.lock";
 /// exceed the system's limit of about 100 characters. The system releases the lock after a crash.
 #[derive(Debug)]
 pub struct Claim {
+    // Before the lock, so the socket is removed while the folder is still ours.
+    socket: NamedTempFile<StdListener>,
     _lock: File,
-    path: PathBuf,
-    listener: StdListener,
 }
 
 impl Claim {
@@ -48,44 +49,26 @@ impl Claim {
             Err(TryLockError::WouldBlock) => return Ok(None),
             Err(TryLockError::Error(error)) => return Err(error),
         }
-        // A process can hold several claims in tests, so its id alone is not enough.
-        let (path, listener) = bind()?;
+        let socket = tempfile::Builder::new()
+            .prefix("cancraft-")
+            .suffix(".sock")
+            .make(|path| StdListener::bind(path))?;
         lock.set_len(0)?;
         lock.rewind()?;
-        write!(lock, "{}", path.display())?;
+        write!(lock, "{}", socket.path().display())?;
         Ok(Some(Self {
+            socket,
             _lock: lock,
-            path,
-            listener,
         }))
     }
 
     /// Serves until the engine stops. Must be called inside a Tokio runtime.
     pub fn serve(&self, engine: &Engine) -> io::Result<()> {
-        let listener = self.listener.try_clone()?;
+        let listener = self.socket.as_file().try_clone()?;
         listener.set_nonblocking(true)?;
         tokio::spawn(listen(UnixListener::from_std(listener)?, engine.visitor()));
         Ok(())
     }
-}
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn bind() -> io::Result<(PathBuf, StdListener)> {
-    let process = std::process::id();
-    for number in 0.. {
-        let path = std::env::temp_dir().join(format!("cancraft-{process}-{number}.sock"));
-        match StdListener::bind(&path) {
-            Ok(listener) => return Ok((path, listener)),
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
-            Err(error) => return Err(error),
-        }
-    }
-    unreachable!("there is always another number")
 }
 
 /// What a connection needs, without keeping the engine running on its own.

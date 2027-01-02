@@ -23,7 +23,7 @@ toml.workspace = true
 [dev-dependencies]
 cancraft-hub.workspace = true
 gpui-kit = { version = "1.2", features = ["test-support"] }
-tempfile = "3"
+tempfile.workspace = true
 
 [features]
 # Lets a script or agent click through and screenshot the app. Debug builds only.

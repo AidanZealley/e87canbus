@@ -15,6 +15,7 @@ espflash.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-serial.workspace = true
@@ -22,5 +23,4 @@ toml.workspace = true
 
 [dev-dependencies]
 cancraft-hub.workspace = true
-tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
