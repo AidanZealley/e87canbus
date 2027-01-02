@@ -20,7 +20,8 @@ use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
 use cancraft_engine::narrow::{Narrowing, narrow};
 use cancraft_engine::{
-    Command, Countdown, Done, Engine, EntryNumber, Project, SavedInvestigation, What, now_us,
+    Command, Countdown, Done, Engine, EntryNumber, Investigation, Project, SavedInvestigation,
+    What, now_us,
 };
 use clap::Parser;
 use wait::News;
@@ -112,7 +113,30 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
             label,
             ask,
             seconds,
-        } => mark(engine, label, ask, seconds).await,
+            at,
+        } => match at {
+            Some(at) => {
+                let started_us = open(engine)?.info.started_us;
+                let from_us = later(started_us, at);
+                let until_us = later(from_us, seconds.unwrap_or_default());
+                let when = Try { from_us, until_us };
+                added(engine, Command::MarkAt { label, when }).await
+            }
+            None => mark(engine, label, ask, seconds).await,
+        },
+        Action::Move { marker, by } => {
+            let investigation = open(engine)?;
+            let entry = investigation
+                .entry(marker)
+                .context("there is no such entry")?;
+            let now = investigation.when(entry).map_err(anyhow::Error::msg)?;
+            let when = Try {
+                from_us: later(now.from_us, by),
+                until_us: later(now.until_us, by),
+            };
+            let entry = marker;
+            added(engine, Command::MoveMark { entry, when }).await
+        }
         Action::Ask {
             text,
             expect,
@@ -184,6 +208,16 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
         | Action::Narrow { .. }
         | Action::Serve { .. } => unreachable!("handled before joining"),
     }
+}
+
+fn open(engine: &Engine) -> anyhow::Result<Investigation> {
+    let open = engine.state().borrow().investigation.clone();
+    open.context("no investigation is open")
+}
+
+/// Earlier when negative.
+fn later(at_us: u64, seconds: f64) -> u64 {
+    at_us.saturating_add_signed((seconds * 1e6).round() as i64)
 }
 
 async fn done(engine: &Engine, command: Command) -> anyhow::Result<()> {

@@ -294,7 +294,7 @@ pub fn minutes(us: u64) -> String {
 }
 
 /// One entry in the investigation's log: what kind of thing happened, and what was said.
-pub fn entry(entry: &Entry) -> (String, String) {
+pub fn entry(entry: &Entry, investigation: &InvestigationInfo) -> (String, String) {
     match &entry.what {
         // Its author is beside it, and that it was said is plain.
         What::Note { text } => (String::new(), text.clone()),
@@ -313,6 +313,18 @@ pub fn entry(entry: &Entry) -> (String, String) {
                 None => label.clone(),
             };
             (label, lasted)
+        }
+        What::Moved {
+            marker,
+            from_us,
+            until_us,
+        } => {
+            let long = until_us.saturating_sub(*from_us) as f64 / 1e6;
+            let at = clock(*from_us, investigation);
+            (
+                format!("Marker {marker} moved"),
+                format!("It is now at {at}, for {long:.1} s."),
+            )
         }
         What::Test { expects, of, why } => {
             let expects = match expects {

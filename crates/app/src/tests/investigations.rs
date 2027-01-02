@@ -4,7 +4,9 @@
 use cancraft_core::can::{Frame, Payload};
 use cancraft_engine::narrow::Expects;
 use cancraft_engine::{Countdown, Done, EntryNumber, Investigation, Lasted, What};
-use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString};
+use gpui_kit::{
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, SharedString, point, px,
+};
 
 use super::*;
 
@@ -342,6 +344,41 @@ fn an_old_investigation_is_opened_and_tested(cx: &mut TestAppContext) {
     assert!(!app.shows("as-try-2"));
     app.click("as-decoy-3");
     app.wait("the other step", |app| app.shows(("step", 1_usize)));
+
+    // A mark made late is dragged to where it belongs, and can be put back.
+    app.click(("step", 0_usize));
+    app.wait("its mark", |app| app.shows("grip"));
+    let from = app.middle_of("grip");
+    let over = from + point(px(20.), px(0.));
+    let (left, none) = (MouseButton::Left, Modifiers::default());
+    app.cx.simulate_mouse_down(from, left, none);
+    app.cx
+        .simulate_mouse_move(from + point(px(8.), px(0.)), left, none);
+    app.cx.simulate_mouse_move(over, left, none);
+    app.let_things_settle();
+    assert!((app.middle_of("grip").x - over.x).abs() < px(2.));
+    assert!(!app.shows("put-back"), "moved while being dragged");
+    // Never to before the recording began.
+    app.cx
+        .simulate_mouse_move(from - point(px(300.), px(0.)), left, none);
+    app.let_things_settle();
+    assert!((app.middle_of("grip").x - from.x).abs() < px(20.));
+    app.cx.simulate_mouse_move(over, left, none);
+    app.cx.simulate_mouse_up(over, left, none);
+    app.wait("the mark to move", |app| app.shows("put-back"));
+    let when = |app: &App| {
+        let investigation = app.investigation();
+        let marker = investigation.entry(2).unwrap();
+        (investigation.when(marker).unwrap(), marker.made().unwrap())
+    };
+    let (now, made) = when(&app);
+    assert!(now.from_us > made.from_us);
+    assert_eq!(now.until_us - now.from_us, made.until_us - made.from_us);
+    app.click("put-back");
+    app.wait("the mark to be back", |app| !app.shows("put-back"));
+    let (now, made) = when(&app);
+    assert_eq!(now, made);
+
     app.click("close-investigation");
     app.wait("the list", |app| app.shows(open.clone()));
     app.click(open.clone());

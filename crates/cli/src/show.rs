@@ -236,6 +236,14 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
             let ask = ask.map(|ask| format!(", try at {ask}"));
             format!("marker {label:?}{lasted}{}", ask.unwrap_or_default())
         }
+        What::Moved {
+            marker,
+            from_us,
+            until_us,
+        } => {
+            let (from, lasted) = (when(*from_us, investigation), seconds(until_us - from_us));
+            format!("moved marker {marker} to {from} for {lasted}")
+        }
         What::Note { text } => format!("note: {text}"),
         What::Finding { text, ids } => {
             let ids: Vec<_> = ids.iter().map(|it| IdArg(it.0, it.1).to_string()).collect();

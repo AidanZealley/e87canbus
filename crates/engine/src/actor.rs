@@ -240,6 +240,21 @@ impl Actor {
                 investigation.end_marker(entry, at_us)?;
                 Ok(Done::Done)
             }),
+            Command::MarkAt { label, when } => self.in_investigation(|investigation| {
+                investigation.check_recorded(at_us, when)?;
+                let lasted = Lasted::Until(when.until_us);
+                let marker = What::Marker {
+                    label,
+                    ask: None,
+                    lasted,
+                };
+                Ok(Done::Added(investigation.add(when.from_us, by, marker)))
+            }),
+            Command::MoveMark { entry, when } => self.in_investigation(|investigation| {
+                Ok(Done::Added(
+                    investigation.move_marker(at_us, by, entry, when)?,
+                ))
+            }),
             Command::Note { text } => self.add_entry(at_us, by, What::Note { text }),
             Command::Finding { text, ids } => {
                 self.add_entry(at_us, by, What::Finding { text, ids })
@@ -396,6 +411,8 @@ impl Actor {
             | Command::Reopen { .. }
             | Command::Mark { .. }
             | Command::EndMark { .. }
+            | Command::MarkAt { .. }
+            | Command::MoveMark { .. }
             | Command::Note { .. }
             | Command::Finding { .. }
             | Command::Ask { .. }
