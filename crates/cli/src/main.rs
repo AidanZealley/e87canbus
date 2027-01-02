@@ -7,6 +7,7 @@ mod args;
 mod show;
 mod wait;
 
+use std::collections::BTreeSet;
 use std::env::current_dir;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -203,8 +204,11 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
             added(engine, Command::Test { expects, of, why }).await
         }
         Action::Highlight { ids } => {
-            let ids = ids.iter().map(|id| (id.0, id.1)).collect();
-            done(engine, Command::Highlight { ids }).await
+            let ids: BTreeSet<_> = ids.iter().map(|id| (id.0, id.1)).collect();
+            let count = ids.len();
+            done(engine, Command::Highlight { ids }).await?;
+            println!("{count} highlighted in the app");
+            Ok(())
         }
         Action::Send { frames } => {
             let frames = frames.iter().map(|frame| frame.0).collect();

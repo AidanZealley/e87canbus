@@ -175,6 +175,9 @@ fn meaning(known: Option<&Message>, data: &Payload) -> String {
 }
 
 pub fn messages(messages: &Messages) {
+    if messages.messages.is_empty() {
+        println!("None saved for this car yet.");
+    }
     for it in &messages.messages {
         let confidence = format!("{:?}", it.confidence).to_lowercase();
         println!("{} {:<9} {}", IdArg(it.bus, it.id), confidence, it.name);
@@ -412,6 +415,12 @@ pub fn narrowing(narrowing: &Narrowing, messages: &Messages) {
             step.test, step.number
         );
     }
+    for test in &narrowing.empty {
+        println!(
+            "Nothing at all reacted in test {test}, so it proves nothing. Ask what they did, or try \
+             something that does send a message."
+        );
+    }
     // A number that follows a target does so however noisy it is.
     let by_bits = |step: &narrow::Step| step.expects != Expects::Follow;
     if narrowing.steps.iter().any(by_bits) && narrowing.quiet_us < 10_000_000 {
@@ -499,10 +508,15 @@ pub fn news(
             "ended": closed,
         }));
     }
+    // A note or an answered question leaves the search where it was.
+    let searched = news.iter().any(|(_, entry)| match entry.what {
+        What::Marker { .. } | What::Moved { .. } | What::Test { .. } => true,
+        _ => investigation.test_of(entry.number).is_some(),
+    });
     for (_, entry) in news {
         println!("{}", entry_line(entry, investigation));
     }
-    if !found.steps.is_empty() {
+    if searched && !found.steps.is_empty() {
         narrowing(found, messages);
     }
     if closed {
