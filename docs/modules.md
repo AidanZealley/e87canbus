@@ -37,8 +37,9 @@ It ends with `SUCCESS` and the board restarts. If it cannot connect, unplug the 
 button (GPIO 0) while plugging it in, and try again. Then unplug it and plug it back in.
 
 The app can do this too. Choose "Look for USB boards" on the left, open the board, choose its firmware
-and install it. It asks first, and shows the board's debug log below. The app and `pio` cannot use the
-port at once, so stop looking for USB boards before using `pio` again.
+and install it. It asks first, naming the version on the board and the one in the built file, and
+shows the board's debug log below. The app and `pio` cannot use the port at once, so stop looking for
+USB boards before using `pio` again.
 
 Flashing keeps saved settings. To erase them too, use `-t erase` and flash again.
 

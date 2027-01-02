@@ -59,8 +59,13 @@ impl App<'_> {
     fn build(&self, module: &str) {
         let folder = self.folder.path().join("firmware/.pio/build").join(module);
         fs::create_dir_all(&folder).unwrap();
+        // Where ESP-IDF puts a program's description: its mark, version and name.
+        let mut program = [0; 288];
+        program[32..36].copy_from_slice(&0xABCD_5432_u32.to_le_bytes());
+        program[48..53].copy_from_slice(b"0.1.0");
+        program[80..80 + module.len()].copy_from_slice(module.as_bytes());
         for part in ["bootloader.bin", "partitions.bin", "firmware.bin"] {
-            fs::write(folder.join(part), "").unwrap();
+            fs::write(folder.join(part), &program).unwrap();
         }
     }
 }

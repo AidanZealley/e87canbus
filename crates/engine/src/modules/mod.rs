@@ -20,7 +20,7 @@ use e87_core::module::{Announcement, Definition, Node, Value};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-pub(crate) use install::Firmware;
+pub use install::{Build, Firmware};
 pub(crate) use line::MaySend;
 use session::{Event, Job, Session};
 use usb::Ports;

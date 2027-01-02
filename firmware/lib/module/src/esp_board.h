@@ -3,11 +3,14 @@
 
 #ifdef ARDUINO
 
+#include <esp_app_desc.h>
 #include <esp_twai.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
 #include <atomic>
+#include <bit>
+#include <string_view>
 
 #include "module.h"
 
@@ -61,5 +64,29 @@ class EspBoard : public Board {
   uint32_t reported_lost_ = 0;
   char serial_number_[13] = {};
 };
+
+// What the built file says it is. The laptop reads this before it installs the file, and refuses one
+// that does not name the module it is for. Every module's main.cpp must define it, with `describe`:
+// otherwise the one in Arduino's libraries is used, which describes those libraries.
+extern "C" const esp_app_desc_t esp_app_desc __attribute__((section(".rodata_desc")));
+
+consteval esp_app_desc_t describe(const Definition &definition, Version version) {
+  esp_app_desc_t out = {};
+  out.magic_word = ESP_APP_DESC_MAGIC_WORD;
+  const auto number = text(version);
+  std::string_view(number.data()).copy(out.version, sizeof out.version - 1);
+  const std::string_view key = definition.key;
+  // Stops the build, as this only runs while compiling.
+  if (key.size() >= sizeof out.project_name) throw "the module's key is too long";
+  key.copy(out.project_name, sizeof out.project_name);
+  std::string_view(__TIME__).copy(out.time, sizeof out.time - 1);
+  std::string_view(__DATE__).copy(out.date, sizeof out.date - 1);
+  std::string_view(IDF_VER).copy(out.idf_ver, sizeof out.idf_ver - 1);
+  // The bootloader checks these. They are what the one in Arduino's libraries says.
+  out.min_efuse_blk_rev_full = CONFIG_ESP_EFUSE_BLOCK_REV_MIN_FULL;
+  out.max_efuse_blk_rev_full = CONFIG_ESP_EFUSE_BLOCK_REV_MAX_FULL;
+  out.mmu_page_size = std::countr_zero(unsigned(CONFIG_MMU_PAGE_SIZE));
+  return out;
+}
 
 #endif

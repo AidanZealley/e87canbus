@@ -33,6 +33,8 @@ void report() {
 
 }  // namespace
 
+constinit const esp_app_desc_t esp_app_desc = describe(steering::definition, kVersion);
+
 void setup() {
   board.start(steering_module, role);
   log_line("bench build: nothing is driven");

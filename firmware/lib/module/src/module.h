@@ -4,6 +4,8 @@
 
 #include <isotp.h>
 
+#include <array>
+
 #include "board.h"
 #include "bus_health.h"
 #include "log.h"
@@ -14,6 +16,20 @@
 struct Version {
   uint8_t major, minor, patch;
 };
+
+// Such as `0.1.0`, ending in a zero. By hand because Arduino compiles as C++20, where the standard
+// library can only do this at run time, and the built file needs it sooner.
+constexpr std::array<char, sizeof "255.255.255"> text(Version version) {
+  std::array<char, sizeof "255.255.255"> out = {};
+  size_t at = 0;
+  for (const uint8_t part : {version.major, version.minor, version.patch}) {
+    if (at > 0) out[at++] = '.';
+    if (part >= 100) out[at++] = char('0' + part / 100);
+    if (part >= 10) out[at++] = char('0' + part / 10 % 10);
+    out[at++] = char('0' + part % 10);
+  }
+  return out;
+}
 
 using Answer = Message<protocol::max_message>;
 

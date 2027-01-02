@@ -29,8 +29,8 @@ void Module::start(Role &role, uint32_t now) {
   fault(definition_.settings_fault, loaded == Settings::Loaded::Damaged);
   constexpr const char *kLoaded[] = {"saved settings", "nothing saved, so defaults",
                                      "DAMAGED settings, so defaults"};
-  log_line("%s %u.%u.%u starting with %s, access %u", definition_.key, version_.major,
-           version_.minor, version_.patch, kLoaded[size_t(loaded)], unsigned(settings_.access()));
+  log_line("%s %s starting with %s, access %u", definition_.key, text(version_).data(),
+           kLoaded[size_t(loaded)], unsigned(settings_.access()));
 
   open_can();
   role_->settings_changed();
