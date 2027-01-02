@@ -1,7 +1,7 @@
 //! The button pad as it looks, whether that is a real one or a profile for one.
 
 use cancraft_core::action::Style;
-use cancraft_core::module::{Kind, Setting};
+use cancraft_core::module::{Definition, Kind, Setting};
 use cancraft_engine::State;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
@@ -51,12 +51,13 @@ const STYLES: [(&str, Style); 3] = [
 
 /// How many buttons a pad has.
 pub fn count(state: &State) -> u16 {
-    setting(state).map_or(0, |it| it.count)
+    let pad = state.definitions.iter().find_map(buttons);
+    pad.map_or(0, |it| it.count)
 }
 
-/// The one that holds what each of its buttons does.
-fn setting(state: &State) -> Option<&Setting> {
-    let mut settings = state.definitions.iter().flat_map(|it| &it.settings);
+/// The setting that holds what each button does, when a module has any.
+pub fn buttons(definition: &Definition) -> Option<&Setting> {
+    let mut settings = definition.settings.iter();
     settings.find(|it| matches!(it.kind, Kind::Button))
 }
 
@@ -74,6 +75,8 @@ pub struct Key {
     pub does: Does,
     /// A restart would bring back something else.
     pub unsaved: bool,
+    /// What a pad has here instead, in words.
+    pub on_pad: Option<String>,
     /// Nothing happens when it is pressed.
     pub held_back: bool,
 }
@@ -141,6 +144,7 @@ fn render_key<T: Pad>(
     let Key {
         does,
         unsaved,
+        on_pad,
         held_back,
     } = key;
     let (light, text, colour) = match does {
@@ -154,6 +158,9 @@ fn render_key<T: Pad>(
     }
     if unsaved {
         label += ", not saved";
+    }
+    if let Some(now) = &on_pad {
+        label += &format!(", and the pad has: {now}");
     }
     let mark = unsaved.then(|| {
         let id = format!("unsaved-button-{number}");
@@ -189,22 +196,38 @@ fn render_key<T: Pad>(
                             ),
                     )
                     .child(
-                        h_flex()
+                        v_flex()
                             .w_full()
-                            .gap_2()
+                            .min_w_0()
                             .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_left()
+                                            .truncate()
+                                            .text_color(colour)
+                                            .child(text),
+                                    )
+                                    .children(held_back.then(|| {
+                                        dot(palette.warning)
+                                            .id(SharedString::from(format!("held-back-{number}")))
+                                            .test_support()
+                                    })),
+                            )
+                            .children(on_pad.map(|now| {
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .id(SharedString::from(format!("differs-{number}")))
+                                    .test_support()
+                                    .w_full()
                                     .text_left()
                                     .truncate()
-                                    .text_color(colour)
-                                    .child(text),
-                            )
-                            .children(held_back.then(|| {
-                                dot(palette.warning)
-                                    .id(SharedString::from(format!("held-back-{number}")))
-                                    .test_support()
+                                    .text_xs()
+                                    .text_color(palette.quiet)
+                                    .child(format!("Now: {now}"))
                             })),
                     ),
             )

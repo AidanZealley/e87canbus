@@ -4,7 +4,7 @@
 
 use cancraft_core::action::{Action, Button as PadButton, Style};
 use cancraft_core::can::Access;
-use cancraft_core::module::{Kind, Setting, Value};
+use cancraft_core::module::{Setting, Value};
 use cancraft_engine::{Module, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use super::settings::Edit;
 use super::{ModulePage, definition};
-use crate::functions::render_about;
+use crate::functions::{action, does, is_held_back, render_about};
 use crate::inspector::{block, saved_as, title};
 use crate::look::{Look as _, button};
 use crate::pad::{self, COLOURS, Does, Key, Light, Pad};
@@ -41,8 +41,7 @@ impl ModulePage {
     /// The setting that holds what each button does, when it has any.
     fn buttons<'a>(&self, cx: &'a App) -> Option<&'a Setting> {
         let definition = definition(self.live.read(cx).state(), &self.address)?;
-        let mut settings = definition.settings.iter();
-        settings.find(|it| matches!(it.kind, Kind::Button))
+        pad::buttons(definition)
     }
 
     pub(super) fn render_pad(
@@ -72,6 +71,7 @@ impl ModulePage {
         Key {
             does,
             unsaved: self.saved_instead(id, cx).is_some(),
+            on_pad: None,
             held_back,
         }
     }
@@ -208,26 +208,9 @@ fn pointed(now: Option<PadButton>, action: Option<Action>) -> Option<PadButton> 
     })
 }
 
-/// The action it was pointed at, as the pad itself keeps only what to send.
-fn action(state: &State, button: &PadButton) -> Option<Action> {
-    let mut actions = state.button_actions();
-    actions.find(|action| action.sequence == button.sequence)
-}
-
-fn does(state: &State, button: &PadButton) -> String {
-    match action(state, button) {
-        Some(action) => action.name,
-        None => match button.sequence.steps.as_slice() {
-            [step] => format!("Sends {}", step.id),
-            steps => format!("Sends {} messages", steps.len()),
-        },
-    }
-}
-
 /// Why pressing it would do nothing.
 fn held_back(button: &PadButton, access: Access) -> Option<String> {
-    let mut steps = button.sequence.steps.iter();
-    if steps.all(|step| access.permits(step.id)) {
+    if !is_held_back(&button.sequence, access) {
         return None;
     }
     Some(

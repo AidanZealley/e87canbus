@@ -1,6 +1,7 @@
 //! What a button can do, in words. The code calls these actions, and the app calls them functions.
 
-use cancraft_core::action::Action;
+use cancraft_core::action::{Action, Button as PadButton, Sequence};
+use cancraft_core::can::Access;
 use cancraft_core::catalogue::{CarAction, Confidence};
 use cancraft_engine::State;
 use gpui_kit::base::TestSupportExt as _;
@@ -11,6 +12,29 @@ use crate::look::Palette;
 
 pub fn find(state: &State, key: &str) -> Option<Action> {
     state.button_actions().find(|it| it.key == key)
+}
+
+/// The one a button was pointed at, as the pad itself keeps only what to send.
+pub fn action(state: &State, button: &PadButton) -> Option<Action> {
+    let mut actions = state.button_actions();
+    actions.find(|action| action.sequence == button.sequence)
+}
+
+/// What a button does, by name if it has one.
+pub fn does(state: &State, button: &PadButton) -> String {
+    match action(state, button) {
+        Some(action) => action.name,
+        None => match button.sequence.steps.as_slice() {
+            [step] => format!("Sends {}", step.id),
+            steps => format!("Sends {} messages", steps.len()),
+        },
+    }
+}
+
+/// Whether pressing it would do nothing, because the module itself may not send that.
+pub fn is_held_back(sequence: &Sequence, access: Access) -> bool {
+    let mut steps = sequence.steps.iter();
+    steps.any(|step| !access.permits(step.id))
 }
 
 /// How sure anyone is that a button doing this works on this car.

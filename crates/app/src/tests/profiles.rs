@@ -1,7 +1,10 @@
 //! Laying out a pad's buttons with nothing plugged in.
 
 use cancraft_core::action::Style;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Node, Value};
 use cancraft_core::profile::{Placed, Profiles};
+use cancraft_engine::ModuleRequest;
 
 use super::*;
 
@@ -136,4 +139,53 @@ fn a_practice_car_has_profiles_of_its_own(cx: &mut TestAppContext) {
     app.wait("it", |app| app.is_listed(&["Practice"]));
     app.run(Command::Disconnect);
     app.wait("the real one", |app| app.is_listed(&["Daily"]));
+}
+
+#[gpui_kit::test]
+fn a_profile_is_put_on_a_pad_after_showing_what_changes(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let pad = ModuleAddress::Can(Node::new(1));
+    app.wait("the button pad", |app| {
+        app.engine.state().borrow().modules.contains_key(&pad)
+    });
+    app.press("secondary-6");
+    app.make_profile("first-profile", "Daily");
+    app.wait("the way to compare", |app| app.shows("choose-access"));
+    app.click("button-2");
+    app.click("function-dsc-off");
+    app.wait("the button to do it", |app| {
+        app.placed("Daily", 2).is_some()
+    });
+    app.allow_sending(Bus::Kcan, Access::Modules);
+    app.wait("the difference", |app| app.shows("differs-2"));
+    assert!(!app.shows("differs-1"));
+    // It commands the car, which the pad may not.
+    assert!(app.shows("held-back-2"));
+
+    app.click("put-on-pad");
+    app.wait("the pad to have it", |app| {
+        !app.shows("differs-2") && !app.shows("put-on-pad")
+    });
+    let module = app.engine.state().borrow().modules[&pad].clone();
+    assert!(!module.announcement().unwrap().unsaved);
+    let Value::Button(Some(saved)) = &module.saved[&0x0201] else {
+        panic!("nothing was saved");
+    };
+    let state = app.engine.state().borrow().clone();
+    let off = state.actions.get("dsc-off").unwrap();
+    assert_eq!(saved.sequence, off.action.sequence);
+
+    // Something tried on the pad's own page would be saved too.
+    let (id, value) = (0x0100, Value::Number(90.));
+    let (address, request) = (pad, ModuleRequest::Try { id, value });
+    app.run(Command::Module { address, request });
+    app.wait("the reason not to", |app| app.shows("open-pad"));
+    app.click("button-3");
+    app.click("function-dsc-on");
+    app.wait("the button to do it", |app| {
+        app.placed("Daily", 3).is_some()
+    });
+    assert!(!app.shows("put-on-pad"));
+    app.click("open-pad");
+    app.wait("the pad's own page", |app| app.shows("save-module"));
 }

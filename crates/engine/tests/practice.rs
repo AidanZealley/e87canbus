@@ -4,11 +4,14 @@ mod common;
 
 use std::fs;
 
+use cancraft_core::action::{Button, Style};
 use cancraft_core::can::{Bus, CanId};
 use cancraft_core::catalogue::{Actions, Confidence, Message, Messages};
 use cancraft_core::hub::HubRole;
+use cancraft_core::module::Value;
+use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::profile::{Profile, Profiles};
-use cancraft_engine::{Command, CommandError, State};
+use cancraft_engine::{Command, CommandError, ModuleRequest, State};
 use cancraft_hub::simulated::practice;
 use common::*;
 
@@ -101,6 +104,27 @@ async fn what_a_button_did_in_a_practice_car_never_reaches_the_real_one() {
     let action = real.actions[0].clone();
     engine.run(Command::SaveAction { action }).await.unwrap();
     assert_eq!(engine.state().borrow().actions.actions.len(), 1);
+    // It is not for a real pad, which is what one plugged in by USB is.
+    let found = &real.actions[0].action;
+    let button = Value::Button(Some(Button {
+        colour: [255, 0, 0],
+        style: Style::Solid,
+        sequence: found.sequence.clone(),
+    }));
+    for request in [
+        ModuleRequest::Try {
+            id: 0x0200,
+            value: button.clone(),
+        },
+        ModuleRequest::SaveTogether {
+            values: vec![(0x0200, button)],
+        },
+    ] {
+        let address = ModuleAddress::Usb("/dev/ttyACM0".into());
+        let refused = engine.run(Command::Module { address, request }).await;
+        assert!(matches!(refused, Err(CommandError::NotAllowed(_))));
+    }
+
     let profile = Profile {
         name: "Practice".into(),
         buttons: vec![],
