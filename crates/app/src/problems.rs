@@ -217,7 +217,7 @@ mod tests {
         let problem = "in use".into();
         assert_eq!(
             board(ModuleStatus::Unavailable { problem }),
-            ["USB board on /dev/port cannot be opened"]
+            ["port cannot be opened"]
         );
     }
 }

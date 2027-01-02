@@ -36,6 +36,10 @@ pio run -d firmware -e button-pad -t upload
 It ends with `SUCCESS` and the board restarts. If it cannot connect, unplug the board, hold its boot
 button (GPIO 0) while plugging it in, and try again. Then unplug it and plug it back in.
 
+The app can do this too. Choose "Look for USB boards" on the left, open the board, choose its firmware
+and install it. It asks first, and shows the board's debug log below. The app and `pio` cannot use the
+port at once, so stop looking for USB boards before using `pio` again.
+
 Flashing keeps saved settings. To erase them too, use `-t erase` and flash again.
 
 ## 4. Listen to it
@@ -174,8 +178,9 @@ quiet, including while it starts. That is what makes it safe to connect to the c
 
 ## Not possible yet
 
-The hub program only simulates traffic, so a module cannot be reached through a real hub. The app and
-`e87` have no screen or command for a module on USB, which is why this guide uses pasted lines.
+The hub program only simulates traffic, so a module cannot be reached through a real hub. `e87`
+has no command for a module on USB. The app has a page for one, but it has not been tried on a real
+board, so this guide uses pasted lines.
 
 ## Test the firmware without a board
 
