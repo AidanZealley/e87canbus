@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use e87_core::can::Bus;
+use e87_core::module::uds::ModuleAddress;
 use e87_engine::{Session, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -24,7 +25,7 @@ use crate::known::{Key, known};
 use crate::live::Live;
 use crate::look::{self, Look as _};
 use crate::sessions::words;
-use crate::shell::{Place, place_icon};
+use crate::shell::{Place, module_icon, place_icon};
 use crate::shortcut;
 
 actions!(search, [ChooseInNewTab]);
@@ -217,7 +218,7 @@ fn find(
         .map(|it| Hit {
             text: it.name.clone(),
             about: it.description.clone(),
-            target: Target::Part(Part::Module(module_node(state, it))),
+            target: Target::Place(Place::Module(ModuleAddress::Can(module_node(state, it)))),
         });
 
     let open = state.session.iter().map(|Session { info, .. }| info);
@@ -233,7 +234,7 @@ fn find(
     let groups = [
         group("Messages", place_icon(&Place::Traffic), messages),
         group("Units", place_icon(&Place::Car), units),
-        group("Modules", IconName::CircuitBoard, modules),
+        group("Modules", module_icon(), modules),
         group(words::MANY, place_icon(&Place::Sessions), sessions),
         // Last, as they mention everything. Enter goes to the thing with that name.
         group("Docs", place_icon(&Place::Docs(None)), docs),

@@ -27,10 +27,14 @@ use crate::look::{self, Look as _, button};
 use crate::problems::grouped;
 use layout::Wired;
 
-/// The user asked to see traffic.
+/// The user asked to see something elsewhere.
 pub enum Show {
+    /// In Traffic.
     Bus(Bus),
+    /// In Traffic.
     Id(Key),
+    /// On its own page.
+    Module(Node),
 }
 
 /// Anything on the diagram.
@@ -129,7 +133,7 @@ fn parts(state: &State) -> Vec<Wired> {
 }
 
 /// Every module heard on K-CAN, and every one that could be there.
-fn modules(state: &State) -> Vec<Node> {
+pub fn modules(state: &State) -> Vec<Node> {
     let heard = state.modules.keys().filter_map(|address| match address {
         ModuleAddress::Can(node) => Some(*node),
         ModuleAddress::Usb(_) => None,
@@ -243,7 +247,7 @@ pub fn access_label(access: Access) -> &'static str {
     }
 }
 
-fn module_status(module: Option<&Module>) -> &'static str {
+pub fn module_status(module: Option<&Module>) -> &'static str {
     match module.map(|module| &module.status) {
         None => "Not heard",
         Some(ModuleStatus::Asking) => "Starting",

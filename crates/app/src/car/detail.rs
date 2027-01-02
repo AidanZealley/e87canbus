@@ -168,6 +168,13 @@ impl CarPage {
                                     .child(Bus::Kcan.label()),
                             )
                             .children(facts),
+                    )
+                    .child(
+                        h_flex().child(
+                            button("show-module").label("Settings").on_click(
+                                cx.listener(move |_, _, _, cx| cx.emit(Show::Module(node))),
+                            ),
+                        ),
                     ),
             )
             .children(definition.map(|it| {

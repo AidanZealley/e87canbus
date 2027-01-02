@@ -1,5 +1,6 @@
 //! The whole app in a headless window, connected to a simulated hub over real TCP.
 
+mod module;
 mod sessions;
 
 use std::fs;
@@ -55,6 +56,10 @@ struct App<'a> {
 impl<'a> App<'a> {
     /// Opens the window on a hub that is already connected and busy.
     fn open(cx: &'a mut TestAppContext) -> Self {
+        Self::open_on(HubRole::Simulated, cx)
+    }
+
+    fn open_on(role: HubRole, cx: &'a mut TestAppContext) -> Self {
         // The engine and hub run on real threads, in real time.
         cx.executor().allow_parking();
         let runtime = Runtime::new().unwrap();
@@ -65,7 +70,7 @@ impl<'a> App<'a> {
             let (buses, received) = Simulated::start();
             let identity = Identity {
                 name: "test hub".into(),
-                role: HubRole::Simulated,
+                role,
             };
             tokio::spawn(serve(listener, identity, buses, received));
             (
@@ -113,7 +118,9 @@ impl<'a> App<'a> {
                 return;
             }
             assert!(Instant::now() < deadline, "gave up waiting for {what}");
+            // Timers in the app follow a clock of their own.
             std::thread::sleep(Duration::from_millis(10));
+            self.cx.executor().advance_clock(Duration::from_millis(10));
         }
     }
 

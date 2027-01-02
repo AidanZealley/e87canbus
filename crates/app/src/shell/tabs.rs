@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use e87_core::module::uds::ModuleAddress;
+
 /// Something the window can show. Everything that opens a page says which with one of these.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
@@ -10,6 +12,8 @@ pub enum Place {
     Sessions,
     /// A file in `docs/`, or none when that could not be read.
     Docs(Option<PathBuf>),
+    /// Each has a page of its own, so several can be open.
+    Module(ModuleAddress),
 }
 
 impl Place {
