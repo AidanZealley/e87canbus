@@ -10,6 +10,7 @@ use super::*;
 const PAD: ModuleAddress = ModuleAddress::Can(Node::new(1));
 const STEERING: ModuleAddress = ModuleAddress::Can(Node::new(2));
 const BRIGHTNESS: u16 = 0x0100;
+const BUTTONS: u16 = 0x0200;
 
 impl App<'_> {
     fn module(&self, address: &ModuleAddress) -> Option<Module> {
@@ -157,6 +158,53 @@ fn nothing_is_sent_to_a_module_until_someone_allows_it(cx: &mut TestAppContext) 
     app.press("enter");
     app.let_things_settle();
     assert!(!app.pad_is_unsaved());
+}
+
+#[gpui_kit::test]
+fn a_module_that_goes_quiet_keeps_its_last_values_out_of_reach(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.open_pad();
+    app.type_brightness("90");
+    // Silent from now on, as if its power had gone.
+    let (address, access) = (PAD, Access::Listen);
+    let request = ModuleRequest::SetAccess { access };
+    app.run(Command::Module { address, request });
+    app.wait("the notice", |app| app.shows("gone-quiet"));
+    assert!(app.shows("slider-256"), "the last values went too");
+    app.press("enter");
+    app.let_things_settle();
+    assert!(!app.shows("refused-256"), "tried to send it");
+}
+
+#[gpui_kit::test]
+fn a_button_is_pointed_at_something_and_lit(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.open_pad();
+    let button = |app: &App, number: u16| match &app.module(&PAD).unwrap().settings
+        [&(BUTTONS + number - 1)]
+    {
+        Value::Button(button) => button.clone(),
+        other => panic!("{other:?}"),
+    };
+    app.click("button-1");
+    app.press("right");
+    app.press("down");
+    app.click("button-action");
+    // It opens on what the button does now, which is nothing.
+    app.press("down");
+    app.press("enter");
+    app.wait("the button to do it", |app| button(app, 6).is_some());
+    let first = app.engine.state().borrow().actions[0].clone();
+    assert_eq!(button(&app, 6).unwrap().sequence, first.sequence);
+    // It commands the car, which the pad may not.
+    app.wait("the mark", |app| app.shows("held-back-6"));
+
+    app.click("Blue");
+    app.wait("the colour", |app| {
+        button(app, 6).unwrap().colour == [0, 0, 255]
+    });
+    assert_eq!(button(&app, 6).unwrap().sequence, first.sequence);
+    assert_eq!(button(&app, 1), None);
 }
 
 #[gpui_kit::test]

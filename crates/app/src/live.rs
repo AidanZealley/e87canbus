@@ -36,6 +36,10 @@ struct Flow {
     per_second: f32,
 }
 
+/// The hub reports once a second. A count that has not moved for longer than this is a silent bus,
+/// and not just one that has not been reported on again.
+const SILENT: f32 = 1.5;
+
 /// Long enough for every highlight to fade once traffic stops.
 const SETTLING: Duration = Duration::from_secs(2);
 
@@ -175,14 +179,15 @@ impl LiveTrace {
 }
 
 impl Flow {
-    /// The hub reports once a second, and again whenever anything else about a bus changes.
+    /// Called for every change of state, most of which are not about this bus. The hub reports on it
+    /// once a second, and again whenever anything else about it changes.
     fn count(&mut self, total: u64, now: Instant) {
         let Some((at, before)) = self.last else {
             self.last = Some((now, total));
             return;
         };
         let seconds = (now - at).as_secs_f32();
-        if seconds < 0.5 {
+        if seconds < 0.5 || (total == before && seconds < SILENT) {
             return;
         }
         self.per_second = total.saturating_sub(before) as f32 / seconds;
@@ -245,5 +250,16 @@ mod tests {
         assert_eq!(flow.per_second, 100.0);
         flow.count(1_300, after(2_000));
         assert_eq!(flow.per_second, 200.0);
+        // A module's readings change the state several times between reports.
+        for ms in [2_250, 2_500, 2_750] {
+            flow.count(1_300, after(ms));
+        }
+        assert_eq!(flow.per_second, 200.0);
+        flow.count(1_500, after(3_000));
+        assert_eq!(flow.per_second, 200.0);
+        for ms in [4_000, 4_600] {
+            flow.count(1_500, after(ms));
+        }
+        assert_eq!(flow.per_second, 0.0);
     }
 }

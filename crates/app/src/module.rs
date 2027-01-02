@@ -5,6 +5,7 @@
 //! word too. What a person is part way through, and a change the module has not answered yet, are
 //! all this page knows by itself.
 
+mod buttons;
 mod detail;
 mod settings;
 
@@ -45,6 +46,7 @@ const CONTEXT: &str = "ModulePage";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([shortcut("secondary-s", Save, Some(CONTEXT), cx)]);
+    buttons::bind_keys(cx);
 }
 
 /// The user wants to change what may be sent on K-CAN.
@@ -64,6 +66,10 @@ pub struct ModulePage {
     edits: BTreeMap<u16, Edit>,
     numbers: BTreeMap<u16, NumberField>,
     tries: Tries,
+    /// The button being looked at, by its setting id.
+    chosen: Option<u16>,
+    /// The pad is one stop for the Tab key, and the arrows go round it.
+    pad: FocusHandle,
     focus: FocusHandle,
     _live_changed: Subscription,
     _asking: Task<()>,
@@ -171,6 +177,8 @@ impl ModulePage {
             edits: BTreeMap::new(),
             numbers: BTreeMap::new(),
             tries: Tries::Known { unsaved: false },
+            chosen: None,
+            pad: cx.focus_handle().tab_stop(true),
             focus: cx.focus_handle(),
             _live_changed,
             _asking,
@@ -517,7 +525,7 @@ impl Render for ModulePage {
                         .min_w_0()
                         .h_full()
                         .overflow_y_scroll()
-                        .child(self.render_settings(definition, cx)),
+                        .child(self.render_settings(definition, window, cx)),
                 )
                 .child(
                     div()
