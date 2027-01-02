@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cancraft_core::can::{Access, Frame, TimedFrame};
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
 use cancraft_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -12,10 +13,11 @@ use tokio::time::{MissedTickBehavior, interval};
 use crate::clock::now_us;
 use crate::link::{Link, LinkEvent};
 use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Sessions};
+use crate::playback::Playback;
 use crate::project::Project;
-use crate::recording::{self, Recording};
+use crate::recording::{self, Recording, SavedSession};
 use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
-use crate::state::{Connection, HubInfo, State, Trace};
+use crate::state::{Connection, HubInfo, Playing, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
@@ -57,6 +59,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
         latest: Trace::default(),
         trace_changed: false,
         hub_repeats: Vec::new(),
+        playback: None,
         state,
         trace,
         frames,
@@ -80,6 +83,8 @@ struct Actor {
     trace_changed: bool,
     /// What the hub was last told to repeat. Empty for a new connection.
     hub_repeats: Vec<RepeatingFrame>,
+    /// [`State`] says which session this is, and how far it has got.
+    playback: Option<Playback>,
     state: watch::Sender<Arc<State>>,
     trace: watch::Sender<Arc<Trace>>,
     frames: broadcast::Sender<Arc<[TimedFrame]>>,
@@ -97,9 +102,11 @@ impl Actor {
                 }
                 happened = self.modules.next() => self.module_did(happened),
                 Some(event) = next_event(&mut self.link) => self.heard(event),
+                position = progress(&mut self.playback) => self.played(position),
                 _ = refresh.tick() => self.refresh(),
             }
             self.update_repeats();
+            self.check_playback();
         }
     }
 
@@ -144,6 +151,11 @@ impl Actor {
             Command::SetAccess { bus, access } => self.ask(ToHub::SetAccess { bus, access }),
             Command::Send { frames } => self.ask(ToHub::Send { frames }),
             Command::SetRepeating { frames } => self.set_repeating(frames, by),
+            Command::Play { session } => self.play(session),
+            Command::StopPlaying => {
+                self.played(None);
+                Ok(Done::Done)
+            }
             Command::SaveMessage { message } => {
                 self.edit_messages(|messages| messages.upsert(message))
             }
@@ -275,6 +287,9 @@ impl Actor {
             Command::Answer { .. } | Command::Approve { .. } => {
                 return refuse("only a person can answer or approve, in the app".into());
             }
+            Command::Play { .. } => {
+                return refuse("only a person can play a recording, in the app".into());
+            }
             Command::UseUsb { .. } => {
                 return refuse("only a person can use USB boards, in the app".into());
             }
@@ -287,6 +302,7 @@ impl Actor {
             Command::Connect { .. }
             | Command::Disconnect
             | Command::SetAccess { .. }
+            | Command::StopPlaying
             | Command::SaveMessage { .. }
             | Command::RemoveMessage { .. }
             | Command::Module { .. }
@@ -377,6 +393,61 @@ impl Actor {
             if self.ask(ToHub::SetRepeating { frames }).is_ok() {
                 self.hub_repeats = kept;
             }
+        }
+    }
+
+    fn play(&mut self, session: String) -> Result<Done, CommandError> {
+        let failed = |reason: String| Err(CommandError::Failed(reason));
+        let state = self.state.borrow().clone();
+        let (Connection::Connected { hub, .. }, Some((link, _))) = (&state.connection, &self.link)
+        else {
+            return Err(CommandError::NotConnected);
+        };
+        if hub.role == HubRole::Car {
+            return failed("a hub in the car never plays recordings".into());
+        }
+        let buses: BTreeSet<Bus> = Bus::ALL
+            .into_iter()
+            .filter(|bus| state.access(*bus) == Access::Car)
+            .collect();
+        if buses.is_empty() {
+            return failed("allow sending the car's messages on a bus first".into());
+        }
+        let playback = SavedSession::read(self.project.root(), &session)
+            .and_then(|recording| Playback::start(&recording, buses, link.requests()));
+        match playback {
+            Ok(playback) => self.playback = Some(playback),
+            Err(error) => return failed(error.to_string()),
+        }
+        self.change(|state| {
+            state.playing = Some(Playing {
+                session,
+                position_us: 0,
+            });
+        });
+        Ok(Done::Done)
+    }
+
+    /// `None` means that it is over.
+    fn played(&mut self, position: Option<u64>) {
+        if position.is_none() {
+            self.playback = None;
+        }
+        self.change(|state| match (position, &mut state.playing) {
+            (Some(position_us), Some(playing)) => playing.position_us = position_us,
+            _ => state.playing = None,
+        });
+    }
+
+    /// Playing ends with the access it started with, including when the hub goes away, so it never
+    /// resumes by itself.
+    fn check_playback(&mut self) {
+        let state = self.state.borrow().clone();
+        let allowed = |bus: &Bus| state.access(*bus) == Access::Car;
+        if let Some(playback) = &self.playback
+            && !playback.buses.iter().all(allowed)
+        {
+            self.played(None);
         }
     }
 
@@ -627,6 +698,13 @@ fn check_sendable(frames: &[Frame]) -> Result<(), CommandError> {
             frame.bus.label()
         ))),
         None => Ok(()),
+    }
+}
+
+async fn progress(playback: &mut Option<Playback>) -> Option<u64> {
+    match playback {
+        Some(playback) => playback.progress().await,
+        None => std::future::pending().await,
     }
 }
 

@@ -74,6 +74,10 @@ impl Project {
         Firmware::in_project(&self.root)
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn sessions(&self) -> PathBuf {
         self.root.join("sessions")
     }

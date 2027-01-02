@@ -33,7 +33,8 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
    saved settings are damaged. Only its own saved setting lets a module start any higher.
 2. F-CAN is never above `listen`.
 3. A hub returns to `listen` when the client that asked for more goes away, for any reason.
-4. A hub wired into the car never imitates the car's own units with repeating frames.
+4. A hub wired into the car never imitates the car's own units, by repeating frames or playing a
+   recording.
 5. Steering assistance is off unless road speed is current and plausible.
 6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
 7. Lost frames are counted and shown, never hidden.
@@ -67,6 +68,13 @@ the session.
 
 All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
 be days out, so the engine corrects it once per connection.
+
+### Playing a session to a bench
+
+A person can play a saved session to a bench hub, so modules see the traffic that the car sent. The
+engine keeps the time and the hub sends. Only buses at `car` are played, so never F-CAN. Frames that
+the hub sent at the time are left out, and so are our modules' own ids, because the real modules are
+on the bench. Playing ends with the recording, the access or the connection, and never resumes.
 
 ### Sharing one engine
 
