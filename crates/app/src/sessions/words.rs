@@ -18,8 +18,8 @@ pub fn invitation(session: &SessionInfo) -> String {
         goal => format!("What I want to find out: {goal}"),
     };
     format!(
-        "I am in the car with the E87 app open, and a session called \"{}\" is recording. Join it \
-         and help me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `e87 help` and \
+        "I am in the car with the app open, and the {ONE} \"{}\" is recording. Join it and help \
+         me.\n\n{goal}\n\nRead docs/sniffing.md first, then run `e87 help` and \
          `e87 status`. I see your requests on my screen and answer there.",
         session.title
     )

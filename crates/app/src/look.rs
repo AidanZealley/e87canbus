@@ -42,6 +42,10 @@ pub const TAB_WIDTH: Pixels = px(176.);
 pub const BUTTON: Pixels = px(26.);
 pub const DOT: Pixels = px(6.);
 
+/// The search box, and how far down the window it opens.
+pub const SEARCH: Pixels = px(600.);
+pub const SEARCH_TOP: Pixels = px(92.);
+
 /// Long text is set larger, and no wider than is easy to read.
 pub const ARTICLE: Pixels = px(704.);
 pub const ARTICLE_TEXT: Pixels = px(14.5);
@@ -136,6 +140,11 @@ impl Palette {
             Bus::Ptcan => self.ptcan,
             Bus::Fcan => self.fcan,
         }
+    }
+
+    /// Behind words that were searched for.
+    pub fn found(&self) -> Hsla {
+        Hsla::from(self.kcan).opacity(0.3)
     }
 
     /// The same colours for the components to use.
