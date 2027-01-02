@@ -12,16 +12,24 @@ const STEERING: ModuleAddress = ModuleAddress::Can(Node::new(2));
 const BRIGHTNESS: u16 = 0x0100;
 const BUTTONS: u16 = 0x0200;
 
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => Some(*number),
+        _ => None,
+    }
+}
+
 impl App<'_> {
     fn module(&self, address: &ModuleAddress) -> Option<Module> {
         self.engine.state().borrow().modules.get(address).cloned()
     }
 
     fn brightness(&self) -> Option<f64> {
-        match self.module(&PAD)?.settings.get(&BRIGHTNESS)? {
-            Value::Number(number) => Some(*number),
-            _ => None,
-        }
+        number(self.module(&PAD)?.settings.get(&BRIGHTNESS)?)
+    }
+
+    fn saved_brightness(&self) -> Option<f64> {
+        number(self.module(&PAD)?.saved.get(&BRIGHTNESS)?)
     }
 
     fn pad_is_unsaved(&self) -> bool {
@@ -104,10 +112,9 @@ fn saving_includes_the_value_being_typed(cx: &mut TestAppContext) {
     app.open_pad();
     app.type_brightness("100");
     app.press("secondary-s");
-    app.wait("it to be tried", |app| app.brightness() == Some(100.));
-    // The module only says whether that is unsaved a moment later.
-    app.let_things_settle();
-    assert!(!app.pad_is_unsaved());
+    app.wait("it to be saved", |app| {
+        app.saved_brightness() == Some(100.) && !app.pad_is_unsaved()
+    });
     let (address, request) = (PAD, ModuleRequest::Restart);
     app.run(Command::Module { address, request });
     assert_eq!(app.brightness(), Some(100.));
@@ -303,7 +310,9 @@ fn settings_that_could_not_be_read_are_asked_for_again_by_hand(cx: &mut TestAppC
     // The pad is only pretend, so reading it fails.
     app.wait("the reason", |app| app.shows("not-read"));
     app.click("read-again");
-    app.wait("the button to go", |app| !app.shows("read-again"));
+    // Looked at before anything else runs, because the next answer may come at once.
+    app.cx.update(|window, cx| window.render_frame(cx));
+    assert!(!app.shows("read-again"));
     app.wait("the reason again", |app| app.shows("not-read"));
 }
 
