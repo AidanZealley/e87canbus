@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
 use cancraft_core::hub::{HubRole, Link};
-use cancraft_engine::{Command, Done, Engine, Project, now_us};
+use cancraft_engine::{Command, Done, Engine, Project, State, now_us};
 use cancraft_hub::buses::{Buses, Health, Received};
 use cancraft_hub::simulated::practice;
 use common::{connected_in, hub_as, hub_with, project_folder, until};
@@ -19,8 +19,16 @@ use tokio::sync::mpsc;
 
 /// Runs `cancraft` in the project folder. Returns what it printed, or its error.
 async fn cancraft(root: &Path, arguments: &[&str]) -> Result<String, String> {
+    cancraft_reading(root, arguments, "").await
+}
+
+/// The same, with something for it to read.
+async fn cancraft_reading(root: &Path, arguments: &[&str], text: &str) -> Result<String, String> {
+    let input = root.join(format!("{}.txt", arguments[0]));
+    std::fs::write(&input, text).unwrap();
+    let input = std::fs::File::open(input).unwrap();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cancraft"));
-    command.current_dir(root).args(arguments);
+    command.current_dir(root).args(arguments).stdin(input);
     let output = tokio::task::spawn_blocking(move || command.output().unwrap())
         .await
         .unwrap();
@@ -194,6 +202,31 @@ async fn an_agent_and_a_person_find_a_button() {
         .unwrap();
     let log = cancraft(&root, &["log"]).await.unwrap();
     assert!(log.contains("agent finding: Bit 0 kcan:0x316"), "{log}");
+
+    // And can become something for a button to do, if the person agrees.
+    let copied = cancraft(&root, &["function", "copy", "kcan:0x316"]);
+    let copied = copied.await.unwrap();
+    assert!(copied.contains("FDFF"), "{copied}");
+    let proposing = tokio::spawn({
+        let (root, copied) = (root.clone(), copied.clone());
+        let propose = ["function", "propose", "Press DTC from the pad"];
+        async move { cancraft_reading(&root, &propose, &copied).await }
+    });
+    let waiting = |state: &State| {
+        let open = state.investigation.as_ref().unwrap();
+        open.unanswered().next().map(|entry| entry.number)
+    };
+    let state = until(&person, |state| waiting(state).is_some()).await;
+    let answer = Command::Answer {
+        entry: waiting(&state).unwrap(),
+        yes: true,
+        text: String::new(),
+    };
+    person.run(answer).await.unwrap();
+    let answered = proposing.await.unwrap().unwrap();
+    assert!(answered.contains("-> yes"), "{answered}");
+    let functions = cancraft(&root, &["function", "list"]).await.unwrap();
+    assert!(functions.contains("dtc-button likely"), "{functions}");
 
     let refused = cancraft(&root, &["send", "kcan:711#00"]).await.unwrap_err();
     assert!(refused.contains("has not been approved"), "{refused}");

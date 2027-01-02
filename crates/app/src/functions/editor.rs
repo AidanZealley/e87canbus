@@ -361,7 +361,7 @@ impl Render for Editor {
 }
 
 /// How it is sent, where that is not just once for each press.
-fn also(sequence: &Sequence) -> Option<String> {
+pub fn also(sequence: &Sequence) -> Option<String> {
     match (sequence.trigger, sequence.repeat) {
         (Trigger::WhileHeld, _) => Some("Sent again and again while the button is held.".into()),
         (Trigger::Press, 1) => None,

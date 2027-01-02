@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail, ensure};
-use args::{Action, FrameArg, IdArg, MessageAction, Options};
+use args::{Action, FrameArg, FunctionAction, IdArg, MessageAction, Options};
+use cancraft_core::action::{self, WHILE_STABILITY_CONTROL_WORKS};
 use cancraft_core::can::{Access, Bus};
-use cancraft_core::catalogue::Messages;
+use cancraft_core::catalogue::{Actions, CarAction, Confidence, Messages};
 use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
 use cancraft_engine::narrow::{Narrowing, narrow};
@@ -62,6 +63,14 @@ async fn main() -> anyhow::Result<()> {
             show::narrowing(&narrowing, &messages);
             Ok(())
         }
+        Action::Function {
+            action:
+                FunctionAction::Copy {
+                    id,
+                    name,
+                    investigation,
+                },
+        } => copy(&root, id, name, investigation).await,
         Action::Serve { hub } => serve(root, hub).await,
         action => run(&joined(&root).await?, &root, action, json).await,
     }
@@ -218,6 +227,7 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
         }
         Action::Connect { address } => connect(engine, address).await,
         Action::Message { action } => message(engine, action).await,
+        Action::Function { action } => function(engine, root, action, json).await,
         Action::Investigations
         | Action::Log { .. }
         | Action::Compare { .. }
@@ -326,6 +336,63 @@ async fn message(engine: &Engine, action: MessageAction) -> anyhow::Result<()> {
         MessageAction::Remove { id } => {
             let IdArg(bus, id) = id;
             done(engine, Command::RemoveMessage { bus, id }).await
+        }
+    }
+}
+
+/// Prints what a button would send to do what was tried. Checked and named before it is proposed.
+async fn copy(
+    root: &Path,
+    id: IdArg,
+    name: Option<String>,
+    investigation: Option<String>,
+) -> anyhow::Result<()> {
+    ensure!(id.0 == Bus::Kcan, "a button pad is only on K-CAN");
+    let recording = saved(root, investigation).await?;
+    let press = recording.press(id.1);
+    let mut sequence = press.map_err(|why| anyhow::anyhow!("nothing to copy: {why}"))?;
+    sequence.blocked_when = Some(WHILE_STABILITY_CONTROL_WORKS);
+    let messages = names(root, &recording).await?;
+    let known = messages.get(id.0, id.1).map(|it| it.name.clone());
+    let name = name.or(known);
+    let name = name.with_context(|| format!("{id} has no name, so give one with --name"))?;
+    let action = CarAction {
+        confidence: Confidence::Likely,
+        evidence: vec![recording.investigation.info.name.clone()],
+        action: action::Action {
+            key: Actions::default().free_key(&name),
+            name,
+            description: String::new(),
+            sequence,
+        },
+    };
+    let actions = vec![action];
+    print!("{}", Actions { actions }.to_toml()?);
+    Ok(())
+}
+
+async fn function(
+    engine: &Engine,
+    root: &Path,
+    action: FunctionAction,
+    json: bool,
+) -> anyhow::Result<()> {
+    match action {
+        FunctionAction::List => {
+            show::functions(&engine.state().borrow().actions);
+            Ok(())
+        }
+        FunctionAction::Copy { .. } => unreachable!("works with nothing running"),
+        FunctionAction::Propose { text, timeout } => {
+            let mut written = String::new();
+            std::io::stdin().read_to_string(&mut written)?;
+            let Actions { actions } = Actions::parse(&written)?;
+            let [action] = <[CarAction; 1]>::try_from(actions)
+                .ok()
+                .context("expected one [[action]] table on stdin")?;
+            let entry = add(engine, Command::Propose { text, action }).await?;
+            let news = wait::answer(engine, root, entry, timeout).await?;
+            report(root, news, json).await
         }
     }
 }

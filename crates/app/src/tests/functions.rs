@@ -99,3 +99,26 @@ fn a_function_is_corrected_and_deleted(cx: &mut TestAppContext) {
     delete(&mut app);
     app.wait("it to go", |app| app.function("fog-strobe").is_none());
 }
+
+#[gpui_kit::test]
+fn an_agent_proposes_and_the_person_saves(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.run(Command::Reopen {
+        investigation: "dtc".into(),
+    });
+    app.press("secondary-3");
+    app.wait("it", |app| app.shows("make-function-3"));
+    let mut action = app.function("dsc-off").unwrap();
+    action.action.key = "dtc".into();
+    let text = "Press DTC from the pad".into();
+    let agent = app.engine.for_agent();
+    let propose = Command::Propose { text, action };
+    app.runtime.block_on(agent.run(propose)).unwrap();
+    app.wait("what it would do", |app| app.shows("proposed"));
+    // There is nothing to try, only something to decide.
+    assert!(!app.shows("try-4"));
+    assert!(app.function("dtc").is_none());
+    app.click("yes-4");
+    app.wait("it to be saved", |app| app.function("dtc").is_some());
+    app.wait("the question to go", |app| !app.shows("proposed"));
+}

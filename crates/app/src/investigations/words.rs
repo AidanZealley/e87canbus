@@ -391,17 +391,20 @@ pub fn entry(entry: &Entry, investigation: &InvestigationInfo) -> (String, Strin
         }
         What::Ask {
             text,
-            frames,
+            action,
             answer,
             ..
         } => {
             let number = entry.number;
-            let verdict = match (answer, frames.is_empty()) {
-                (None, _) => "waiting",
-                (Some(answer), true) if answer.yes => "done",
-                (Some(_), true) => "could not",
-                (Some(answer), false) if answer.yes => "allowed",
-                (Some(_), false) => "refused",
+            let (yes, no) = match action {
+                Some(_) => ("saved", "not saved"),
+                None if entry.what.is_to_do() => ("done", "could not"),
+                None => ("allowed", "refused"),
+            };
+            let verdict = match answer {
+                None => "waiting",
+                Some(answer) if answer.yes => yes,
+                Some(_) => no,
             };
             let reply = answer.iter().map(|answer| answer.text.as_str());
             let said: Vec<&str> = std::iter::once(text.as_str())

@@ -6,9 +6,9 @@ use std::fs;
 
 use cancraft_core::action::Style;
 use cancraft_core::can::CanId;
-use cancraft_core::catalogue::{Actions, Confidence};
+use cancraft_core::catalogue::{Actions, CarAction, Confidence};
 use cancraft_core::profile::{Placed, Profile, Profiles};
-use cancraft_engine::{Command, CommandError, Engine, Project};
+use cancraft_engine::{Command, CommandError, Done, Engine, Project, SavedInvestigation, What};
 use common::project_folder;
 
 #[tokio::test]
@@ -136,4 +136,81 @@ async fn a_person_lays_out_a_pad_and_an_agent_cannot() {
     let name = "Wet".into();
     engine.run(Command::RemoveProfile { name }).await.unwrap();
     assert_eq!(engine.state().borrow().profiles, Profiles::default());
+}
+
+#[tokio::test]
+async fn an_agent_proposes_what_a_button_can_do_and_a_person_decides() {
+    let root = project_folder();
+    let engine = Engine::start(Project::open(&root).unwrap());
+    let saved = || {
+        let text = fs::read_to_string(root.join("car/actions.toml")).unwrap();
+        Actions::parse(&text).unwrap()
+    };
+    let before = saved();
+    let mut dtc = before.get("dsc-off").unwrap().clone();
+    dtc.action.key = "dtc".into();
+    dtc.action.name = "DTC".into();
+    let agent = engine.for_agent();
+    let propose = |change: fn(&mut CarAction)| {
+        let mut action = dtc.clone();
+        change(&mut action);
+        let text = "May a button do this?".into();
+        agent.run(Command::Propose { text, action })
+    };
+    assert_eq!(
+        propose(|_| {}).await,
+        Err(CommandError::NoInvestigation),
+        "nowhere to ask"
+    );
+    let (title, goal) = ("DTC".into(), String::new());
+    let start = Command::StartInvestigation { title, goal };
+    engine.run(start).await.unwrap();
+
+    let refused = [
+        propose(|it| it.confidence = Confidence::Confirmed).await,
+        propose(|it| it.action.key = "dsc-on".into()).await,
+        propose(|it| {
+            // Harmless as far as anyone knows, but leaving the check out is not an agent's choice.
+            it.action.sequence.steps[0].id = CanId::new(0x2B4);
+            it.action.sequence.blocked_when = None;
+        })
+        .await,
+    ];
+    assert!(
+        refused
+            .iter()
+            .all(|it| matches!(it, Err(CommandError::Failed(_)))),
+        "{refused:?}"
+    );
+
+    let proposed = async || match propose(|_| {}).await.unwrap() {
+        Done::Added(entry) => entry,
+        done => panic!("{done:?}"),
+    };
+    let answer = |entry, yes| Command::Answer {
+        entry,
+        yes,
+        text: String::new(),
+    };
+    let first = proposed().await;
+    let refused = agent.run(answer(first, true)).await;
+    assert!(matches!(refused, Err(CommandError::NotAllowed(_))));
+    engine.run(answer(first, false)).await.unwrap();
+    assert_eq!(saved(), before);
+
+    let second = proposed().await;
+    engine.run(answer(second, true)).await.unwrap();
+    assert_eq!(saved().get("dtc"), Some(&dtc));
+    assert_eq!(engine.state().borrow().actions, saved());
+    assert!(engine.run(answer(second, true)).await.is_err(), "twice");
+
+    // What was asked is part of the investigation, as it was asked.
+    let state = engine.state().borrow().clone();
+    let name = state.investigation.as_ref().unwrap().info.name.clone();
+    let read = SavedInvestigation::read(&root, &name).unwrap();
+    let What::Ask { action, answer, .. } = &read.investigation.entry(second).unwrap().what else {
+        panic!("not a request");
+    };
+    assert_eq!(action.as_deref(), Some(&dtc));
+    assert!(answer.as_ref().unwrap().yes);
 }

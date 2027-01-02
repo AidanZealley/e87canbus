@@ -160,7 +160,9 @@ because those would be saved too.
 
 What was found in a practice car cannot go on a pad plugged in by USB, because that pad is a real one.
 
-Only a person changes what buttons can do, or a profile, or a pad.
+Only a person changes what buttons can do, or a profile, or a pad. An agent proposes a function as a
+request in the open investigation, and the person's yes saves it as it was shown. A proposal always
+has the DSC check, never claims to work from a button and never replaces a function.
 
 ## Module ids on K-CAN
 

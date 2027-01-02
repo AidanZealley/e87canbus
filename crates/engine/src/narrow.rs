@@ -622,6 +622,7 @@ mod tests {
             let ask = What::Ask {
                 text: String::new(),
                 frames: Vec::new(),
+                action: None,
                 countdown: None,
                 answer: None,
             };
@@ -886,6 +887,7 @@ mod tests {
         let ask = What::Ask {
             text: String::new(),
             frames: Vec::new(),
+            action: None,
             countdown: Some(plan.clone()),
             answer: None,
         };

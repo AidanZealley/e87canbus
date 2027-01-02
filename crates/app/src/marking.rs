@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cancraft_engine::{Command, Done, EntryNumber, Investigation, What};
+use cancraft_engine::{Command, Done, EntryNumber, Investigation};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::{Context, Entity, Subscription, Window};
@@ -82,9 +82,8 @@ impl Marking {
     /// answer, otherwise the only one it could be.
     pub fn trying(&self, investigation: &Investigation) -> Option<EntryNumber> {
         let waiting = investigation.unanswered().filter(|entry| {
-            // Being asked for permission is nothing to try, and a target marks itself.
-            matches!(&entry.what, What::Ask { frames, .. } if frames.is_empty())
-                && investigation.led_by(entry.number).is_none()
+            // A target marks itself.
+            entry.what.is_to_do() && investigation.led_by(entry.number).is_none()
         });
         let waiting: Vec<EntryNumber> = waiting.map(|entry| entry.number).collect();
         match (self.chosen, waiting.as_slice()) {

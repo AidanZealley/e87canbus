@@ -8,10 +8,12 @@ use cancraft_core::catalogue::{CarAction, Confidence};
 use cancraft_engine::State;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::v_flex;
-use gpui_kit::{InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div};
+use gpui_kit::{App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div};
 
-use crate::look::Palette;
+use crate::inspector::mono;
+use crate::look::{Look as _, Palette};
 
+use editor::also;
 pub use editor::{Draft, confirm_delete, edit, lines_of, make};
 
 pub fn find(state: &State, key: &str) -> Option<Action> {
@@ -54,6 +56,40 @@ fn meaning(confidence: Confidence) -> &'static str {
 fn sources(action: &CarAction) -> impl Iterator<Item = String> {
     let evidence = action.evidence.iter();
     evidence.map(|it| it.trim_start_matches("https://").to_owned())
+}
+
+/// What an agent would have a button do, for a person to decide on.
+pub fn render_proposed(action: &CarAction, cx: &App) -> impl IntoElement + use<> {
+    let palette = cx.palette();
+    let Action {
+        name,
+        description,
+        sequence,
+        ..
+    } = &action.action;
+    let messages = sequence.steps.iter().map(|step| {
+        let wait = Some(step.wait_ms).filter(|ms| *ms > 0);
+        let wait = wait.map(|ms| format!(", wait {ms} ms")).unwrap_or_default();
+        let line = format!("{} {}{wait}", step.id, step.data);
+        mono(cx).text_color(palette.text).child(line)
+    });
+    let sources = sources(action).map(|it| div().truncate().child(it));
+    v_flex()
+        .id("proposed")
+        .test_support()
+        .gap_1()
+        .min_w_0()
+        .text_color(palette.quiet)
+        .child(div().text_color(palette.ink).child(name.clone()))
+        .children(Some(description.clone()).filter(|it| !it.is_empty()))
+        .children(messages)
+        .children(also(sequence))
+        .child(meaning(action.confidence))
+        .children(sources)
+        .child(
+            "Saving lets you choose it for a button. Nothing is sent, and no pad changes. The pad \
+             will check stability control first.",
+        )
 }
 
 /// What to know before giving it to a button.
