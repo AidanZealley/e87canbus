@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
+use cancraft_core::module::is_module_id;
 use cancraft_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
@@ -83,6 +84,12 @@ fn why_not(state: &State, frame: &Frame) -> Option<String> {
         let bus = bus.label();
         Some(format!("{bus} is at {access:?}, which does not allow {id}"))
     }
+}
+
+/// Whether a recording being played is already speaking for the car. Our modules' own ids are never
+/// played, so those can still be repeated.
+fn is_played_over(state: &State, frame: &Frame) -> bool {
+    state.playing.is_some() && !is_module_id(frame.id)
 }
 
 /// Different for every engine, so each can tell whether the hub means it or another laptop.
@@ -370,6 +377,26 @@ impl Actor {
             if let Some(reason) = frames.iter().find_map(|it| why_not(&state, &it.frame)) {
                 return refuse(reason);
             }
+            if frames.iter().any(|it| is_played_over(&state, &it.frame)) {
+                return refuse("a recording is being played as the car".into());
+            }
+            // Two of one message would tell a module two things at once.
+            let others = match by {
+                Author::Agent => state.repeating.clone(),
+                Author::Person | Author::Engine => {
+                    let open = state.investigation.iter();
+                    open.flat_map(Investigation::repeats).collect()
+                }
+            };
+            let id = |it: &RepeatingFrame| (it.frame.bus, it.frame.id);
+            let mut taken = frames.iter().map(id);
+            if let Some((_, id)) = taken.find(|mine| others.iter().any(|it| id(it) == *mine)) {
+                let who = match by {
+                    Author::Agent => "the person",
+                    Author::Person | Author::Engine => "an agent",
+                };
+                return refuse(format!("{who} is already repeating {id}"));
+            }
         }
         if by == Author::Agent {
             return self.in_investigation(|investigation| {
@@ -382,11 +409,13 @@ impl Actor {
     }
 
     /// Brings the hub's repeats into line with the state, which is the only record of what should
-    /// be repeating. Repeats end with access, as they do in the hub, so none resume by themselves
-    /// when access returns.
+    /// be repeating. Repeats end with access, as they do in the hub, and when a recording starts
+    /// speaking for the car. None resume by themselves afterwards.
     fn update_repeats(&mut self) {
         let state = self.state.borrow().clone();
-        let allowed = |it: &RepeatingFrame| state.may_send(it.frame.bus, it.frame.id);
+        let allowed = |it: &RepeatingFrame| {
+            state.may_send(it.frame.bus, it.frame.id) && !is_played_over(&state, &it.frame)
+        };
         let wanted = state.repeats();
         let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
         if !ended.is_empty() {

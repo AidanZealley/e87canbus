@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use super::title_bar::icon;
 use super::{ChangeHub, Place, Shell, ShowSearch, dot, named};
+use crate::bench::is_bench;
 use crate::car::modules;
 use crate::live;
 use crate::look::{self, Look as _};
@@ -25,6 +26,7 @@ use crate::problems::{frames, grouped};
 
 impl Shell {
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let bench = is_bench(self.live.read(cx).state());
         v_flex()
             .flex_none()
             .w(look::SIDEBAR)
@@ -51,6 +53,7 @@ impl Shell {
             .child(self.render_link("Car", Place::Car, cx))
             .child(self.render_link("Traffic", Place::Traffic, cx))
             .child(self.render_link("Investigations", Place::Investigations, cx))
+            .children(bench.then(|| self.render_link("Bench", Place::Bench, cx)))
             .child(self.render_docs(cx))
             .child(self.render_docs_list(cx))
             .child(

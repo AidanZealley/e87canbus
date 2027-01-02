@@ -92,6 +92,10 @@ An agent's repeating frames are part of their approvals. The engine compares wha
 repeating with what it last told the hub after everything it does, so ending an approval, an
 investigation or access always ends the repeat. So does another computer taking the bus.
 
+Only one of them speaks for the car at a time. A person and an agent cannot repeat the same message,
+and whoever started first keeps it. Playing a recording ends every repeat of the car's ids, and none
+can start until it is over. Our modules' own ids are never played, so those can still be repeated.
+
 ## Module ids on K-CAN
 
 Each module type has a node number from 1 to 15 and four ids:

@@ -1,5 +1,6 @@
 //! The desktop app. It shows the engine's state and sends it commands; it keeps no copy of either.
 
+mod bench;
 mod car;
 mod docs;
 mod hub_dialog;

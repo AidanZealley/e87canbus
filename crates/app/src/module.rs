@@ -40,10 +40,10 @@ use gpui_kit::{
 };
 use tokio::sync::mpsc;
 
+use crate::inspector::notice;
 use crate::known::module_name;
 use crate::live::{Live, sentence};
 use crate::look::{self, Look as _, button};
-use crate::shell::dot;
 use crate::shortcut;
 use firmware::{Builds, Install, Looking};
 use settings::{Edit, NumberField};
@@ -425,19 +425,7 @@ impl ModulePage {
             .modules
             .get(&self.address)
             .is_some_and(|module| !module.settings.is_empty());
-        let notice = |id: &'static str, text: String| {
-            h_flex()
-                .id(id)
-                .test_support()
-                .flex_none()
-                .gap_3()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(palette.line)
-                .child(dot(palette.warning))
-                .child(div().flex_1().min_w_0().child(text))
-        };
+        let notice = |id, text| notice(id, text, palette);
         let mut notices = Vec::new();
         match reach(state, &self.address) {
             Reach::HubOnlyListens => {

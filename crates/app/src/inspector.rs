@@ -1,8 +1,11 @@
-//! The pieces of the panel beside a page, which looks closely at one thing.
+//! Pieces that pages share, most of them for the panel beside one, which looks closely at one thing.
 
 use cancraft_core::can::Payload;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
-use gpui_kit::{App, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div};
+use gpui_kit::{
+    App, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled as _, div,
+};
 
 use crate::look::{self, Palette};
 use crate::shell::dot;
@@ -55,6 +58,25 @@ pub fn saved_as(value: String, palette: &Palette) -> Div {
         .text_color(palette.quiet)
         .child(dot(palette.quiet))
         .child(div().min_w_0().child(format!("Saved: {value}")))
+}
+
+/// A line across the top of a page about something to know first. Add a button as a child.
+pub fn notice(
+    id: &'static str,
+    text: String,
+    palette: &Palette,
+) -> impl IntoElement + ParentElement + use<> {
+    h_flex()
+        .id(id)
+        .test_support()
+        .flex_none()
+        .gap_3()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(palette.line)
+        .child(dot(palette.warning))
+        .child(div().flex_1().min_w_0().child(text))
 }
 
 pub fn mono(cx: &App) -> Div {

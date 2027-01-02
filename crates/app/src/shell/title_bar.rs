@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use super::{Back, Forward, Place, Shell, ToggleSidebar, dot, named};
+use crate::bench::is_bench;
 use crate::look::{self, Look as _};
 
 pub fn icon(place: &Place) -> IconName {
@@ -18,6 +19,7 @@ pub fn icon(place: &Place) -> IconName {
         Place::Car => IconName::CarFront,
         Place::Traffic => IconName::TextAlignStart,
         Place::Investigations => IconName::ScanSearch,
+        Place::Bench => IconName::Gauge,
         Place::Docs(_) => IconName::BookOpen,
         Place::Module(_) => module_icon(),
     }
@@ -174,22 +176,20 @@ impl Shell {
     /// A tab can hold any page.
     fn render_new_tab(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.entity().downgrade();
-        let places = [
-            Place::Car,
-            Place::Traffic,
-            Place::Investigations,
-            self.docs(cx),
-        ];
+        let bench = is_bench(self.live.read(cx).state()).then_some(Place::Bench);
+        let places = [Place::Car, Place::Traffic, Place::Investigations];
+        let places = places.into_iter().chain(bench).chain([self.docs(cx)]);
         let modules = self.modules_listed(cx).into_iter().map(Place::Module);
         let places: Vec<_> = places
-            .into_iter()
             .chain(modules)
             .map(|place| {
                 // What they are called, not what is open in them.
                 let name = match &place {
                     Place::Investigations => "Investigations".into(),
                     Place::Docs(_) => "Docs".into(),
-                    Place::Car | Place::Traffic | Place::Module(_) => self.title(&place, cx),
+                    Place::Car | Place::Traffic | Place::Bench | Place::Module(_) => {
+                        self.title(&place, cx)
+                    }
                 };
                 (place, name)
             })
