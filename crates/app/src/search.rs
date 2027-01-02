@@ -228,11 +228,12 @@ fn find(
         });
 
     let groups = [
-        group("Docs", place_icon(&Place::Docs(None)), docs),
         group("Messages", place_icon(&Place::Traffic), messages),
         group("Units", place_icon(&Place::Car), units),
         group("Modules", IconName::CircuitBoard, modules),
         group(words::MANY, place_icon(&Place::Sessions), sessions),
+        // Last, as they mention everything. Enter goes to the thing with that name.
+        group("Docs", place_icon(&Place::Docs(None)), docs),
     ];
     groups.into_iter().flatten().collect()
 }
