@@ -142,7 +142,8 @@ impl Investigations {
             .update(cx, |live, cx| live.attempt(command, window, cx));
     }
 
-    /// Runs a command made from typed text, and clears the boxes only once it has worked.
+    /// Runs a command made from typed text. The boxes are emptied at once, so it cannot be sent
+    /// twice, and get their text back if it fails.
     fn submit(
         &self,
         command: Command,
@@ -151,16 +152,21 @@ impl Investigations {
         cx: &mut Context<Self>,
     ) {
         let task = self.live.read(cx).run(command, cx);
+        let typed = typed.into_iter().map(|input| {
+            let text = input.read(cx).value();
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            (input, text)
+        });
+        let typed: Vec<_> = typed.collect();
         cx.spawn_in(window, async move |_, cx| {
-            let result = task.await;
-            let _ = cx.update(|window, cx| match result {
-                Ok(_) => {
-                    for input in typed {
-                        input.update(cx, |input, cx| input.set_value("", window, cx));
+            let Err(error) = task.await else { return };
+            let _ = cx.update(|window, cx| {
+                window.push_notification(Notification::error(sentence(&error)), cx);
+                for (input, text) in typed {
+                    // Something else may have been typed since.
+                    if input.read(cx).value().is_empty() {
+                        input.update(cx, |input, cx| input.set_value(text, window, cx));
                     }
-                }
-                Err(error) => {
-                    window.push_notification(Notification::error(sentence(&error)), cx);
                 }
             });
         })

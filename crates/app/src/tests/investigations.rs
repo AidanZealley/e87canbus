@@ -282,13 +282,13 @@ fn enter_sends_a_message_to_the_agent(cx: &mut TestAppContext) {
     app.click("said");
     app.type_text("It only works above 5 km/h");
     app.press("enter");
+    // Twice in a row still sends it once.
+    app.press("enter");
     app.wait("the note", |app| app.investigation().entries.len() > 1);
     let What::Note { text, .. } = app.entry(2) else {
         panic!("not a note");
     };
     assert_eq!(text, "It only works above 5 km/h");
-    // Nothing is left to send twice.
-    app.press("enter");
     app.let_things_settle();
     assert_eq!(app.investigation().entries.len(), 2);
 }
