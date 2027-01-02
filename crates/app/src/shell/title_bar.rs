@@ -105,7 +105,7 @@ impl Shell {
         let palette = cx.palette();
         let active = index == self.tabs.active();
         let title = self.title(place, cx);
-        let recording = self.shared.live.read(cx).state().investigation.is_some();
+        let recording = self.shared.live.read(cx).state().is_recording();
         let mark = match place {
             Place::Investigations if recording => dot(palette.warning).into_any_element(),
             _ => Icon::new(icon(place)).small().into_any_element(),

@@ -24,6 +24,7 @@ use crate::recording::{self, Recording, SavedInvestigation};
 use crate::state::{Agent, Connection, HubInfo, Playing, State, Trace};
 use crate::{Command, CommandError, Done, Engine, Reply, Request};
 
+const NOT_RECORDING: &str = "this investigation has ended, so nothing more can be tried";
 const TRACE_REFRESH: Duration = Duration::from_millis(33);
 
 pub fn start(project: Project, attended: bool) -> Engine {
@@ -104,7 +105,7 @@ struct Actor {
     project: Project,
     /// Written by whoever lets agents in. [`State`] holds a copy.
     agent: watch::Receiver<Agent>,
-    /// The open investigation. [`State`] holds a copy of what it says.
+    /// The open investigation, which may have ended long ago. [`State`] holds a copy of what it says.
     recording: Option<Recording>,
     link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
     modules: Conversations,
@@ -212,6 +213,7 @@ impl Actor {
                 self.start_investigation(title, goal, at_us)
             }
             Command::EndInvestigation => self.end_investigation(at_us),
+            Command::Reopen { investigation } => self.reopen(&investigation),
             Command::Mark {
                 label,
                 ask,
@@ -221,7 +223,7 @@ impl Actor {
                     let reason = "the countdown marks this by itself";
                     return Err(CommandError::Failed(reason.into()));
                 }
-                self.in_investigation(|investigation| {
+                self.while_recording(|investigation| {
                     if let Some(ask) = ask {
                         investigation.check_ask(ask)?;
                     }
@@ -260,6 +262,7 @@ impl Actor {
                 if !self.state.borrow().attended {
                     return Err(CommandError::NoOneThere);
                 }
+                let question = frames.is_empty() && expects.is_none() && countdown.is_none();
                 let ask = What::Ask {
                     text,
                     frames,
@@ -267,6 +270,9 @@ impl Actor {
                     answer: None,
                 };
                 self.in_investigation(|investigation| {
+                    if !question && !investigation.is_recording() {
+                        return Err(format!("{NOT_RECORDING}. Questions are fine"));
+                    }
                     let of = investigation.add(at_us, by, ask);
                     if let Some(expects) = expects {
                         investigation.test(at_us, by, expects, vec![of], why)?;
@@ -279,7 +285,7 @@ impl Actor {
                 self.change(|state| state.counting = None);
                 Ok(Done::Done)
             }
-            Command::Again { entry } => self.in_investigation(|investigation| {
+            Command::Again { entry } => self.while_recording(|investigation| {
                 Ok(Done::Added(investigation.again(entry, at_us, by)?))
             }),
             Command::Test { expects, of, why } => self.in_investigation(|investigation| {
@@ -292,7 +298,7 @@ impl Actor {
             }),
             Command::Approve { frames } => {
                 check_sendable(&frames)?;
-                self.in_investigation(|investigation| {
+                self.while_recording(|investigation| {
                     investigation.approve(frames);
                     Ok(Done::Done)
                 })
@@ -387,6 +393,7 @@ impl Actor {
             | Command::Module { .. }
             | Command::StartInvestigation { .. }
             | Command::EndInvestigation
+            | Command::Reopen { .. }
             | Command::Mark { .. }
             | Command::EndMark { .. }
             | Command::Note { .. }
@@ -553,6 +560,9 @@ impl Actor {
             if !matches!(state.connection, Connection::Connected { .. }) {
                 return Err(CommandError::NotConnected);
             }
+            if !investigation.is_recording() {
+                return failed(NOT_RECORDING.into());
+            }
             if state.counting.is_some() {
                 return failed("a countdown is already under way".into());
             }
@@ -601,10 +611,7 @@ impl Actor {
         goal: String,
         at_us: u64,
     ) -> Result<Done, CommandError> {
-        if let Some(open) = &self.recording {
-            let problem = format!("end {:?} first", open.investigation().info.title);
-            return Err(CommandError::Failed(problem));
-        }
+        self.leave_ended()?;
         let date = jiff::Zoned::now().date().to_string();
         let first_choice = folder_name(&date, &title);
         let mut info = InvestigationInfo {
@@ -636,17 +643,57 @@ impl Actor {
         Ok(Done::Done)
     }
 
+    /// Ends one that is being recorded. One that was opened again is only closed.
     fn end_investigation(&mut self, at_us: u64) -> Result<Done, CommandError> {
         let ended = self.in_investigation(|investigation| {
-            investigation.end(at_us);
+            if investigation.is_recording() {
+                investigation.end(at_us);
+            }
             Ok(investigation.info.clone())
         })?;
         self.recording = None;
-        self.change(|state| {
-            state.investigation = None;
-            state.investigations[0] = ended;
-        });
+        self.change(|state| state.investigation = None);
+        self.list(ended);
         Ok(Done::Done)
+    }
+
+    fn reopen(&mut self, name: &str) -> Result<Done, CommandError> {
+        let saved = |state: &State| state.investigations.iter().any(|it| it.name == name);
+        if !saved(&self.state.borrow()) {
+            return Err(CommandError::Failed(format!(
+                "there is no investigation called {name:?}"
+            )));
+        }
+        self.leave_ended()?;
+        let recording = Recording::reopen(self.project.root(), name);
+        let recording = recording.map_err(|error| CommandError::Failed(error.to_string()))?;
+        let info = recording.investigation().info.clone();
+        self.recording = Some(recording);
+        self.publish_investigation();
+        self.list(info);
+        Ok(Done::Done)
+    }
+
+    /// Makes room for another investigation, unless one is being recorded.
+    fn leave_ended(&mut self) -> Result<(), CommandError> {
+        match &self.recording {
+            Some(open) if self.is_recording() => {
+                let problem = format!("end {:?} first", open.investigation().info.title);
+                Err(CommandError::Failed(problem))
+            }
+            Some(_) => self.end_investigation(now_us()).map(drop),
+            None => Ok(()),
+        }
+    }
+
+    /// Brings the list of investigations up to date with one of them.
+    fn list(&self, info: InvestigationInfo) {
+        self.change(|state| {
+            let mut saved = state.investigations.iter_mut();
+            if let Some(saved) = saved.find(|it| it.name == info.name) {
+                *saved = info;
+            }
+        });
     }
 
     fn add_entry(&mut self, at_us: u64, by: Author, what: What) -> Result<Done, CommandError> {
@@ -667,6 +714,22 @@ impl Actor {
         Ok(result)
     }
 
+    fn is_recording(&self) -> bool {
+        let open = self.recording.as_ref();
+        open.is_some_and(|open| open.investigation().is_recording())
+    }
+
+    /// For what makes sense only while the car is being recorded.
+    fn while_recording<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Investigation) -> Result<T, String>,
+    ) -> Result<T, CommandError> {
+        self.in_investigation(|investigation| match investigation.is_recording() {
+            true => edit(investigation),
+            false => Err(NOT_RECORDING.into()),
+        })
+    }
+
     fn publish_investigation(&self) {
         let investigation = self.recording.as_ref().map(|it| it.investigation().clone());
         self.change(|state| state.investigation = investigation);
@@ -674,19 +737,25 @@ impl Actor {
 
     /// The open investigation is recording a practice car from now on.
     fn now_practice(&mut self) {
+        if !self.is_recording() {
+            return;
+        }
         let marked = self.in_investigation(|investigation| {
             investigation.info.practice = true;
             Ok(investigation.info.clone())
         });
         match marked {
-            Ok(info) => self.change(|state| state.investigations[0] = info),
+            Ok(info) => self.list(info),
             Err(CommandError::NoInvestigation) => {}
             Err(error) => eprintln!("could not say that this is practice: {error}"),
         }
     }
 
-    /// Notes something the engine noticed, when an investigation is open to note it in.
+    /// Notes something the engine noticed, when it is about what is being recorded.
     fn note(&mut self, text: String) {
+        if !self.is_recording() {
+            return;
+        }
         match self.add_entry(now_us(), Author::Engine, What::Note { text }) {
             Ok(_) | Err(CommandError::NoInvestigation) => {}
             Err(error) => eprintln!("could not add a note: {error}"),
@@ -709,6 +778,11 @@ impl Actor {
         edit(&mut messages);
         // What is found in a practice car must never end up among what is known about the real one.
         if !self.state.borrow().is_practice() {
+            let open = self.recording.as_ref().map(Recording::investigation);
+            if open.is_some_and(|it| it.info.practice) {
+                let reason = "the open investigation is of a practice car, so close it first";
+                return Err(CommandError::Failed(reason.into()));
+            }
             self.project
                 .save_messages(messages.clone())
                 .map_err(|error| CommandError::Failed(error.to_string()))?;

@@ -92,7 +92,13 @@ pub enum Command {
         title: String,
         goal: String,
     },
+    /// End the open investigation, or close one that was opened again.
     EndInvestigation,
+    /// Open one that has ended, by its folder's name, to add tests, notes and findings. What was
+    /// recorded does not change.
+    Reopen {
+        investigation: String,
+    },
     /// Mark something happening in the car. While `ongoing`, it lasts until `EndMark`.
     Mark {
         label: String,

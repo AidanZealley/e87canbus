@@ -27,18 +27,18 @@ impl Shell {
         let state = state.as_ref();
         let investigation = state.investigation.as_ref();
         let (colour, recording) = match investigation {
-            Some(investigation) => {
+            Some(investigation) if investigation.is_recording() => {
                 let now_us = self.shared.live.read(cx).trace().read(cx).now_us();
                 let clock = minutes(now_us.saturating_sub(investigation.info.started_us));
                 (palette.warning, format!("Recording {clock}"))
             }
-            None => (palette.faint, "Not recording".into()),
+            _ => (palette.faint, "Not recording".into()),
         };
         let found = problems(state);
         let next = investigation.and_then(|investigation| self.render_next(investigation, cx));
         // Silence is worth saying only when there is room for it.
         let problems = (!found.is_empty() || next.is_none()).then(|| problem_button(found, cx));
-        let mark = investigation.map(|_| self.render_mark(cx));
+        let mark = state.is_recording().then(|| self.render_mark(cx));
         h_flex()
             .flex_none()
             .h(look::FOOTER)

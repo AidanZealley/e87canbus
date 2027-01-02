@@ -37,6 +37,8 @@ How to find what a button does:
   cancraft message save < message.toml            add it to the known messages
   cancraft end
 
+To go through an old recording with the person, or alone: cancraft reopen NAME, then log and narrow.
+
 Ids are written bus:id, such as kcan:0x316. Frames are bus:id#data, such as kcan:711#0322F197.
 Buses are kcan (body), ptcan (engine, DSC) and fcan (steering angle, yaw).
 
@@ -74,8 +76,14 @@ pub enum Action {
         #[arg(long, default_value = "")]
         goal: String,
     },
-    /// End the open investigation.
+    /// End the open investigation, or close one that was reopened.
     End,
+    /// Open one that has ended, to add tests, notes and findings to it. The recording stays as it
+    /// is, so nothing more can be tried or sent.
+    Reopen {
+        /// A name from `cancraft investigations`. The latest by default.
+        investigation: Option<String>,
+    },
     /// List recorded investigations, newest first.
     Investigations,
     /// Show an investigation's markers, notes, findings and requests.

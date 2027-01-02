@@ -77,6 +77,10 @@ Each investigation is a folder in `investigations/`, named after the date and ti
 | `investigation.toml` | Title, goal, entries, approved frames, and counts of frames saved and lost |
 | `frames.log` | Every frame, in the text format of `candump -L`, which most CAN tools open |
 
+One that has ended can be opened again and added to. It is then the open investigation like any other,
+except that nothing is recorded, tried or sent: `is_recording` is whether it has an end. What was
+approved back then is forgotten first.
+
 Both are complete at every moment, so a crash leaves a usable investigation without an end time.
 `frames.log` is not compressed: at the most the three buses can carry it grows by about 1.5 GB an
 hour, and plain text opens everywhere. `zstd` makes it about five times smaller for keeping.

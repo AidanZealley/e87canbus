@@ -182,6 +182,12 @@ sending at once. Never work around a refusal.
 
 ## Afterwards
 
+**Going through it again.** Press **Open** beside an old investigation, or run `cancraft reopen NAME`. The
+page is as it was, and everything can still be looked at, tested, noted and found. Use **Copy prompt**
+to have an agent go through it with you. Anything you marked without being asked can be made a test
+with **Use as a try** or **Use as a decoy**. Nothing can be tried or sent, and the recording never
+changes. What is added says so. It closes when you press **Close** or start another.
+
 Each investigation is a folder in `investigations/`, which Git ignores because **recordings can
 contain the car's VIN**. Never commit one or paste raw frames from one into a public place.
 `frames.log` opens in SavvyCAN and anything else that reads candump logs.

@@ -104,7 +104,8 @@ impl Marking {
             return;
         }
         let live = self.live.read(cx);
-        let Some(investigation) = &live.state().investigation else {
+        let open = live.state().investigation.as_ref();
+        let Some(investigation) = open.filter(|it| it.is_recording()) else {
             let text = "Nothing is being recorded. Start under Investigations first.";
             window.push_notification(Notification::info(text), cx);
             return;

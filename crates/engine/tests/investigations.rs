@@ -480,3 +480,90 @@ async fn a_countdown_ends_with_whatever_it_depends_on() {
     let begin = Command::StartCountdown { entry: request };
     assert_eq!(person.run(begin).await, Err(CommandError::NotConnected));
 }
+
+#[tokio::test]
+async fn an_ended_investigation_is_added_to_but_nothing_more_is_tried() {
+    let person = connected(&hub().await).await;
+    let agent = person.for_agent();
+    let wanted = frame(Bus::Kcan, 0x711, "0322F197");
+    person.run(start("One")).await.unwrap();
+    let one = open(&person).info.name;
+    person.run(mark(None, false)).await.unwrap();
+    agent.run(ask(vec![wanted])).await.unwrap();
+    person.run(answer(3, true)).await.unwrap();
+    agent.run(ask(vec![])).await.unwrap();
+    assert!(open(&person).has_approved(&wanted));
+
+    let reopen = |name: &str| Command::Reopen {
+        investigation: name.into(),
+    };
+    // Not over one that is being recorded, and only what exists.
+    assert!(agent.run(reopen(&one)).await.is_err());
+    person.run(Command::EndInvestigation).await.unwrap();
+    assert!(agent.run(reopen("../car")).await.is_err());
+    agent.run(reopen(&one)).await.unwrap();
+
+    let before = open(&person);
+    assert!(!before.is_recording());
+    assert!(!before.has_approved(&wanted));
+    // The request from back then can no longer be done.
+    assert_eq!(before.unanswered().count(), 0);
+
+    for refused in [
+        mark(None, true),
+        ask(vec![wanted]),
+        led(1),
+        Command::Approve {
+            frames: vec![wanted],
+        },
+        Command::Again { entry: 3 },
+    ] {
+        assert!(person.run(refused.clone()).await.is_err(), "{refused:?}");
+    }
+    let test = Command::Test {
+        expects: Expects::Change,
+        of: vec![2],
+        why: String::new(),
+    };
+    agent.run(test).await.unwrap();
+    agent.run(ask(vec![])).await.unwrap();
+    assert_eq!(open(&person).unanswered().count(), 1);
+    // Traffic is still heard, and none of it ends up here.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(open(&person).frames, before.frames);
+    assert_eq!(open(&person).info.ended_us, before.info.ended_us);
+
+    // Starting another closes it by itself.
+    person.run(start("Two")).await.unwrap();
+    assert!(open(&person).is_recording());
+    let state = person.state().borrow().clone();
+    assert_eq!(state.investigations[1].ended_us, before.info.ended_us);
+}
+
+#[tokio::test]
+async fn one_that_was_cut_short_ends_where_its_recording_did() {
+    let root = common::project_folder();
+    let address = hub().await;
+    let person = common::connected_in(&root, &address).await;
+    person.run(start("Crash")).await.unwrap();
+    until(&person, |state| {
+        state.investigation.as_ref().is_some_and(|it| it.frames > 0)
+    })
+    .await;
+    let name = open(&person).info.name;
+    person.run(Command::EndInvestigation).await.unwrap();
+    // As a crash would have left it.
+    let file = root
+        .join("investigations")
+        .join(&name)
+        .join("investigation.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let lines = text.lines().filter(|line| !line.starts_with("ended_us"));
+    std::fs::write(&file, lines.collect::<Vec<_>>().join("\n")).unwrap();
+
+    let investigation = name;
+    person.run(Command::Reopen { investigation }).await.unwrap();
+    let info = open(&person).info;
+    let ended_us = info.ended_us.unwrap();
+    assert!(ended_us >= info.started_us && ended_us <= cancraft_engine::now_us());
+}

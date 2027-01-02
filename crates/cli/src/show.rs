@@ -54,9 +54,15 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
         println!("Investigation  none open");
         return Ok(());
     };
-    let minutes = now_us().saturating_sub(investigation.info.started_us) / 60_000_000;
+    let info = &investigation.info;
+    let until_us = info.ended_us.unwrap_or_else(now_us);
+    let minutes = until_us.saturating_sub(info.started_us) / 60_000_000;
+    let reopened = match investigation.is_recording() {
+        true => "",
+        false => ", recorded earlier and reopened",
+    };
     println!(
-        "Investigation  {:?} for {minutes} min: {} entries, {} frames saved, {} lost",
+        "Investigation  {:?} for {minutes} min{reopened}: {} entries, {} frames saved, {} lost",
         investigation.info.title,
         investigation.entries.len(),
         investigation.frames,
@@ -203,6 +209,13 @@ pub fn log(investigation: &Investigation, after: EntryNumber, as_json: bool) -> 
 
 /// Seconds since the investigation started.
 fn when(at_us: u64, investigation: &Investigation) -> String {
+    if investigation
+        .info
+        .ended_us
+        .is_some_and(|ended_us| at_us > ended_us)
+    {
+        return "added later".into();
+    }
     let since = at_us as f64 - investigation.info.started_us as f64;
     format!("{:+.2}s", since / 1e6)
 }
@@ -393,6 +406,7 @@ pub fn since(at_us: u64, investigation: &Investigation) -> String {
 pub fn news(
     investigation: &Investigation,
     since_us: u64,
+    closed: bool,
     found: &Narrowing,
     messages: &Messages,
     as_json: bool,
@@ -400,14 +414,13 @@ pub fn news(
     let news = investigation.news(since_us);
     let latest = news.last().map_or(since_us, |(at_us, _)| *at_us);
     let since = since(latest, investigation);
-    let ended = investigation.info.ended_us.is_some();
     if as_json {
         let entries: Vec<&Entry> = news.iter().map(|(_, entry)| *entry).collect();
         return json(&json!({
             "news": entries,
             "narrowing": found,
             "since": since,
-            "ended": ended,
+            "ended": closed,
         }));
     }
     for (_, entry) in news {
@@ -416,7 +429,7 @@ pub fn news(
     if !found.steps.is_empty() {
         narrowing(found, messages);
     }
-    if ended {
+    if closed {
         println!("The person ended the investigation.");
         return Ok(());
     }

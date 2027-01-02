@@ -61,4 +61,14 @@ async fn an_investigation_that_met_a_practice_car_says_so() {
     until(&engine, |state| state.investigations[0].practice).await;
     engine.run(Command::EndInvestigation).await.unwrap();
     assert!(engine.state().borrow().investigations[0].practice);
+
+    // Nor does looking through it later let anything in it pass for the real car.
+    engine.run(Command::Disconnect).await.unwrap();
+    let investigation = engine.state().borrow().investigations[0].name.clone();
+    engine.run(Command::Reopen { investigation }).await.unwrap();
+    let message = engine.state().borrow().messages.messages[0].clone();
+    let save = Command::SaveMessage { message };
+    assert!(engine.run(save.clone()).await.is_err());
+    engine.run(Command::EndInvestigation).await.unwrap();
+    engine.run(save).await.unwrap();
 }

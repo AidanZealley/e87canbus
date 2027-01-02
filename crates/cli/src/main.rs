@@ -95,6 +95,13 @@ async fn run(engine: &Engine, root: &Path, action: Action, json: bool) -> anyhow
             println!("recording to investigations/{}", investigation.info.name);
             Ok(())
         }
+        Action::Reopen { investigation } => {
+            let investigation = match investigation {
+                Some(name) => name,
+                None => saved(root, None).await?.investigation.info.name,
+            };
+            done(engine, Command::Reopen { investigation }).await
+        }
         Action::End => done(engine, Command::EndInvestigation).await,
         Action::Note { text } => added(engine, Command::Note { text }).await,
         Action::Finding { text, ids } => {
@@ -310,11 +317,21 @@ async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedInvesti
     let name = match name {
         Some(name) => name,
         None => {
-            let investigations = Engine::saved_investigations(root)?;
-            let latest = investigations
-                .first()
-                .context("there are no investigations yet")?;
-            latest.name.clone()
+            let engine = Engine::join(root).await?;
+            let open = engine.and_then(|engine| {
+                let state = engine.state();
+                let open = state.borrow().investigation.as_ref()?.info.name.clone();
+                Some(open)
+            });
+            match open {
+                Some(open) => open,
+                None => {
+                    let investigations = Engine::saved_investigations(root)?;
+                    let latest = investigations.first();
+                    let latest = latest.context("there are no investigations yet")?;
+                    latest.name.clone()
+                }
+            }
         }
     };
     Ok(SavedInvestigation::read(root, &name)?)
@@ -333,7 +350,7 @@ async fn names(root: &Path, recording: &SavedInvestigation) -> anyhow::Result<Me
 }
 
 async fn narrowed(recording: &SavedInvestigation) -> anyhow::Result<Narrowing> {
-    if recording.investigation.info.ended_us.is_none() {
+    if recording.investigation.is_recording() {
         settle(recording.investigation.marked().into_iter()).await;
     }
     Ok(narrow(
@@ -347,11 +364,19 @@ async fn report(root: &Path, news: News, json: bool) -> anyhow::Result<()> {
     let News {
         investigation,
         since_us,
+        closed,
     } = news;
     let recording = SavedInvestigation::read(root, &investigation.info.name)?;
     let narrowing = narrowed(&recording).await?;
     let messages = names(root, &recording).await?;
-    show::news(&investigation, since_us, &narrowing, &messages, json)
+    show::news(
+        &investigation,
+        since_us,
+        closed,
+        &narrowing,
+        &messages,
+        json,
+    )
 }
 
 async fn run_compare(
@@ -371,7 +396,7 @@ async fn run_compare(
         .tries(&entries)
         .map_err(anyhow::Error::msg)?;
     let times: Vec<Try> = tries.iter().map(|(_, when)| *when).collect();
-    if recording.investigation.info.ended_us.is_none() {
+    if recording.investigation.is_recording() {
         settle(times.iter().copied()).await;
     }
     let first = times.iter().map(|it| it.from_us).min().unwrap_or(0);

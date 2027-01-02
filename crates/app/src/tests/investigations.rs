@@ -317,6 +317,43 @@ fn a_countdown_marks_for_you_and_can_be_done_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_old_investigation_is_opened_and_tested(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    for made in 1..=2 {
+        app.hold("m");
+        app.pass_shortest();
+        std::thread::sleep(Duration::from_millis(600));
+        app.let_go("m");
+        app.wait("the marker to end", |app| {
+            app.markers().len() == made && app.markers()[made - 1].1.is_some()
+        });
+    }
+    let name = app.investigation().info.name;
+    app.click("end-investigation");
+    let open: SharedString = format!("open-{name}").into();
+    app.wait("the list", |app| app.shows(open.clone()));
+    app.click(open.clone());
+    app.wait("the investigation", |app| app.shows("close-investigation"));
+    assert!(!app.shows("new-test"));
+    assert!(!app.shows("mark"));
+    app.click("as-try-2");
+    app.wait("its step", |app| app.shows(("step", 0_usize)));
+    assert!(!app.shows("as-try-2"));
+    app.click("as-decoy-3");
+    app.wait("the other step", |app| app.shows(("step", 1_usize)));
+    app.click("close-investigation");
+    app.wait("the list", |app| app.shows(open.clone()));
+    app.click(open.clone());
+    app.wait("it again", |app| app.shows("close-investigation"));
+    // Last, as being told that nothing is recorded covers the button.
+    app.hold("m");
+    app.let_go("m");
+    app.let_things_settle();
+    assert_eq!(app.markers().len(), 2);
+}
+
+#[gpui_kit::test]
 fn enter_sends_a_message_to_the_agent(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
     app.start_investigation();

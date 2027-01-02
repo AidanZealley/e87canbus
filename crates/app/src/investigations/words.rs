@@ -10,6 +10,9 @@ use crate::live;
 /// Everything an agent needs to hear to join in. Paste it into a terminal agent started in the
 /// project folder.
 pub fn invitation(investigation: &InvestigationInfo) -> String {
+    if investigation.ended_us.is_some() {
+        return reinvitation(investigation);
+    }
     let goal = match investigation.goal.as_str() {
         "" => "Ask me what I want to find out.".to_owned(),
         goal => format!("What I want to find out: {goal}"),
@@ -26,6 +29,24 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
          `cancraft next` waiting whenever you have nothing else to do, so that you notice what I do \
          without me coming back to this chat.",
         investigation.title
+    )
+}
+
+/// The same for one that has ended.
+fn reinvitation(investigation: &InvestigationInfo) -> String {
+    let goal = match investigation.goal.as_str() {
+        "" => String::new(),
+        goal => format!("What I wanted to find out: {goal}\n\n"),
+    };
+    format!(
+        "I have reopened the investigation \"{}\", recorded on {}, and want you to go through it \
+         with me. I am not at the car, so nothing new can be tried, but the whole recording is \
+         there.\n\n{goal}Read docs/sniffing.md first, then run `cancraft help`, `cancraft status` and \
+         `cancraft log`. Say what you find with `cancraft note`, as I am looking at the app. Keep \
+         `cancraft next` waiting whenever you have nothing else to do, so that you notice what I \
+         write without me coming back to this chat.",
+        investigation.title,
+        day(investigation)
     )
 }
 
@@ -192,6 +213,12 @@ pub fn why_not_sent(state: &State, frames: &[Frame]) -> Option<String> {
 
 /// How far into the investigation something happened, such as `1:05.2`.
 pub fn clock(at_us: u64, investigation: &InvestigationInfo) -> String {
+    if investigation
+        .ended_us
+        .is_some_and(|ended_us| at_us > ended_us)
+    {
+        return "added later".into();
+    }
     let tenths = at_us.saturating_sub(investigation.started_us) / 100_000;
     let (minutes, tenths) = (tenths / 600, tenths % 600);
     format!("{minutes}:{:02}.{}", tenths / 10, tenths % 10)
@@ -429,5 +456,12 @@ mod tests {
         assert_eq!(clock(1_000_000, &investigation), "0:00.0");
         assert_eq!(clock(66_250_000, &investigation), "1:05.2");
         assert!(invitation(&investigation).contains("Ask me what"));
+        let ended = InvestigationInfo {
+            ended_us: Some(70_000_000),
+            ..investigation
+        };
+        assert_eq!(clock(66_250_000, &ended), "1:05.2");
+        assert_eq!(clock(90_000_000, &ended), "added later");
+        assert!(invitation(&ended).contains("reopened"));
     }
 }

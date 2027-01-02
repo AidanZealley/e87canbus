@@ -197,6 +197,27 @@ async fn an_agent_and_a_person_find_a_button() {
 
     let refused = cancraft(&root, &["send", "kcan:711#00"]).await.unwrap_err();
     assert!(refused.contains("has not been approved"), "{refused}");
+
+    // And it can all be gone through again later.
+    cancraft(&root, &["end"]).await.unwrap();
+    cancraft(&root, &["reopen"]).await.unwrap();
+    let status = cancraft(&root, &["status"]).await.unwrap();
+    assert!(status.contains("reopened"), "{status}");
+    let refused = cancraft(&root, &["mark", "now"]).await.unwrap_err();
+    assert!(refused.contains("has ended"), "{refused}");
+    let quiet = cancraft(&root, &["next", "--timeout", "1"]).await;
+    assert!(quiet.unwrap_err().contains("nothing yet"));
+    let waiting = tokio::spawn({
+        let root = root.clone();
+        async move { cancraft(&root, &["next"]).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let text = "Was it the right one?".into();
+    person.run(Command::Note { text }).await.unwrap();
+    let asked = waiting.await.unwrap().unwrap();
+    assert!(asked.contains("added later person note: Was"), "{asked}");
+    assert!(asked.contains("kcan:0x316"), "{asked}");
+    assert!(!asked.contains("ended the"), "{asked}");
 }
 
 /// A practice car must be a fair place to learn, whichever ids it happens to hide things in.
