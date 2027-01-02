@@ -3,9 +3,9 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Access, Frame, TimedFrame};
-use e87_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
-use e87_core::module::uds::ModuleAddress;
+use cancraft_core::can::{Access, Frame, TimedFrame};
+use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
+use cancraft_core::module::uds::ModuleAddress;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -46,7 +46,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
         frames: Some(frames.downgrade()),
     };
     if let Err(error) = project.claim.serve(&engine) {
-        eprintln!("e87 cannot join: {error}");
+        eprintln!("cancraft cannot join: {error}");
     }
     let definitions = project.definitions.clone().into();
     let actor = Actor {
@@ -67,7 +67,7 @@ pub fn start(project: Project, attended: bool) -> Engine {
 
 /// Different for every engine, so each can tell whether the hub means it or another laptop.
 fn client_name() -> String {
-    format!("e87 {:04x}", RandomState::new().hash_one(()) as u16)
+    format!("cancraft {:04x}", RandomState::new().hash_one(()) as u16)
 }
 
 struct Actor {
@@ -474,7 +474,7 @@ impl Actor {
     /// Saves first, so what is shown is always what is on disk.
     fn edit_messages(
         &mut self,
-        edit: impl FnOnce(&mut e87_core::catalogue::Messages),
+        edit: impl FnOnce(&mut cancraft_core::catalogue::Messages),
     ) -> Result<Done, CommandError> {
         let mut messages = self.state.borrow().messages.clone();
         edit(&mut messages);

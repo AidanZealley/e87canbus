@@ -1,12 +1,12 @@
-//! Sharing one engine between processes, as the app and `e87` do.
+//! Sharing one engine between processes, as the app and `cancraft` do.
 
 mod common;
 
 use std::time::Duration;
 
+use cancraft_core::can::{Access, Bus, CanId};
+use cancraft_engine::{Author, Command, CommandError, Done, Engine, Project};
 use common::{bus, connected_in, frame, hub, project_folder, until};
-use e87_core::can::{Access, Bus, CanId};
-use e87_engine::{Author, Command, CommandError, Done, Engine, Project};
 use tokio::time::timeout;
 
 fn start() -> Command {

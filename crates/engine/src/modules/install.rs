@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use e87_core::module::Version;
-use e87_core::module::usb::BAUD;
+use cancraft_core::module::Version;
+use cancraft_core::module::usb::BAUD;
 use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation};
 use espflash::flasher::Flasher;
 use espflash::image_format::Segment;

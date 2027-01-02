@@ -7,8 +7,8 @@ pub mod words;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use e87_core::can::Frame;
-use e87_engine::{Approved, Author, Command, Entry, EntryNumber, Session, State, What};
+use cancraft_core::can::Frame;
+use cancraft_engine::{Approved, Author, Command, Entry, EntryNumber, Session, State, What};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -34,7 +34,7 @@ use crate::shell::dot;
 pub struct Sessions {
     live: Entity<Live>,
     marking: Entity<Marking>,
-    /// The e87canbus folder.
+    /// The project folder.
     project: PathBuf,
     title: Entity<InputState>,
     goal: Entity<InputState>,

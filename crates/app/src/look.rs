@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use e87_core::can::Bus;
+use cancraft_core::can::Bus;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::theme::{ThemeConfig, ThemeConfigColors, ThemeMode};

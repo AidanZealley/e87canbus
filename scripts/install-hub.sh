@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 # What the program is called. On the Pi, its service, user and every file it has are named after it.
 # Changing this does not remove a hub installed under the old name.
-hub=e87-hub
+hub=cancraft-hub
 
 pi=${1:-}
 role=${2:-}

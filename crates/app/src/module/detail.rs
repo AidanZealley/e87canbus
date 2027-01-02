@@ -1,9 +1,9 @@
 //! Beside the settings: what the module measures, what is wrong, and what it may send.
 
-use e87_core::can::Access;
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Definition, Kind, Value};
-use e87_engine::{Module, ModuleRequest};
+use cancraft_core::can::Access;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Definition, Kind, Value};
+use cancraft_engine::{Module, ModuleRequest};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};

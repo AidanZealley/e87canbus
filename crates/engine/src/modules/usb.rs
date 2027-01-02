@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use e87_core::module::usb::BAUD;
+use cancraft_core::module::usb::BAUD;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_serial::{SerialPort, SerialPortBuilderExt, SerialPortInfo, SerialPortType};

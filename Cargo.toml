@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The app pulls in the GPUI toolchain, so it is built only when asked for with `-p e87-app`.
+# The app pulls in the GPUI toolchain, so it is built only when asked for with `-p cancraft-app`.
 default-members = ["crates/core", "crates/engine", "crates/hub", "crates/cli"]
 
 [workspace.package]
@@ -13,9 +13,9 @@ publish = false
 [workspace.dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-e87-core = { path = "crates/core" }
-e87-engine = { path = "crates/engine" }
-e87-hub = { path = "crates/hub" }
+cancraft-core = { path = "crates/core" }
+cancraft-engine = { path = "crates/engine" }
+cancraft-hub = { path = "crates/hub" }
 espflash = { version = "4.7", default-features = false, features = ["serialport"] }
 jiff = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
@@ -37,7 +37,7 @@ opt-level = 1
 debug = false
 
 # Comparing a recording reads millions of lines.
-[profile.dev.package.e87-core]
+[profile.dev.package.cancraft-core]
 opt-level = 2
-[profile.dev.package.e87-engine]
+[profile.dev.package.cancraft-engine]
 opt-level = 1

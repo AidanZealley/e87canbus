@@ -2,9 +2,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use e87_core::action::Action;
-use e87_core::catalogue::{Actions, Messages, Units};
-use e87_core::module::Definition;
+use cancraft_core::action::Action;
+use cancraft_core::catalogue::{Actions, Messages, Units};
+use cancraft_core::module::Definition;
 use thiserror::Error;
 
 use crate::modules::Firmware;
@@ -90,7 +90,7 @@ impl Project {
 fn claim(sessions: &Path) -> Result<Claim, ProjectError> {
     Claim::take(sessions)
         .map_err(|error| ProjectError::new(sessions, error))?
-        .ok_or_else(|| ProjectError::new(sessions, "already open in the app or `e87 serve`"))
+        .ok_or_else(|| ProjectError::new(sessions, "already open in the app or `cancraft serve`"))
 }
 
 /// Swaps the whole file in one step, so a crash leaves either the old version or the new one.

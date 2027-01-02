@@ -34,7 +34,7 @@ use startup::Startup;
 
 #[derive(Parser)]
 struct Options {
-    /// The e87canbus folder. By default, the one this runs in or was built in, or the last one
+    /// The project folder. By default, the one this runs in or was built in, or the last one
     /// chosen in the app.
     #[arg(long)]
     project: Option<PathBuf>,
@@ -56,7 +56,7 @@ fn init(cx: &mut App) {
     module::bind_keys(cx);
     // Last, because menus show the shortcuts that exist when they are made.
     cx.set_menus([
-        Menu::new("E87").items([MenuItem::action("Quit E87", Quit)]),
+        Menu::new("CANcraft").items([MenuItem::action("Quit CANcraft", Quit)]),
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", Undo, OsAction::Undo),
             MenuItem::os_action("Redo", Redo, OsAction::Redo),

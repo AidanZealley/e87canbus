@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use e87_core::can::{Bus, CanId};
-use e87_core::catalogue::{Actions, Messages, Units};
-use e87_core::module::{Definition, is_module_id};
+use cancraft_core::can::{Bus, CanId};
+use cancraft_core::catalogue::{Actions, Messages, Units};
+use cancraft_core::module::{Definition, is_module_id};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

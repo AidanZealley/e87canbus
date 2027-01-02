@@ -1,7 +1,7 @@
 //! A signal as typed into the editor, and what it means.
 
-use e87_core::can::Payload;
-use e87_core::catalogue::{ByteOrder, NamedValue, Signal};
+use cancraft_core::can::Payload;
+use cancraft_core::catalogue::{ByteOrder, NamedValue, Signal};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignalText {
@@ -148,7 +148,7 @@ pub fn covered(signal: &Signal) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use e87_core::catalogue::Messages;
+    use cancraft_core::catalogue::Messages;
 
     #[test]
     fn every_known_signal_survives_being_edited() {

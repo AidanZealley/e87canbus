@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use e87_core::can::{Frame, TimedFrame};
+use cancraft_core::can::{Frame, TimedFrame};
 
 /// How long a frame can have waited in the kernel. Longer means the Pi's clock was just set.
 #[cfg(target_os = "linux")]

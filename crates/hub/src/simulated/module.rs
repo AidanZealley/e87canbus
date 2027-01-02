@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use e87_core::can::{Access, CanId, Payload};
-use e87_core::module::isotp::{Heard, IsoTp};
-use e87_core::module::uds::{self, Refusal, Request, Response, Routine};
-use e87_core::module::{Announcement, Definition, Encoding, Kind, REVISIONS, Value, Version};
+use cancraft_core::can::{Access, CanId, Payload};
+use cancraft_core::module::isotp::{Heard, IsoTp};
+use cancraft_core::module::uds::{self, Refusal, Request, Response, Routine};
+use cancraft_core::module::{Announcement, Definition, Encoding, Kind, REVISIONS, Value, Version};
 
 const SAVED_ACCESS: u16 = uds::SAVED + uds::ACCESS;
 
@@ -235,7 +235,7 @@ fn fixed_length(kind: &Kind) -> Option<usize> {
             Encoding::U16 | Encoding::I16 => 2,
             Encoding::U32 => 4,
         },
-        Kind::SteeringCurve { .. } => e87_core::module::curve::ENCODED_LEN,
+        Kind::SteeringCurve { .. } => cancraft_core::module::curve::ENCODED_LEN,
         Kind::Button => return None,
     })
 }

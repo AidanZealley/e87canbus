@@ -3,16 +3,16 @@
 //! Use it to check the app stays smooth:
 //!
 //! ```sh
-//! cargo run -p e87-app --example busy-hub
-//! cargo run -p e87-app
+//! cargo run -p cancraft-app --example busy-hub
+//! cargo run -p cancraft-app
 //! ```
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
-use e87_core::hub::{DEFAULT_PORT, HubRole, Link};
-use e87_hub::buses::{Buses, Health};
-use e87_hub::server::{Identity, serve};
+use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
+use cancraft_core::hub::{DEFAULT_PORT, HubRole, Link};
+use cancraft_hub::buses::{Buses, Health};
+use cancraft_hub::server::{Identity, serve};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::interval;

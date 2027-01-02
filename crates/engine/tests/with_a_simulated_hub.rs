@@ -5,12 +5,12 @@ mod common;
 use std::fs;
 use std::time::Duration;
 
+use cancraft_core::can::{Access, Bus, CanId};
+use cancraft_core::catalogue::{Confidence, Message, Messages};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Node, Value};
+use cancraft_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project, State};
 use common::{bus, connected, engine, frame, hub, project_folder, until};
-use e87_core::can::{Access, Bus, CanId};
-use e87_core::catalogue::{Confidence, Message, Messages};
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Node, Value};
-use e87_engine::{Command, CommandError, Done, Engine, ModuleRequest, Project, State};
 use tokio::time::timeout;
 
 async fn refusal(engine: &Engine, command: Command) -> String {

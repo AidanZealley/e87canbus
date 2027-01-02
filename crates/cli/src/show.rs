@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use e87_core::can::{Bus, CanId, Payload, TimedFrame};
-use e87_core::catalogue::{Message, Messages};
-use e87_engine::compare::{Comparison, Step, Try};
-use e87_engine::{
+use cancraft_core::can::{Bus, CanId, Payload, TimedFrame};
+use cancraft_core::catalogue::{Message, Messages};
+use cancraft_engine::compare::{Comparison, Step, Try};
+use cancraft_engine::{
     Author, Connection, Entry, EntryNumber, Lasted, Session, SessionInfo, State, Trace, TraceRow,
     What, now_us,
 };
@@ -78,7 +78,7 @@ pub fn status(state: &State, as_json: bool) -> anyhow::Result<()> {
         println!("Waiting  {}", entry_line(ask, session));
     }
     if !state.attended {
-        println!("No app is open, so ask the person in your conversation, not with `e87 ask`");
+        println!("No app is open, so ask the person in your conversation, not with `cancraft ask`");
     }
     Ok(())
 }

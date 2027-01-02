@@ -9,12 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use e87_core::can::{Bus, CanId, Frame};
-use e87_core::hub::HubRole;
-use e87_engine::{Command, Connection, Engine, Project, State};
-use e87_hub::buses::{Buses, Received};
-use e87_hub::server::{Identity, serve};
-use e87_hub::simulated::Simulated;
+use cancraft_core::can::{Bus, CanId, Frame};
+use cancraft_core::hub::HubRole;
+use cancraft_engine::{Command, Connection, Engine, Project, State};
+use cancraft_hub::buses::{Buses, Received};
+use cancraft_hub::server::{Identity, serve};
+use cancraft_hub::simulated::Simulated;
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
@@ -80,7 +80,7 @@ pub async fn until(engine: &Engine, wanted: impl Fn(&State) -> bool) -> Arc<Stat
     .clone()
 }
 
-pub fn bus(state: &State, bus: Bus) -> Option<&e87_core::hub::BusStatus> {
+pub fn bus(state: &State, bus: Bus) -> Option<&cancraft_core::hub::BusStatus> {
     match &state.connection {
         Connection::Connected { buses, .. } => buses.iter().find(|status| status.bus == bus),
         _ => None,

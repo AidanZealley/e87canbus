@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use e87_core::can::{Bus, CanId, Frame, Payload};
-use e87_core::hub::ToHub;
-use e87_core::module::isotp::{Heard, IsoTp};
-use e87_core::module::usb::{self, Line as UsbText};
-use e87_core::module::{Announcement, Node};
+use cancraft_core::can::{Bus, CanId, Frame, Payload};
+use cancraft_core::hub::ToHub;
+use cancraft_core::module::isotp::{Heard, IsoTp};
+use cancraft_core::module::usb::{self, Line as UsbText};
+use cancraft_core::module::{Announcement, Node};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
 

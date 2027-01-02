@@ -1,7 +1,7 @@
 //! Changing a simulated steering module's curves.
 
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Node, Value};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Node, Value};
 use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point, px};
 
 use super::*;

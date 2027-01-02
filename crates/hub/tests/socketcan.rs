@@ -4,10 +4,10 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use e87_core::can::{Access, Bus, CanId, Frame, TimedFrame};
-use e87_core::hub::Link;
-use e87_hub::buses::{Buses, Received};
-use e87_hub::socketcan::SocketCan;
+use cancraft_core::can::{Access, Bus, CanId, Frame, TimedFrame};
+use cancraft_core::hub::Link;
+use cancraft_hub::buses::{Buses, Received};
+use cancraft_hub::socketcan::SocketCan;
 use socketcan::{CanFrame, CanInterface, CanSocket, EmbeddedFrame, Socket, StandardId};
 use tokio::time::timeout;
 
@@ -60,7 +60,7 @@ fn frame(bus: Bus, id: u16, data: &[u8]) -> Frame {
     Frame {
         bus,
         id: CanId::new(id),
-        data: e87_core::can::Payload::new(data).unwrap(),
+        data: cancraft_core::can::Payload::new(data).unwrap(),
     }
 }
 

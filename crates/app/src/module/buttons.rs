@@ -2,10 +2,10 @@
 //!
 //! Every choice here is a finished change, so it is tried at once like any other setting.
 
-use e87_core::action::{Action, Button as PadButton, Style};
-use e87_core::can::Access;
-use e87_core::module::{Definition, Kind, Setting, Value};
-use e87_engine::{Module, State};
+use cancraft_core::action::{Action, Button as PadButton, Style};
+use cancraft_core::can::Access;
+use cancraft_core::module::{Definition, Kind, Setting, Value};
+use cancraft_engine::{Module, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, Toggle, ToggleGroup};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -431,7 +431,7 @@ fn held_back(button: &PadButton, access: Access) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use e87_core::module::Definition;
+    use cancraft_core::module::Definition;
 
     use super::*;
 

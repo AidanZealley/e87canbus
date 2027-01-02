@@ -1,5 +1,5 @@
 [package]
-name = "e87-app"
+name = "cancraft-app"
 description = "The desktop app."
 version.workspace = true
 edition.workspace = true
@@ -13,15 +13,15 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dirs = "6"
-e87-core.workspace = true
-e87-engine.workspace = true
+cancraft-core.workspace = true
+cancraft-engine.workspace = true
 gpui-kit = "1.2"
 serde.workspace = true
 tokio.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
-e87-hub.workspace = true
+cancraft-hub.workspace = true
 gpui-kit = { version = "1.2", features = ["test-support"] }
 tempfile = "3"
 

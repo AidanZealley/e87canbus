@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use e87_core::can::Bus;
+use cancraft_core::can::Bus;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{StyledExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

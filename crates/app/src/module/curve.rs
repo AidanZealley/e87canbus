@@ -3,9 +3,9 @@
 //! A point stops at its neighbours, so a curve that gives more assistance at speed cannot be drawn.
 //! Its speed stays where it is.
 
-use e87_core::module::curve::{Curve, MAX_MILLIAMPS, POINTS};
-use e87_core::module::{Definition, Kind, Setting, Value};
-use e87_engine::State;
+use cancraft_core::module::curve::{Curve, MAX_MILLIAMPS, POINTS};
+use cancraft_core::module::{Definition, Kind, Setting, Value};
+use cancraft_engine::State;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Toggle, ToggleGroup};
 use gpui_kit::component::{Sizable as _, StyledExt as _, h_flex, v_flex};

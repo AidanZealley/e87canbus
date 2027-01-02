@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Announcement, Version};
-use e87_engine::{Module, ModuleStatus, State};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Announcement, Version};
+use cancraft_engine::{Module, ModuleStatus, State};
 use gpui_kit::{ScrollDelta, point, px};
 
 use super::*;

@@ -1,6 +1,6 @@
 //! What a board says to itself, which only USB carries.
 
-use e87_engine::Module;
+use cancraft_engine::Module;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::{

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use e87_core::can::{Payload, TimedFrame};
+use cancraft_core::can::{Payload, TimedFrame};
 use gpui_kit::{App, AppContext as _, Context, Entity};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -221,7 +221,7 @@ pub fn changes(samples: &VecDeque<Sample>, ignored: u8, limit: usize) -> Vec<Sam
 #[cfg(test)]
 mod tests {
     use super::*;
-    use e87_core::can::{Bus, CanId, Frame};
+    use cancraft_core::can::{Bus, CanId, Frame};
 
     const KEY: Key = (Bus::Kcan, CanId::new(0x1A0));
     const SECOND: u64 = 1_000_000;

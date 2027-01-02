@@ -1,4 +1,4 @@
-# E87 CAN
+# CANcraft
 
 Tools and modules for a track-only 2005 BMW E87 130i.
 
@@ -7,7 +7,7 @@ Tools and modules for a track-only 2005 BMW E87 130i.
 - **The hub** is a Raspberry Pi wired to all three of the car's CAN buses. One USB-C cable powers it
   and connects it to a laptop. It is off the rest of the time, and no module depends on it.
 - **The app** shows the car, records and explores CAN traffic, and sets up modules. An agent in a
-  terminal can join the same session with the `e87` command.
+  terminal can join the same session with the `cancraft` command.
 
 Start with [the architecture](docs/architecture.md). To set up a board, see
 [bringing up a module](docs/modules.md).
@@ -17,20 +17,20 @@ Start with [the architecture](docs/architecture.md). To set up a board, see
 Install [Rust](https://rustup.rs). On a Mac, also install Xcode. Then, in two terminals:
 
 ```sh
-cargo run -p e87-hub -- --simulate
-cargo run -p e87-app
+cargo run -p cancraft-hub -- --simulate
+cargo run -p cancraft-app
 ```
 
-With the app open, `cargo run -p e87-cli -- trace` lists the same traffic in a terminal. To work
-without a screen, leave `cargo run -p e87-cli -- serve` running instead of the app.
+With the app open, `cargo run -p cancraft-cli -- trace` lists the same traffic in a terminal. To
+work without a screen, leave `cargo run -p cancraft-cli -- serve` running instead of the app.
 
 [Finding messages together](docs/sniffing.md) explains how a person and an agent run a session.
 
 [Setting up a hub](docs/hub-setup.md) turns a Raspberry Pi into the real one.
 
-To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/E87.app`, and `--install`
-also copies it to Applications. The first time, the app may ask for this folder, and macOS asks to
-allow access to devices on your local network, which is how it sees the hub.
+To make an ordinary Mac app, run `scripts/package-mac.sh`. It makes `target/CANcraft.app`, and
+`--install` also copies it to Applications. The first time, the app may ask for this folder, and
+macOS asks to allow access to devices on your local network, which is how it sees the hub.
 
 ## Layout
 
@@ -39,7 +39,7 @@ allow access to devices on your local network, which is how it sees the hub.
 | `car/` | What is known about the car: messages, control units and button actions |
 | `modules/` | One definition file per module type |
 | `crates/core` | Shared data types and both wire protocols |
-| `crates/engine` | The live state behind the app and the `e87` command |
+| `crates/engine` | The live state behind the app and the `cancraft` command |
 | `crates/hub`, `crates/cli`, `crates/app` | The three programs |
 | `firmware/` | ESP32 module firmware |
 | `docs/` | Documentation, also shown inside the app |

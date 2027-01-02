@@ -8,10 +8,12 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Access, CanId, Payload};
-use e87_core::hub::ToHub;
-use e87_core::module::uds::{self, Request, Response, Routine};
-use e87_core::module::{ANNOUNCE_TIMEOUT_MS, Announcement, Definition, Node, REVISIONS, Value};
+use cancraft_core::can::{Access, CanId, Payload};
+use cancraft_core::hub::ToHub;
+use cancraft_core::module::uds::{self, Request, Response, Routine};
+use cancraft_core::module::{
+    ANNOUNCE_TIMEOUT_MS, Announcement, Definition, Node, REVISIONS, Value,
+};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout_at};
@@ -527,7 +529,7 @@ impl Talk {
     async fn read_all(
         &mut self,
         line: &mut Line,
-        wanted: Vec<(u16, &e87_core::module::Kind)>,
+        wanted: Vec<(u16, &cancraft_core::module::Kind)>,
     ) -> Result<(BTreeMap<u16, Value>, Result<(), CommandError>), Gone> {
         let mut values = BTreeMap::new();
         let mut first_problem = Ok(());
@@ -694,10 +696,10 @@ fn refused(refusal: uds::Refusal) -> CommandError {
 mod tests {
     use std::sync::Mutex;
 
-    use e87_core::can::Bus;
-    use e87_core::hub::{BusStatus, HubRole, Link};
-    use e87_core::module::usb::{self as text, Line as UsbText};
-    use e87_hub::simulated::module::{SimulatedModule, Surroundings};
+    use cancraft_core::can::Bus;
+    use cancraft_core::hub::{BusStatus, HubRole, Link};
+    use cancraft_core::module::usb::{self as text, Line as UsbText};
+    use cancraft_hub::simulated::module::{SimulatedModule, Surroundings};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
     use tokio::sync::oneshot;
 
@@ -891,7 +893,7 @@ mod tests {
     ) -> Bench {
         let (hub, mut asked) = mpsc::channel(16);
         let state = State {
-            client: "e87".into(),
+            client: "cancraft".into(),
             connection: Connection::Connected {
                 address: String::new(),
                 hub: HubInfo {
@@ -903,7 +905,7 @@ mod tests {
                     bus: Bus::Kcan,
                     link: Link::Up,
                     access: Access::Modules,
-                    held_by: Some("e87".into()),
+                    held_by: Some("cancraft".into()),
                     received: 0,
                     sent: 0,
                     errors: 0,
@@ -1044,7 +1046,7 @@ mod tests {
     fn a_restart_shows_in_the_counter() {
         let announce = |counter| Announcement {
             module_type: 2,
-            version: e87_core::module::Version(0, 1, 0),
+            version: cancraft_core::module::Version(0, 1, 0),
             access: Access::Modules,
             unsaved: false,
             revision: 0,

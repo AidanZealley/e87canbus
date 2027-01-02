@@ -16,11 +16,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus};
-use e87_core::hub::HubRole;
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Definition, Kind, Value};
-use e87_engine::{Command, CommandError, Connection, Module, ModuleRequest, ModuleStatus, State};
+use cancraft_core::can::{Access, Bus};
+use cancraft_core::hub::HubRole;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Definition, Kind, Value};
+use cancraft_engine::{
+    Command, CommandError, Connection, Module, ModuleRequest, ModuleStatus, State,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -289,7 +291,7 @@ impl ModulePage {
         &self,
         request: &ModuleRequest,
         cx: &App,
-    ) -> Option<Task<Result<e87_engine::Done, CommandError>>> {
+    ) -> Option<Task<Result<cancraft_engine::Done, CommandError>>> {
         // A newer value for the same setting is already on its way.
         if let ModuleRequest::Try { id, value } = request
             && self.edits.get(id) != Some(&Edit::Trying(value.clone()))
@@ -304,7 +306,7 @@ impl ModulePage {
     fn finished(
         &mut self,
         request: ModuleRequest,
-        result: Result<e87_engine::Done, CommandError>,
+        result: Result<cancraft_engine::Done, CommandError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -707,7 +709,7 @@ fn kept(kind: &Kind, value: &Value) -> Option<Value> {
 mod tests {
     use std::collections::VecDeque;
 
-    use e87_core::module::{Announcement, Version};
+    use cancraft_core::module::{Announcement, Version};
 
     use super::*;
 

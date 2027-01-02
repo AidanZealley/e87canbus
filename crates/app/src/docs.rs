@@ -23,7 +23,7 @@ use library::{Library, Target, find_heading};
 pub const CONTEXT: &str = "Docs";
 
 pub struct Docs {
-    /// The e87canbus folder.
+    /// The project folder.
     project: PathBuf,
     library: Library,
     open: Option<Open>,

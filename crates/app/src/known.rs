@@ -2,11 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use e87_core::can::{Bus, CanId, Payload};
-use e87_core::catalogue::{Decoded, Message, Signal, Unit};
-use e87_core::module::uds::ModuleAddress;
-use e87_core::module::{Definition, Node};
-use e87_engine::{Module, State, Trace};
+use cancraft_core::can::{Bus, CanId, Payload};
+use cancraft_core::catalogue::{Decoded, Message, Signal, Unit};
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_core::module::{Definition, Node};
+use cancraft_engine::{Module, State, Trace};
 
 use crate::live::LiveTrace;
 
@@ -193,7 +193,7 @@ pub fn decimals(scale: f64) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use e87_core::catalogue::Messages;
+    use cancraft_core::catalogue::Messages;
 
     use super::*;
 

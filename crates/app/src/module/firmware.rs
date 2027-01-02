@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use e87_core::module::Definition;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Build, Firmware, Module, ModuleRequest, ModuleStatus, State};
+use cancraft_core::module::Definition;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{Build, Firmware, Module, ModuleRequest, ModuleStatus, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -172,7 +172,7 @@ impl ModulePage {
                     .test_support()
                     .gap_2()
                     .child(div().child(
-                        "There is no firmware for this yet. Run this in the e87canbus folder:",
+                        "There is no firmware for this yet. Run this in the project folder:",
                     ))
                     .child(
                         mono(cx)

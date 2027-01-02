@@ -61,7 +61,7 @@ fn with_port(address: &str) -> String {
     if address.is_empty() || address.contains(':') {
         address.into()
     } else {
-        format!("{address}:{}", e87_core::hub::DEFAULT_PORT)
+        format!("{address}:{}", cancraft_core::hub::DEFAULT_PORT)
     }
 }
 

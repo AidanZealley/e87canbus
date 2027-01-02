@@ -6,12 +6,12 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::candump::parse_line;
+use cancraft_core::hub::Link;
+use cancraft_engine::{Author, Command, Engine, Project, Session, What};
+use cancraft_hub::buses::{Buses, Health};
 use common::{connected_in, frame, hub, hub_with, project_folder, until};
-use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::candump::parse_line;
-use e87_core::hub::Link;
-use e87_engine::{Author, Command, Engine, Project, Session, What};
-use e87_hub::buses::{Buses, Health};
 use tokio::sync::mpsc;
 
 fn start() -> Command {

@@ -15,5 +15,5 @@ fi
 
 sudo modprobe vcan
 runner="[\"sudo\", \"unshare\", \"--net\", \"--mount\", \"$PWD/scripts/test-can.sh\", \"--inside\"]"
-exec cargo test -p e87-hub --test socketcan --config "target.'cfg(all())'.runner = $runner" \
+exec cargo test -p cancraft-hub --test socketcan --config "target.'cfg(all())'.runner = $runner" \
     -- --ignored --test-threads=1

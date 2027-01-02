@@ -8,9 +8,9 @@ mod title_bar;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use e87_core::can::Access;
-use e87_core::module::uds::ModuleAddress;
-use e87_engine::{Command, Connection};
+use cancraft_core::can::Access;
+use cancraft_core::module::uds::ModuleAddress;
+use cancraft_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -44,7 +44,7 @@ use tabs::Tabs;
 pub use title_bar::{icon as place_icon, module_icon};
 
 actions!(
-    e87,
+    cancraft,
     [
         ShowCar,
         ShowTraffic,

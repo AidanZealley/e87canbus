@@ -3,8 +3,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use e87_core::can::{Access, Bus, Frame, TimedFrame};
-use e87_core::hub::{
+use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::hub::{
     BusStatus, CLIENT_TIMEOUT_MS, FASTEST_REPEAT_MS, FromHub, HubRole, Link, PROTOCOL,
     RepeatingFrame, ToHub,
 };
