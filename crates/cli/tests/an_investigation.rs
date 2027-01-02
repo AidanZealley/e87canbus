@@ -203,6 +203,25 @@ async fn an_agent_and_a_person_find_a_button() {
     cancraft(&root, &["reopen"]).await.unwrap();
     let status = cancraft(&root, &["status"]).await.unwrap();
     assert!(status.contains("reopened"), "{status}");
+    let log = cancraft(&root, &["move", "7", "--by", "-1.5"]).await;
+    log.unwrap();
+    let narrowed = cancraft(&root, &["narrow"]).await.unwrap();
+    assert!(narrowed.contains("change, 3 (marker 7): 0"), "{narrowed}");
+    cancraft(&root, &["move", "7", "--by", "1.5"])
+        .await
+        .unwrap();
+    let narrowed = cancraft(&root, &["narrow"]).await.unwrap();
+    assert!(narrowed.contains("change, 3 (marker 7): 1"), "{narrowed}");
+    let log = cancraft(&root, &["log"]).await.unwrap();
+    assert!(log.contains("added later agent moved marker 7"), "{log}");
+    let at = |at| ["mark", "a door", "--at", at, "--seconds", "1"];
+    cancraft(&root, &at("2.5")).await.unwrap();
+    assert!(cancraft(&root, &at("900")).await.is_err());
+    let log = cancraft(&root, &["log"]).await.unwrap();
+    assert!(
+        log.contains("+2.50s agent marker \"a door\", 1.0 s"),
+        "{log}"
+    );
     let refused = cancraft(&root, &["mark", "now"]).await.unwrap_err();
     assert!(refused.contains("has ended"), "{refused}");
     let quiet = cancraft(&root, &["next", "--timeout", "1"]).await;

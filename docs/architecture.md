@@ -70,6 +70,9 @@ is never saved. `narrow` in the engine works it out from the frames and the entr
 `cancraft` alike, so the two cannot disagree and a corrected mark or a later test is enough to change
 the answer.
 
+Entries are never rewritten, apart from a request being answered and a marker ending. Moving a marker
+adds an entry that says when it should have been, and `Investigation::when` is where the two meet.
+
 Each investigation is a folder in `investigations/`, named after the date and title:
 
 | File | Contents |

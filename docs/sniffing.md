@@ -42,6 +42,9 @@ Click a test to see what each ID did at the time, with your marks shaded. Click 
 follow one ID from the start and read why it is still possible or not. None of this changes the
 investigation, so look around as much as you like.
 
+If you marked something early or late, drag the bar below its shaded part to where it belongs, and
+every test is worked out again. **Put the mark back** returns it to where you made it.
+
 To see something else beside it, right-click any tab and choose **Move to new window**. Its tab comes
 back when you close that window.
 
@@ -98,7 +101,10 @@ prints how many are left and what they did. `cancraft narrow` prints it again. T
 same steps, so say with `--why` what each one is for. They may be learning.
 
 If the person marked something you had not asked for, `cancraft test change ENTRY` makes a test of it
-afterwards.
+afterwards. `cancraft mark "opened the door" --at 12.5 --seconds 2` marks something they tell you about
+later. When nothing is left, look at each try with `history` before asking for more: one mark made late
+is enough to rule out the right id. `cancraft move ENTRY --by -0.8` puts it right. Say why in a note,
+and never move a mark only because it makes a favourite fit.
 
 **Stay with them.** `cancraft ask` returns when they answer, or when they write to you instead. At
 any other time keep `cancraft next` waiting. It returns as soon as they finish a try, answer, write

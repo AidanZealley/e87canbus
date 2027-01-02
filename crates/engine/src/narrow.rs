@@ -657,6 +657,33 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_made_late_is_put_right_by_moving_it() {
+        let mut investigation = empty();
+        investigation.info.ended_us = Some(60 * SECOND);
+        let presses: Vec<EntryNumber> = [20, 25, 33].map(|at| investigation.press(at, None)).into();
+        investigation.expect(Expects::Change, &presses);
+        let narrowing = narrow(&car(), &investigation);
+        assert_eq!(out(&narrowing, RIGHT), Some((2, Why::Missed)));
+
+        let mut place = |from: u64, until: u64| {
+            let when = Try {
+                from_us: from * SECOND,
+                until_us: until * SECOND,
+            };
+            investigation.move_marker(90 * SECOND, Author::Person, presses[2], when)?;
+            Ok::<_, String>(narrow(&car(), &investigation))
+        };
+        let narrowing = place(30, 31).unwrap();
+        assert_eq!(out(&narrowing, RIGHT), None);
+        assert_eq!(narrowing.steps.len(), 3);
+        // Only within the recording, and the last one counts.
+        assert!(place(59, 61).is_err());
+        assert!(place(31, 31).is_err());
+        let narrowing = place(33, 34).unwrap();
+        assert_eq!(out(&narrowing, RIGHT), Some((2, Why::Missed)));
+    }
+
+    #[test]
     fn a_test_still_to_come_does_not_shift_the_ones_after_it() {
         let mut investigation = empty();
         let later = investigation.ask(1);

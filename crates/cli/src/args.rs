@@ -162,6 +162,17 @@ pub enum Action {
         /// Keep it going for this long instead of marking a moment.
         #[arg(long)]
         seconds: Option<f64>,
+        /// Mark something that already happened, this many seconds into the investigation.
+        #[arg(long, requires = "seconds", conflicts_with = "ask")]
+        at: Option<f64>,
+    },
+    /// Move a marker that was made early or late. It stays in the log as it was made, and the
+    /// person sees that you moved it. Do it only when the recording shows that it was mistimed.
+    Move {
+        marker: EntryNumber,
+        /// Seconds later, or earlier when negative, than it is now.
+        #[arg(long, allow_hyphen_values = true)]
+        by: f64,
     },
     /// Add a note to the investigation.
     Note { text: String },

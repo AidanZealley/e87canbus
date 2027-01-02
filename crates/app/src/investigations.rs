@@ -26,6 +26,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point, px, rems,
 };
 
+use evidence::Moving;
 use hunt::Arrived;
 pub use hunt::Hunt;
 
@@ -52,6 +53,8 @@ pub struct Investigations {
     steps_scrolled: ScrollHandle,
     /// The line under the pointer.
     pointed_at: Option<Key>,
+    /// A mark being dragged, which has not been said yet.
+    moving: Option<Moving>,
     /// The countdown that `sound` belongs to, or that another window sounds for.
     counting: Option<Counting>,
     sound: Option<Task<()>>,
@@ -119,6 +122,7 @@ impl Investigations {
             hunt,
             steps_scrolled: ScrollHandle::new(),
             pointed_at: None,
+            moving: None,
             counting: None,
             sound: None,
             replies: BTreeMap::new(),

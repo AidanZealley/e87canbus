@@ -4,14 +4,17 @@ use std::ops::Range;
 
 use cancraft_engine::compare::Try;
 use cancraft_engine::narrow::{Expects, Narrowing};
-use cancraft_engine::{InvestigationInfo, State};
+use cancraft_engine::{Command, EntryNumber, Investigation, InvestigationInfo, State};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Bounds, Context, Div, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, canvas, div, fill, point, px, relative, size,
+    AnyElement, AppContext as _, Bounds, Context, Div, DragMoveEvent, EmptyView, EntityId, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _,
+    PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, fill, point, px, relative, size,
 };
 
 use super::hunt::{Chosen, Evidence, Found, Row, has_reached};
@@ -30,13 +33,51 @@ const ROOM: f32 = 150.;
 const NAME: Pixels = px(186.);
 const OUTCOME: Pixels = px(104.);
 
+/// The mark being dragged, on the page it belongs to.
+struct Held(EntityId);
+
+pub(super) struct Moving {
+    marker: EntryNumber,
+    /// Where the pointer took hold of it.
+    held: Pixels,
+    /// When it was then, and how far it has been dragged since.
+    when: Try,
+    by_us: i64,
+}
+
+impl Moving {
+    /// As far as the recording goes.
+    fn drag(&mut self, by_us: i64, recorded: &Range<u64>) {
+        let back = self.when.from_us.saturating_sub(recorded.start) as i64;
+        let on = recorded.end.saturating_sub(self.when.until_us) as i64;
+        self.by_us = by_us.max(-back).min(on);
+    }
+
+    fn now(&self) -> Try {
+        Try {
+            from_us: self.when.from_us.saturating_add_signed(self.by_us),
+            until_us: self.when.until_us.saturating_add_signed(self.by_us),
+        }
+    }
+}
+
 impl Investigations {
+    fn finish_moving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(moving) = self.moving.take()
+            && moving.by_us != 0
+        {
+            let (entry, when) = (moving.marker, moving.now());
+            self.run(Command::MoveMark { entry, when }, window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn render_evidence(
         &self,
         found: &Found,
         names: &[String],
         state: &State,
-        info: &InvestigationInfo,
+        investigation: &Investigation,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let Found {
@@ -83,11 +124,32 @@ impl Investigations {
                 .label("Back to the latest")
                 .on_click(cx.listener(|this, _, _, cx| this.choose(Chosen::Latest, cx)))
         });
+        let step = evidence.step.map(|step| narrowing.steps[step]);
+        let marker = step.and_then(|step| Some((step.marker?, step.when?)));
+        let moving = self.moving.as_ref();
         let bands: Vec<(Try, Expects)> = narrowing
             .steps
             .iter()
-            .filter_map(|step| Some((step.when?, step.expects)))
+            .filter_map(|step| {
+                let moving = moving.filter(|it| Some(it.marker) == step.marker);
+                Some((moving.map_or(step.when?, Moving::now), step.expects))
+            })
             .collect();
+        let put_back = marker.and_then(|(marker, when)| {
+            let made = investigation.entry(marker)?.made().ok()?;
+            (made != when).then(|| {
+                button("put-back")
+                    .ghost()
+                    .label("Put the mark back")
+                    .tooltip("It was moved from where it was made")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let (entry, when) = (marker, made);
+                        this.run(Command::MoveMark { entry, when }, window, cx);
+                    }))
+            })
+        });
+        let grip = marker
+            .map(|(marker, when)| self.render_grip(marker, when, evidence, investigation, cx));
         let rows = evidence.rows.iter().map(|row| {
             self.render_row(row, evidence, narrowing, &bands, state, cx)
                 .into_any_element()
@@ -128,6 +190,7 @@ impl Investigations {
                                 .text_color(palette.quiet)
                                 .child(about),
                         )
+                        .children(put_back)
                         .children(traffic)
                         .children(back),
                 )
@@ -141,9 +204,92 @@ impl Investigations {
                         .children(more),
                 )
                 .when(!evidence.rows.is_empty(), |this| {
-                    this.child(times(&evidence.between, info, palette))
+                    this.child(times(&evidence.between, &investigation.info, grip, palette))
                 }),
         )
+    }
+
+    /// Takes hold of a mark that was made early or late.
+    fn render_grip(
+        &self,
+        marker: EntryNumber,
+        when: Try,
+        evidence: &Evidence,
+        investigation: &Investigation,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = cx.palette();
+        let between = evidence.between.clone();
+        let long = between.end - between.start;
+        let info = &investigation.info;
+        let recorded = info.started_us..info.ended_us.unwrap_or(evidence.heard_us);
+        let moving = self.moving.as_ref().filter(|it| it.marker == marker);
+        let now = moving.map_or(when, Moving::now);
+        let (left, right) = (share(now.from_us, &between), share(now.until_us, &between));
+        let bar = div().w_full().h(px(5.)).rounded_full();
+        let bar = match moving {
+            Some(_) => bar.bg(palette.ink),
+            None => bar.bg(palette.quiet),
+        };
+        div()
+            .id("marks")
+            .absolute()
+            .size_full()
+            .child(
+                div()
+                    .id("grip")
+                    .test_support()
+                    .absolute()
+                    .left(relative(left))
+                    .w(relative(right - left))
+                    .top(px(-4.))
+                    .h(px(13.))
+                    .py_1()
+                    .cursor_ew_resize()
+                    .tooltip(|window, cx| {
+                        let text = "Drag it if this mark was early or late";
+                        Tooltip::new(text).build(window, cx)
+                    })
+                    .child(bar)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.moving = Some(Moving {
+                                marker,
+                                held: event.position.x,
+                                when,
+                                by_us: 0,
+                            });
+                            cx.notify();
+                        }),
+                    )
+                    .on_drag(Held(cx.entity_id()), |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| EmptyView)
+                    }),
+            )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Held>, _, cx| {
+                    if event.drag(cx).0 != cx.entity_id() {
+                        return;
+                    }
+                    if let Some(moving) = &mut this.moving {
+                        let across = event.event.position.x - moving.held;
+                        let share = across / event.bounds.size.width;
+                        moving.drag((f64::from(share) * long as f64) as i64, &recorded);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.finish_moving(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.finish_moving(window, cx)),
+            )
+            .into_any_element()
     }
 
     fn render_row(
@@ -272,11 +418,17 @@ fn share(at_us: u64, between: &Range<u64>) -> f32 {
 }
 
 /// The time below the rows, lined up with their lines.
-fn times(between: &Range<u64>, info: &InvestigationInfo, palette: &Palette) -> impl IntoElement {
+fn times(
+    between: &Range<u64>,
+    info: &InvestigationInfo,
+    grip: Option<AnyElement>,
+    palette: &Palette,
+) -> impl IntoElement {
     let ticks = ticks(between, info.started_us).into_iter().map(|at_us| {
         let clock = words::minutes(at_us - info.started_us);
         div()
             .absolute()
+            .top(px(5.))
             .left(relative(share(at_us, between)))
             .ml(px(-20.))
             .w(px(40.))
@@ -290,7 +442,14 @@ fn times(between: &Range<u64>, info: &InvestigationInfo, palette: &Palette) -> i
         .text_xs()
         .text_color(palette.quiet)
         .child(div().flex_none().w(NAME))
-        .child(div().relative().flex_1().h(px(16.)).children(ticks))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .h_full()
+                .children(ticks)
+                .children(grip),
+        )
         .child(div().flex_none().w(OUTCOME))
 }
 

@@ -158,7 +158,7 @@ impl Investigations {
     ) -> AnyElement {
         let found = self.hunt.read(cx).found().clone();
         let names = words::steps(&found.narrowing.steps);
-        let evidence = self.render_evidence(&found, &names, state, &investigation.info, cx);
+        let evidence = self.render_evidence(&found, &names, state, investigation, cx);
         let steps = found.narrowing.steps.len();
         v_flex()
             .id("search")
@@ -777,7 +777,7 @@ fn render_activity(
     test: Option<AnyElement>,
     palette: &Palette,
 ) -> impl IntoElement + use<> {
-    let (did, said) = words::entry(entry);
+    let (did, said) = words::entry(entry, &investigation.info);
     h_flex()
         .items_stretch()
         .gap_3()

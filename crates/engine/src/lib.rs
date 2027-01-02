@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
+use crate::compare::Try;
 use crate::narrow::Expects;
 
 /// Everything a user or agent can ask for.
@@ -108,6 +109,16 @@ pub enum Command {
     },
     EndMark {
         entry: EntryNumber,
+    },
+    /// Mark something that happened earlier in the recording.
+    MarkAt {
+        label: String,
+        when: Try,
+    },
+    /// Say when a marker should have been. The marker itself stays as it was made.
+    MoveMark {
+        entry: EntryNumber,
+        when: Try,
     },
     Note {
         text: String,

@@ -93,6 +93,13 @@ pub enum What {
         ask: Option<EntryNumber>,
         lasted: Lasted,
     },
+    /// A marker was early or late, and this is when it should have been. The last one for a marker
+    /// counts, and the marker itself stays as it was made.
+    Moved {
+        marker: EntryNumber,
+        from_us: u64,
+        until_us: u64,
+    },
     Note {
         text: String,
     },
@@ -196,12 +203,63 @@ impl Investigation {
                 return Err(format!("request {number} has no markers"));
             }
             for marker in markers {
-                tries.push((marker.number, marker.when()?));
+                tries.push((marker.number, self.when(marker)?));
             }
         }
         tries.sort_by_key(|(number, _)| *number);
         tries.dedup();
         Ok(tries)
+    }
+
+    /// When something marked was going on, as far as is known now.
+    pub fn when(&self, marker: &Entry) -> Result<Try, String> {
+        let made = marker.made()?;
+        let moved = self
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry.what {
+                What::Moved {
+                    marker: number,
+                    from_us,
+                    until_us,
+                } if number == marker.number => Some(Try { from_us, until_us }),
+                _ => None,
+            });
+        Ok(moved.unwrap_or(made))
+    }
+
+    /// Says that a marker should have been at another time.
+    pub(crate) fn move_marker(
+        &mut self,
+        at_us: u64,
+        by: Author,
+        number: EntryNumber,
+        when: Try,
+    ) -> Result<EntryNumber, String> {
+        let marker = self.entry(number);
+        marker
+            .ok_or_else(|| format!("there is no entry {number}"))?
+            .made()?;
+        self.check_recorded(at_us, when)?;
+        let Try { from_us, until_us } = when;
+        let marker = number;
+        let moved = What::Moved {
+            marker,
+            from_us,
+            until_us,
+        };
+        Ok(self.add(at_us, by, moved))
+    }
+
+    /// Whether this lies within what has been recorded.
+    pub(crate) fn check_recorded(&self, now_us: u64, when: Try) -> Result<(), String> {
+        let until_us = self.info.ended_us.unwrap_or(now_us);
+        let inside = when.from_us >= self.info.started_us && when.until_us <= until_us;
+        match when.from_us < when.until_us && inside {
+            true => Ok(()),
+            false => Err("that is not a time in this recording".into()),
+        }
     }
 
     /// Every test's tries in order, with a place held for one that has none yet.
@@ -238,7 +296,7 @@ impl Investigation {
                     None => vec![of],
                 }
                 .into_iter()
-                .filter_map(|marker| Some(step(Some(marker.number), Some(marker.when().ok()?))))
+                .filter_map(|marker| Some(step(Some(marker.number), Some(self.when(marker).ok()?))))
                 .collect();
                 match (asked, expects) {
                     (Some(Some(answer)), Expects::Quiet) if tries.is_empty() => {
@@ -263,7 +321,7 @@ impl Investigation {
         let quiet: Vec<EntryNumber> = quiet.filter_map(|step| step.marker).collect();
         let markers = self.entries.iter();
         let markers = markers.filter(|entry| !quiet.contains(&entry.number));
-        markers.filter_map(|entry| entry.when().ok()).collect()
+        markers.filter_map(|entry| self.when(entry).ok()).collect()
     }
 
     /// What should come of something that was asked or marked, and why it was tried.
@@ -489,11 +547,14 @@ impl Entry {
                 Lasted::Until(until_us) => Some(*until_us),
                 Lasted::Ongoing => None,
             },
-            What::Note { .. } | What::Finding { .. } | What::Test { .. } => Some(self.at_us),
+            What::Moved { .. } | What::Note { .. } | What::Finding { .. } | What::Test { .. } => {
+                Some(self.at_us)
+            }
         }
     }
 
-    fn when(&self) -> Result<Try, String> {
+    /// When a marker was made, whether or not it has been moved since.
+    pub fn made(&self) -> Result<Try, String> {
         let What::Marker { lasted, .. } = self.what else {
             return Err(format!("entry {} is not a marker", self.number));
         };

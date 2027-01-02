@@ -5,12 +5,12 @@
 //! rest of the time. Counters and checksums change constantly, so they rule themselves out.
 
 use cancraft_core::can::{Bus, CanId, TimedFrame};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::narrow::{Expects, History, Window, judge};
 
 /// From when to when something was happening, by frame time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Try {
     pub from_us: u64,
     pub until_us: u64,
