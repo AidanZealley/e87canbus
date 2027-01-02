@@ -137,7 +137,7 @@ An agent's repeating frames are part of their approvals. The engine compares wha
 repeating with what it last told the hub after everything it does, so ending an approval, an
 investigation or access always ends the repeat. So does another computer taking the bus.
 
-A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
+Only an agent repeats messages. A person who wants a car on the bench starts the fake one. Playing a
 recording or starting the fake car ends every repeat of the car's ids, and none can start until it
 is over. Our modules' own ids are never played, so those can still be repeated.
 

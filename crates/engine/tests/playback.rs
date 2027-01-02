@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, CanId};
 use cancraft_core::hub::{HubRole, RepeatingFrame};
-use cancraft_engine::{Command, CommandError, Engine};
+use cancraft_engine::{Command, CommandError, Engine, Investigation, State};
 use cancraft_hub::simulated::Simulated;
 use common::{connected_in, frame, hub, hub_as, project_folder, until};
 use tokio::time::timeout;
@@ -159,22 +159,22 @@ async fn nothing_else_speaks_for_the_car_while_playing() {
         .run(Command::StartInvestigation { title, goal })
         .await
         .unwrap();
-    let frames = vec![speed, dsc];
+    let frames = vec![speed, dsc, ours];
     engine.run(Command::Approve { frames }).await.unwrap();
-    engine.run(repeat(&[speed, ours])).await.unwrap();
-    agent.run(repeat(&[dsc])).await.unwrap();
+    agent.run(repeat(&[speed, dsc, ours])).await.unwrap();
+    let repeating = |state: &State| {
+        let open = state.investigation.iter();
+        let repeats = open.flat_map(Investigation::repeats);
+        repeats.map(|it| it.frame).collect::<Vec<_>>()
+    };
 
     engine.run(play()).await.unwrap();
-    let state = until(&engine, |state| state.repeating.len() == 1).await;
+    let state = until(&engine, |state| repeating(state) == [ours]).await;
     assert!(state.playing().is_some());
-    assert_eq!(state.repeating[0].frame, ours);
-    let approved = &state.investigation.as_ref().unwrap().approved;
-    assert!(approved.iter().all(|it| it.every_ms.is_none()));
-    for refused in [engine.run(repeat(&[speed])), agent.run(repeat(&[dsc]))] {
-        assert!(matches!(refused.await, Err(CommandError::Failed(_))));
-    }
+    let refused = agent.run(repeat(&[speed])).await;
+    assert!(matches!(refused, Err(CommandError::Failed(_))));
 
     engine.run(Command::StopPlaying).await.unwrap();
-    assert_eq!(engine.state().borrow().repeating.len(), 1, "it came back");
-    engine.run(repeat(&[speed])).await.unwrap();
+    assert_eq!(repeating(&engine.state().borrow()), [ours], "it came back");
+    agent.run(repeat(&[speed])).await.unwrap();
 }

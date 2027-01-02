@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cancraft_core::action::Action;
 use cancraft_core::can::{Access, Bus, CanId, TimedFrame};
 use cancraft_core::catalogue::{Actions, Messages, Units};
-use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
+use cancraft_core::hub::{BusStatus, HubRole};
 use cancraft_core::module::{Announcement, Definition};
 use cancraft_core::profile::Profiles;
 use serde::{Deserialize, Serialize, Serializer};
@@ -43,8 +43,6 @@ pub struct State {
     pub investigation: Option<Investigation>,
     /// A countdown for one of its unanswered requests. It is over as soon as that is not so.
     pub counting: Option<Counting>,
-    /// What the person is repeating. An agent's repeats are in the investigation's approvals.
-    pub repeating: Vec<RepeatingFrame>,
     pub stand_in: StandIn,
     /// Every investigation on disk, newest first, including the open one.
     pub investigations: Vec<InvestigationInfo>,
@@ -215,12 +213,6 @@ impl From<HubRole> for CarKind {
 }
 
 impl State {
-    /// Everything the hub should be repeating, whoever asked for it.
-    pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
-        let agents = self.investigation.iter().flat_map(Investigation::repeats);
-        self.repeating.iter().copied().chain(agents).collect()
-    }
-
     /// Where the traffic comes from.
     pub fn car(&self) -> CarKind {
         match &self.connection {

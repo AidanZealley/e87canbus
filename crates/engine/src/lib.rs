@@ -67,7 +67,7 @@ pub enum Command {
     Send {
         frames: Vec<Frame>,
     },
-    /// Replace the frames the speaker repeats. An agent's belong to their approvals.
+    /// Replace the frames an agent repeats. They belong to what was approved, so only an agent can.
     SetRepeating {
         frames: Vec<RepeatingFrame>,
     },
