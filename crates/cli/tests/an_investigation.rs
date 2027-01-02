@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
-use cancraft_core::hub::Link;
+use cancraft_core::hub::{HubRole, Link};
 use cancraft_engine::{Command, Done, Engine, Project, now_us};
 use cancraft_hub::buses::{Buses, Health, Received};
-use common::{connected_in, hub_with, project_folder, until};
+use cancraft_hub::simulated::practice;
+use common::{connected_in, hub_as, hub_with, project_folder, until};
 use tokio::sync::mpsc;
 
 /// Runs `cancraft` in the project folder. Returns what it printed, or its error.
@@ -168,6 +169,45 @@ async fn an_agent_and_a_person_find_a_button() {
 
     let refused = cancraft(&root, &["send", "kcan:711#00"]).await.unwrap_err();
     assert!(refused.contains("has not been approved"), "{refused}");
+}
+
+/// A practice car must be a fair place to learn, whichever ids it happens to hide things in.
+#[tokio::test]
+async fn a_button_hidden_in_a_practice_car_can_be_found() {
+    let root = project_folder();
+    let (cockpit, buses, received) = practice::start(7);
+    let person = connected_in(&root, &hub_as(HubRole::Practice, buses, received).await).await;
+    cancraft(&root, &["start", "Lock"]).await.unwrap();
+    let wait = |ms| tokio::time::sleep(Duration::from_millis(ms));
+    wait(4000).await;
+    let lock = 0;
+    let turn = |to| cockpit.positions.send_modify(|it| it[lock] = to);
+    let mut tries = Vec::new();
+    for _ in 0..3 {
+        let mark = Command::Mark {
+            label: String::new(),
+            ask: None,
+            ongoing: true,
+        };
+        let Done::Added(entry) = person.run(mark).await.unwrap() else {
+            panic!("a marker is an entry");
+        };
+        turn(1.);
+        wait(600).await;
+        turn(0.);
+        person.run(Command::EndMark { entry }).await.unwrap();
+        tries.push(entry.to_string());
+        wait(1400).await;
+    }
+    let mut compare = vec!["compare"];
+    compare.extend(tries.iter().map(String::as_str));
+    let found = cancraft(&root, &compare).await.unwrap();
+    for answer in cockpit.answers.iter().filter(|it| it.control == lock) {
+        let id = format!("{}:{}", answer.bus.interface(), answer.id);
+        assert!(found.contains(&id), "{id} is not in {found}");
+    }
+    assert!(found.matches("otherwise)").count() < 8, "{found}");
+    assert!(!found.contains("DTC"), "named after the real car: {found}");
 }
 
 #[tokio::test]

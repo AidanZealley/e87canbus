@@ -91,8 +91,9 @@ impl Startup {
                 live.update(cx, |live, cx| {
                     live.attempt(Command::Connect { address }, window, cx);
                 });
-                self.stage =
-                    Stage::Running(cx.new(|cx| Shell::new(live, folder, preferences, window, cx)));
+                let runtime = self.runtime.clone();
+                let shell = cx.new(|cx| Shell::new(live, runtime, folder, preferences, window, cx));
+                self.stage = Stage::Running(shell);
             }
         }
         cx.notify();

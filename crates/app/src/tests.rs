@@ -4,6 +4,7 @@ mod bench;
 mod curve;
 mod investigations;
 mod module;
+mod practice;
 mod usb;
 
 use std::fs;
@@ -19,7 +20,9 @@ use cancraft_hub::server::{Identity, serve};
 use cancraft_hub::simulated::Simulated;
 use gpui_kit::component::{IndexPath, Root};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext as _, ElementId, Entity, Pixels, Point, TestAppContext, VisualTestContext,
+};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -64,6 +67,7 @@ fn save_a_recording(folder: &Path) {
 struct App<'a> {
     cx: &'a mut VisualTestContext,
     live: Entity<Live>,
+    shell: Entity<Shell>,
     engine: Engine,
     runtime: Runtime,
     folder: TempDir,
@@ -105,14 +109,19 @@ impl<'a> App<'a> {
         cx.update(crate::init);
         let live = cx.update(|cx| Live::start(engine.clone(), cx));
         let root = folder.path().to_path_buf();
+        let mut made = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
+            let preferences = Preferences::default();
+            let handle = runtime.handle().clone();
             let shell =
-                cx.new(|cx| Shell::new(live.clone(), root, Preferences::default(), window, cx));
+                cx.new(|cx| Shell::new(live.clone(), handle, root, preferences, window, cx));
+            made = Some(shell.clone());
             Root::new(shell, window, cx)
         });
         let mut app = Self {
             cx,
             live,
+            shell: made.expect("the window was made"),
             engine,
             runtime,
             folder,
@@ -179,6 +188,12 @@ impl<'a> App<'a> {
 
     fn click(&mut self, id: impl Into<ElementId>) {
         self.cx.update(|window, cx| window.click(id, cx));
+    }
+
+    fn middle_of(&mut self, id: impl Into<ElementId>) -> Point<Pixels> {
+        let id = id.into();
+        self.cx
+            .update(|window, _| window.find(id).bounds().center())
     }
 
     fn press(&mut self, keys: &str) {

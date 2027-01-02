@@ -11,6 +11,7 @@ mod live;
 mod look;
 mod marking;
 mod module;
+mod practice;
 mod preferences;
 mod problems;
 mod search;

@@ -37,6 +37,9 @@ pub struct InvestigationInfo {
     /// `None` while it is open, or when a crash cut it short.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_us: Option<u64>,
+    /// Some of it came from a practice car, so none of it is evidence about the real one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub practice: bool,
 }
 
 /// One exact frame an agent may send. Repeating it is part of the approval, so that taking the

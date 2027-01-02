@@ -25,6 +25,7 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 | Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
 | One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
 | What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
+| Where a practice car's controls are | The app's `Practice` | It also runs the car and its hub, inside the app. The car only reads them |
 | `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
 | Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
 
@@ -41,6 +42,8 @@ Every piece of state has one writer. Everything else reads it or asks the owner 
 7. Lost frames are counted and shown, never hidden.
 8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
    investigation, and only while access allows them. The engine enforces this.
+9. What is found in a practice car is never saved among what is known about the real one, and its
+   recordings say what they are.
 
 `Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
 acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own

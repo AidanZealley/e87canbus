@@ -13,6 +13,7 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 cancraft-core.workspace = true
+fastrand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -22,3 +23,6 @@ toml.workspace = true
 libc = "0.2"
 socket2 = { version = "0.6", features = ["all"] }
 socketcan = { version = "4", default-features = false, features = ["netlink"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

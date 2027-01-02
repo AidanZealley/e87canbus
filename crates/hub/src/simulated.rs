@@ -2,6 +2,7 @@
 //! car.
 
 pub mod module;
+pub mod practice;
 
 use std::time::Duration;
 

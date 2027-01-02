@@ -238,6 +238,7 @@ pub fn role(role: HubRole) -> &'static str {
         HubRole::Car => "In the car",
         HubRole::Bench => "Bench",
         HubRole::Simulated => "Simulated",
+        HubRole::Practice => "Not a real car",
     }
 }
 

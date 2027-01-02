@@ -14,9 +14,14 @@ highlights and known messages.
 
 Listening is electrically silent, so the hub cannot affect the car until you allow sending.
 
-To try this without a car, run `cargo run -p cancraft-hub -- --simulate` first. Without the app,
-leave `cancraft serve` running instead. Nobody can answer requests then, so the agent asks in the
-conversation and uses `cancraft mark "held DTC" --seconds 3` while you do it.
+To learn without a car, choose **Use the practice car** when no hub is connected, or under the hub's
+name at the top left. It is a parked car with buttons, a steering wheel, an accelerator and a fan
+along the bottom of the app. Each is hidden in ids that are different every time, so neither you nor
+the agent can know them beforehand. **Practice car**, beside the controls, can show the answers.
+Names you save there are never mixed with your real car's.
+
+Without the app, leave `cancraft serve` running instead. Nobody can answer requests then, so the
+agent asks in the conversation and uses `cancraft mark "held DTC" --seconds 3` while you do it.
 
 If `cancraft` is not installed, `cargo run -q -p cancraft-cli --` does the same. `cargo install
 --path crates/cli` installs it.

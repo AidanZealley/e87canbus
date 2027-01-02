@@ -286,6 +286,18 @@ async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedInvesti
     Ok(SavedInvestigation::read(root, &name)?)
 }
 
+/// What is known about the car that was recorded. It comes from the project's files, so it is right
+/// even when nothing is running. Only the running engine knows about a practice car.
+async fn names(root: &Path, recording: &SavedInvestigation) -> anyhow::Result<Messages> {
+    if !recording.investigation.info.practice {
+        return Ok(Project::known_messages(root)?);
+    }
+    let engine = Engine::join(root).await?;
+    let state = engine.map(|engine| engine.state().borrow().clone());
+    let practising = state.filter(|state| state.is_practice());
+    Ok(practising.map_or_else(Messages::default, |state| state.messages.clone()))
+}
+
 async fn run_compare(
     root: &Path,
     entries: Vec<EntryNumber>,
@@ -310,8 +322,7 @@ async fn run_compare(
     let last = times.iter().map(|it| it.until_us).max().unwrap_or(0);
     let nearby = first.saturating_sub(NEARBY_US)..=last + NEARBY_US;
     let found = compare(recording.frames(nearby)?, &times);
-    // Names come from the project's files, so they are right even when nothing is running.
-    let messages = Project::known_messages(root)?;
+    let messages = names(root, &recording).await?;
     show::comparison(
         &found,
         &tries,
@@ -369,6 +380,6 @@ async fn history(
     let frames = recording
         .frames(0..=u64::MAX)?
         .filter(|it| (it.frame.bus, it.frame.id) == (id.0, id.1) && near(it.at_us));
-    let messages = Project::known_messages(root)?;
+    let messages = names(root, &recording).await?;
     show::history(frames, id, &recording.investigation, &messages, json)
 }

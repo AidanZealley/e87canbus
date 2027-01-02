@@ -2,7 +2,7 @@
 
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::module::{Node, Value};
-use gpui_kit::{Modifiers, MouseButton, Pixels, Point, point, px};
+use gpui_kit::{Modifiers, MouseButton, point, px};
 
 use super::*;
 
@@ -40,12 +40,6 @@ impl App<'_> {
         self.click("module-can:2");
         self.wait("its first curve", |app| app.shows("chart"));
         assert_eq!(self.current_at_80(), 386);
-    }
-
-    fn middle_of(&mut self, id: impl Into<ElementId>) -> Point<Pixels> {
-        let id = id.into();
-        self.cx
-            .update(|window, _| window.find(id).bounds().center())
     }
 
     /// Long enough for anything sent by mistake to have arrived.

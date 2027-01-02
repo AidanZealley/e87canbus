@@ -15,11 +15,17 @@ Start with [the architecture](docs/architecture.md). To set up a board, see
 
 ## Try it without a car
 
-Install [Rust](https://rustup.rs). On a Mac, also install Xcode. Then, in two terminals:
+Install [Rust](https://rustup.rs). On a Mac, also install Xcode. Then start the app and choose **Use
+the practice car**, a parked one with hidden controls to find:
+
+```sh
+cargo run -p cancraft-app
+```
+
+For a simulated car that drives, with our modules in it, run this in another terminal first:
 
 ```sh
 cargo run -p cancraft-hub -- --simulate
-cargo run -p cancraft-app
 ```
 
 With the app open, `cargo run -p cancraft-cli -- trace` lists the same traffic in a terminal. To
