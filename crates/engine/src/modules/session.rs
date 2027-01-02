@@ -918,7 +918,15 @@ mod tests {
         let definitions = Arc::new([Definition::parse(STEERING).unwrap()]);
         let session = Session::over_can(Node::new(2), hub, state, definitions);
         let frames = session.frames.clone().unwrap();
-        let announce = |module: &Steering| module.0.lock().unwrap().module.announce().unwrap();
+        let announce = |module: &Steering| {
+            module
+                .0
+                .lock()
+                .unwrap()
+                .module
+                .announce(Surroundings::default())
+                .unwrap()
+        };
         frames.send(announce(&module)).await.unwrap();
         tokio::spawn(async move {
             let mut number = 0;
@@ -949,7 +957,12 @@ mod tests {
     async fn a_reading_that_spans_a_restart_is_not_believed() {
         let module = Steering::new();
         for _ in 0..5 {
-            module.0.lock().unwrap().module.announce();
+            module
+                .0
+                .lock()
+                .unwrap()
+                .module
+                .announce(Surroundings::default());
         }
         module.choose(1);
         // The curve in use and the saved one have been read by then.
@@ -982,7 +995,12 @@ mod tests {
     async fn a_restart_on_the_same_revision_is_read_again() {
         let module = Steering::new();
         for _ in 0..5 {
-            module.0.lock().unwrap().module.announce();
+            module
+                .0
+                .lock()
+                .unwrap()
+                .module
+                .announce(Surroundings::default());
         }
         let mut bench = watching(&module).await;
         bench.ask(attempt(1)).await.unwrap();

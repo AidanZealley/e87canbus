@@ -68,6 +68,21 @@ pub fn start(project: Project, attended: bool) -> Engine {
     engine
 }
 
+/// Why the hub would refuse to send this, if it would.
+fn why_not(state: &State, frame: &Frame) -> Option<String> {
+    let (bus, id) = (frame.bus, frame.id);
+    let access = state.access(bus);
+    if state.may_send(bus, id) {
+        None
+    } else if access.permits(id) {
+        let bus = bus.label();
+        Some(format!("another computer on this hub has {bus}"))
+    } else {
+        let bus = bus.label();
+        Some(format!("{bus} is at {access:?}, which does not allow {id}"))
+    }
+}
+
 /// Different for every engine, so each can tell whether the hub means it or another laptop.
 fn client_name() -> String {
     format!("cancraft {:04x}", RandomState::new().hash_one(()) as u16)
@@ -322,13 +337,8 @@ impl Actor {
                     frame.bus, frame.id, frame.data
                 ));
             }
-            if !state.access(frame.bus).permits(frame.id) {
-                return refuse(format!(
-                    "{} is at {:?}, which does not allow {}",
-                    frame.bus.label(),
-                    state.access(frame.bus),
-                    frame.id
-                ));
+            if let Some(reason) = why_not(&state, frame) {
+                return refuse(reason);
             }
         }
         Ok(())
@@ -353,10 +363,8 @@ impl Actor {
                     "frames repeat every {FASTEST_REPEAT_MS} ms at most"
                 ));
             }
-            let denied = |it: &&RepeatingFrame| !state.access(it.frame.bus).permits(it.frame.id);
-            if let Some(it) = frames.iter().find(denied) {
-                let (bus, id) = (it.frame.bus.label(), it.frame.id);
-                return refuse(format!("{bus} does not allow {id} to be sent"));
+            if let Some(reason) = frames.iter().find_map(|it| why_not(&state, &it.frame)) {
+                return refuse(reason);
             }
         }
         if by == Author::Agent {
@@ -374,7 +382,7 @@ impl Actor {
     /// when access returns.
     fn update_repeats(&mut self) {
         let state = self.state.borrow().clone();
-        let allowed = |it: &RepeatingFrame| state.access(it.frame.bus).permits(it.frame.id);
+        let allowed = |it: &RepeatingFrame| state.may_send(it.frame.bus, it.frame.id);
         let wanted = state.repeats();
         let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
         if !ended.is_empty() {
@@ -408,7 +416,7 @@ impl Actor {
         }
         let buses: BTreeSet<Bus> = Bus::ALL
             .into_iter()
-            .filter(|bus| state.access(*bus) == Access::Car)
+            .filter(|bus| state.own_access(*bus) == Access::Car)
             .collect();
         if buses.is_empty() {
             return failed("allow sending the car's messages on a bus first".into());
@@ -439,11 +447,11 @@ impl Actor {
         });
     }
 
-    /// Playing ends with the access it started with, including when the hub goes away, so it never
-    /// resumes by itself.
+    /// Playing ends with the access it started with, including when the hub goes away or another computer
+    /// takes the bus, so it never resumes by itself.
     fn check_playback(&mut self) {
         let state = self.state.borrow().clone();
-        let allowed = |bus: &Bus| state.access(*bus) == Access::Car;
+        let allowed = |bus: &Bus| state.own_access(*bus) == Access::Car;
         if let Some(playback) = &self.playback
             && !playback.buses.iter().all(allowed)
         {
