@@ -20,7 +20,12 @@ pub fn icon(place: &Place) -> IconName {
         Place::Traffic => IconName::TextAlignStart,
         Place::Sessions => IconName::ScanSearch,
         Place::Docs(_) => IconName::BookOpen,
+        Place::Module(_) => module_icon(),
     }
+}
+
+pub fn module_icon() -> IconName {
+    IconName::CircuitBoard
 }
 
 impl Shell {
@@ -171,6 +176,20 @@ impl Shell {
     fn render_new_tab(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shell = cx.entity().downgrade();
         let places = [Place::Car, Place::Traffic, Place::Sessions, self.docs(cx)];
+        let modules = self.modules_listed(cx).into_iter().map(Place::Module);
+        let places: Vec<_> = places
+            .into_iter()
+            .chain(modules)
+            .map(|place| {
+                // What they are called, not what is open in them.
+                let name = match &place {
+                    Place::Sessions => words::MANY.into(),
+                    Place::Docs(_) => "Docs".into(),
+                    Place::Car | Place::Traffic | Place::Module(_) => self.title(&place, cx),
+                };
+                (place, name)
+            })
+            .collect();
         Button::new("new-tab")
             .ghost()
             .small()
@@ -179,14 +198,8 @@ impl Shell {
             .accessibility_label("Open in a new tab")
             .tooltip("Open in a new tab")
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                places.iter().fold(menu, |menu, place| {
-                    let (shell, place) = (shell.clone(), place.clone());
-                    let name = match place {
-                        Place::Car => "Car",
-                        Place::Traffic => "Traffic",
-                        Place::Sessions => words::MANY,
-                        Place::Docs(_) => "Docs",
-                    };
+                places.iter().fold(menu, |menu, (place, name)| {
+                    let (shell, place, name) = (shell.clone(), place.clone(), name.clone());
                     menu.item(
                         PopupMenuItem::new(name)
                             .icon(Icon::new(icon(&place)))

@@ -3,21 +3,24 @@
 use std::path::Path;
 
 use e87_core::can::Bus;
-use e87_engine::Connection;
+use e87_core::module::uds::ModuleAddress;
+use e87_engine::{Connection, Module};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::title_bar::icon;
 use super::{ChangeHub, Place, Shell, ShowSearch, dot, named};
+use crate::car::modules;
 use crate::live;
 use crate::look::{self, Look as _};
+use crate::module::is_unsaved;
 use crate::problems::{frames, grouped};
 use crate::sessions::words;
 
@@ -51,6 +54,19 @@ impl Shell {
             .child(self.render_link(words::MANY, Place::Sessions, cx))
             .child(self.render_docs(cx))
             .child(self.render_docs_list(cx))
+            .child(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .pt_4()
+                    .pb_1()
+                    .text_xs()
+                    .font_medium()
+                    .text_color(cx.palette().quiet)
+                    .child("Modules"),
+            )
+            .children(self.render_modules(cx))
+            .child(div().flex_1())
             .children(
                 Bus::ALL
                     .into_iter()
@@ -79,6 +95,71 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.go(place.clone(), window, cx);
             }))
+    }
+
+    /// Every module that could be on K-CAN, and every board plugged into this computer.
+    pub(super) fn modules_listed(&self, cx: &App) -> Vec<ModuleAddress> {
+        let state = self.live.read(cx).state();
+        let on_usb = state.modules.keys();
+        let on_usb = on_usb.filter(|address| matches!(address, ModuleAddress::Usb(_)));
+        modules(state)
+            .into_iter()
+            .map(ModuleAddress::Can)
+            .chain(on_usb.cloned())
+            .collect()
+    }
+
+    fn render_modules(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement + use<>> {
+        let palette = cx.palette();
+        let state = self.live.read(cx).state().clone();
+        let listed = self.modules_listed(cx).into_iter();
+        listed
+            .map(|address| {
+                let place = Place::Module(address.clone());
+                let here = *self.tabs.place() == place;
+                let online = state.modules.get(&address).is_some_and(Module::is_online);
+                let unsaved = is_unsaved(&state, &address);
+                let name = self.title(&place, cx);
+                let on_usb = matches!(address, ModuleAddress::Usb(_));
+                let about = match (online, unsaved) {
+                    (_, true) => "has unsaved changes",
+                    (true, false) => "online",
+                    (false, false) => "not online",
+                };
+                let colour = match (here, online) {
+                    (true, _) => palette.ink,
+                    (false, true) => palette.text,
+                    (false, false) => palette.faint,
+                };
+                let id = SharedString::from(format!("module-{address}"));
+                Button::new(id)
+                    .ghost()
+                    .w_full()
+                    .h(look::TAB)
+                    .px_2()
+                    .font_medium()
+                    .text_color(colour)
+                    .when(here, |this| this.bg(palette.selected))
+                    .accessibility_label(format!("{name}, {about}"))
+                    .child(
+                        named(Icon::new(icon(&place)).small(), name)
+                            .child(div().flex_1())
+                            .children(
+                                on_usb.then(|| {
+                                    div().flex_none().text_color(palette.quiet).child("USB")
+                                }),
+                            )
+                            .children(unsaved.then(|| {
+                                dot(palette.text)
+                                    .id(SharedString::from(format!("unsaved-{address}")))
+                                    .test_support()
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.go(place.clone(), window, cx);
+                    }))
+            })
+            .collect()
     }
 
     /// Opens and closes the list of docs. It shows none itself, so looking for a page loses nothing.
@@ -122,7 +203,7 @@ impl Shell {
             }))
     }
 
-    /// Every page, each folder's after its name. Takes up the room left over either way.
+    /// Every page, each folder's after its name. Scrolls rather than push anything else away.
     fn render_docs_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let palette = cx.palette();
         let pages = match self.docs_listed {
@@ -171,7 +252,7 @@ impl Shell {
         }
         div()
             .id("docs-list")
-            .flex_1()
+            .flex_initial()
             .min_h_0()
             .overflow_y_scroll()
             .when(!rows.is_empty(), |this| {

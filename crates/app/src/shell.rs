@@ -5,9 +5,11 @@ mod sidebar;
 mod tabs;
 mod title_bar;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use e87_core::can::Access;
+use e87_core::module::uds::ModuleAddress;
 use e87_engine::{Command, Connection};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
@@ -24,12 +26,14 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Window, actions, div, px,
 };
 
-use crate::car::{self, CarPage};
+use crate::car::{self, CarPage, Part};
 use crate::docs::{self, Docs, Opened};
 use crate::hub_dialog;
+use crate::known::module_name;
 use crate::live::{self, Live};
 use crate::look::{self, Look as _, button};
 use crate::marking::{HeldBy, Marking};
+use crate::module::{ChooseAccess, ModulePage};
 use crate::preferences::Preferences;
 use crate::search::{Chosen, Search, Target};
 use crate::sessions::{OpenId, Sessions, words};
@@ -37,7 +41,7 @@ use crate::shortcut;
 use crate::traffic::Traffic;
 pub use tabs::Place;
 use tabs::Tabs;
-pub use title_bar::icon as place_icon;
+pub use title_bar::{icon as place_icon, module_icon};
 
 actions!(
     e87,
@@ -96,6 +100,8 @@ pub struct Shell {
     traffic: Entity<Traffic>,
     sessions: Entity<Sessions>,
     docs: Entity<Docs>,
+    /// Those that have been opened, because someone may be part way through a change.
+    modules: BTreeMap<ModuleAddress, Entity<ModulePage>>,
     search: Entity<Search>,
     marking: Entity<Marking>,
     /// Keeps the keyboard when no control has it, so shortcuts always work.
@@ -146,11 +152,20 @@ impl Shell {
             }),
             cx.on_focus_lost(window, |this, window, cx| this.take_focus(window, cx)),
             cx.subscribe_in(&car, window, |this, _, show, window, cx| {
-                this.traffic.update(cx, |traffic, cx| match show {
-                    car::Show::Bus(bus) => traffic.show_bus(*bus, cx),
-                    car::Show::Id(key) => traffic.show_id(*key, cx),
-                });
-                this.go(Place::Traffic, window, cx);
+                let place = match show {
+                    car::Show::Bus(bus) => {
+                        this.traffic
+                            .update(cx, |traffic, cx| traffic.show_bus(*bus, cx));
+                        Place::Traffic
+                    }
+                    car::Show::Id(key) => {
+                        this.traffic
+                            .update(cx, |traffic, cx| traffic.show_id(*key, cx));
+                        Place::Traffic
+                    }
+                    car::Show::Module(node) => Place::Module(ModuleAddress::Can(*node)),
+                };
+                this.go(place, window, cx);
             }),
             cx.observe(&traffic, |_, _, cx| cx.notify()),
             cx.subscribe_in(&docs, window, |this, _, Opened(page), window, cx| {
@@ -170,6 +185,7 @@ impl Shell {
             traffic,
             sessions,
             docs,
+            modules: BTreeMap::new(),
             search,
             marking,
             focus,
@@ -217,8 +233,25 @@ impl Shell {
         if let Place::Docs(page) = self.tabs.place().clone() {
             self.docs.update(cx, |docs, cx| docs.show(page, window, cx));
         }
+        if let Place::Module(address) = self.tabs.place().clone() {
+            self.open_module(address, window, cx);
+        }
         self.take_focus(window, cx);
         cx.notify();
+    }
+
+    fn open_module(&mut self, address: ModuleAddress, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modules.contains_key(&address) {
+            return;
+        }
+        let live = self.live.clone();
+        let page = cx.new(|cx| ModulePage::new(live, address.clone(), window, cx));
+        let choose = cx.subscribe_in(&page, window, |this, _, _: &ChooseAccess, window, cx| {
+            this.car.update(cx, |car, cx| car.select(Part::Hub, cx));
+            this.go(Place::Car, window, cx);
+        });
+        self._subscriptions.push(choose);
+        self.modules.insert(address, page);
     }
 
     /// The docs at whichever page was open last.
@@ -235,6 +268,11 @@ impl Shell {
         match self.tabs.place() {
             Place::Traffic if connected => window.focus(&self.traffic.focus_handle(cx), cx),
             Place::Docs(_) => window.focus(&self.docs.focus_handle(cx), cx),
+            Place::Module(address) => {
+                let page = self.module_page(address, cx);
+                let focus = page.map_or(self.focus.clone(), |page| page.focus_handle(cx));
+                window.focus(&focus, cx);
+            }
             Place::Car | Place::Traffic | Place::Sessions => window.focus(&self.focus, cx),
         }
     }
@@ -251,6 +289,7 @@ impl Shell {
                 let title = self.docs.read(cx).title(page.as_deref());
                 title.unwrap_or("Docs").to_owned().into()
             }
+            Place::Module(address) => module_name(self.live.read(cx).state(), address).into(),
         }
     }
 
@@ -306,8 +345,18 @@ impl Shell {
                 let session = self.live.read(cx).state().session.as_ref();
                 session.map(|_| "Recording now".into())
             }
+            Place::Module(address) => {
+                let page = self.module_page(address, cx);
+                let summary = page.and_then(|page| page.read(cx).summary(cx));
+                summary.map(SharedString::from)
+            }
             Place::Car | Place::Docs(_) => None,
         };
+        let page = match place {
+            Place::Module(address) => self.module_page(address, cx).cloned(),
+            _ => None,
+        };
+        let actions = page.and_then(|page| page.update(cx, |page, cx| page.render_actions(cx)));
         h_flex()
             .flex_none()
             .h(look::BAR)
@@ -328,6 +377,17 @@ impl Shell {
             )
             .child(div().flex_1())
             .children(self.render_sending_warning(cx))
+            .children(actions)
+    }
+
+    /// None on K-CAN without a hub, which is then what to sort out first.
+    fn module_page(&self, address: &ModuleAddress, cx: &App) -> Option<&Entity<ModulePage>> {
+        let connection = &self.live.read(cx).state().connection;
+        let in_reach = match address {
+            ModuleAddress::Can(_) => matches!(connection, Connection::Connected { .. }),
+            ModuleAddress::Usb(_) => true,
+        };
+        self.modules.get(address).filter(|_| in_reach)
     }
 
     /// Shown on every page for as long as anything may be sent.
@@ -366,7 +426,14 @@ impl Shell {
     }
 
     fn render_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        if let Place::Module(address) = self.tabs.place()
+            && let Some(page) = self.module_page(address, cx)
+        {
+            return page.clone().into_any_element();
+        }
         match (self.tabs.place(), &self.live.read(cx).state().connection) {
+            // Every page is made before its tab is shown.
+            (Place::Module(_), Connection::Connected { .. }) => div().into_any_element(),
             (Place::Docs(_), _) => self.docs.clone().into_any_element(),
             (Place::Sessions, _) => self.sessions.clone().into_any_element(),
             (Place::Car, Connection::Connected { .. }) => self.car.clone().into_any_element(),
