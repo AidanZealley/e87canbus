@@ -51,6 +51,7 @@ class Settings {
     if (record.empty()) return Loaded::NothingSaved;
     if (read(record)) {
       saved_ = in_use_;
+      revision_ = 0;
       return Loaded::Saved;
     }
     start_afresh();
@@ -71,34 +72,41 @@ class Settings {
   }
 
   // Call once `record` is safely stored.
-  void mark_saved() { saved_ = in_use_; }
-  void revert() { in_use_ = saved_; }
+  void mark_saved() { replace(saved_, in_use_); }
+  void revert() { replace(in_use_, saved_); }
   // Leaves the access level alone: it is not in the definition file.
   void use_defaults() {
+    Values wanted = in_use_;
     for_each([&](const Setting &setting, uint16_t, size_t index) {
-      in_use_.values[index].set(setting.fallback);
+      wanted.values[index].set(setting.fallback);
     });
+    replace(in_use_, wanted);
   }
   bool unsaved() const { return !(in_use_ == saved_); }
+  // Goes up by one, and round to 0, whenever anything in use or saved really changes, access
+  // included. Defined in crates/core/src/module.rs.
+  uint8_t revision() const { return revision_; }
 
   Access access() const { return in_use_.access; }
-  void set_access(Access access) { in_use_.access = access; }
+  Access saved_access() const { return saved_.access; }
+  void set_access(Access access) {
+    Values wanted = in_use_;
+    wanted.access = access;
+    replace(in_use_, wanted);
+  }
 
   // Empty when there is no such setting. Every setting has at least one byte.
-  Bytes get(uint16_t id) const {
-    Bytes found;
-    for_each([&](const Setting &, uint16_t it, size_t index) {
-      if (it == id) found = in_use_.values[index].view();
-    });
-    return found;
-  }
+  Bytes get(uint16_t id) const { return find(in_use_, id); }
+  Bytes get_saved(uint16_t id) const { return find(saved_, id); }
 
   Written set(uint16_t id, Bytes bytes) {
     Written result = Written::OutOfRange;
     for_each([&](const Setting &setting, uint16_t it, size_t index) {
       if (it != id) return;
       result = bytes.size() > kMaxValueLength ? Written::WrongLength : check(setting, bytes);
-      if (result == Written::Ok) in_use_.values[index].set(bytes);
+      if (result != Written::Ok || std::ranges::equal(in_use_.values[index].view(), bytes)) return;
+      in_use_.values[index].set(bytes);
+      count_change();
     });
     return result;
   }
@@ -134,10 +142,26 @@ class Settings {
     }
   }
 
+  Bytes find(const Values &values, uint16_t id) const {
+    Bytes found;
+    for_each([&](const Setting &, uint16_t it, size_t index) {
+      if (it == id) found = values.values[index].view();
+    });
+    return found;
+  }
+
+  void replace(Values &old, const Values &wanted) {
+    if (old == wanted) return;
+    old = wanted;
+    count_change();
+  }
+  void count_change() { revision_ = (revision_ + 1) % protocol::revisions; }
+
   void start_afresh() {
     in_use_ = {};
     use_defaults();
     saved_ = in_use_;
+    revision_ = 0;
   }
 
   // A setting this firmware no longer has is skipped, and a new one keeps its default.
@@ -161,4 +185,5 @@ class Settings {
   const Definition &definition_;
   Values in_use_;
   Values saved_;
+  uint8_t revision_ = 0;
 };

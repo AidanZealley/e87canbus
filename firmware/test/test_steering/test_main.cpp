@@ -276,9 +276,11 @@ void a_button_can_choose_the_curve() {
   bench.drive_at(0);
   bench.expect_off();
   // The same bytes as the actions in modules/steering.toml.
+  const uint8_t before = bench.module.settings().revision();
   bench.board.hear(0x732, {0x01, 0x01});
   bench.run(3000);
   TEST_ASSERT_FLOAT_WITHIN(1, 799, bench.role.target());
+  TEST_ASSERT_EQUAL(before + 1, bench.module.settings().revision());
   for (const Data &nonsense : {Data{0x01, 0x04}, Data{0x01}, Data{0x02, 0x02}, Data{}}) {
     bench.board.hear(0x732, nonsense);
     bench.run(10);

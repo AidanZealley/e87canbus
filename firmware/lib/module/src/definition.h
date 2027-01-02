@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 
+#include "../../../generated/protocol.h"
+
 using Bytes = std::span<const uint8_t>;
 
 enum class Kind : uint8_t { Toggle, Unsigned, Signed, Choice, Button, SteeringCurve };
@@ -42,6 +44,10 @@ constexpr bool fits(const Definition &definition) {
   for (const Setting &setting : definition.settings) {
     values += setting.count;
     if (setting.fallback.size() > kMaxValueLength) return false;
+    if (setting.id < protocol::first_defined_id ||
+        setting.id + setting.count - 1 > protocol::last_defined_id) {
+      return false;
+    }
   }
   return values <= kMaxValues;
 }

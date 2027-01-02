@@ -1,12 +1,16 @@
 //! The two ways to reach a module. Either carries the same UDS messages.
 
-use e87_core::can::{Bus, CanId, Frame, Payload};
+use std::sync::Arc;
+
+use e87_core::can::{Access, Bus, CanId, Frame, Payload};
 use e87_core::hub::ToHub;
 use e87_core::module::isotp::{Heard, IsoTp};
 use e87_core::module::usb::{self, Line as UsbText};
 use e87_core::module::{Announcement, Node};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+
+use crate::state::State;
 
 /// Something a module said.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +43,15 @@ impl Line {
         }
     }
 
+    /// Whether anything sent now would reach the module. Ask before sending anything that nobody
+    /// asked for, as the hub's refusal would be shown to the person.
+    pub fn may_send(&self) -> bool {
+        match self {
+            Line::Can(line) => line.may_send.now(),
+            Line::Usb(_) => true,
+        }
+    }
+
     /// Losing interest part way through loses nothing, so this can be one branch of a `select!`.
     pub async fn hear(&mut self) -> Result<Said, Gone> {
         match self {
@@ -48,10 +61,28 @@ impl Line {
     }
 }
 
+/// Whether this engine is the one that may send to modules on K-CAN, as the hub last said.
+#[derive(Clone)]
+pub struct MaySend {
+    pub state: watch::Receiver<Arc<State>>,
+    /// What this engine calls itself to the hub.
+    pub client: Arc<str>,
+}
+
+impl MaySend {
+    fn now(&self) -> bool {
+        let state = self.state.borrow();
+        state.bus(Bus::Kcan).is_some_and(|bus| {
+            bus.access >= Access::Modules && bus.held_by.as_deref() == Some(&*self.client)
+        })
+    }
+}
+
 /// ISO-TP over K-CAN, through the hub.
 pub struct CanLine {
     node: Node,
     hub: mpsc::Sender<ToHub>,
+    may_send: MaySend,
     /// Only this module's own ids.
     frames: mpsc::Receiver<(CanId, Payload)>,
     /// From a question until its answer. Anything heard outside that belongs to someone else's
@@ -63,11 +94,13 @@ impl CanLine {
     pub fn new(
         node: Node,
         hub: mpsc::Sender<ToHub>,
+        may_send: MaySend,
         frames: mpsc::Receiver<(CanId, Payload)>,
     ) -> Self {
         Self {
             node,
             hub,
+            may_send,
             frames,
             conversation: None,
         }
@@ -193,7 +226,11 @@ mod tests {
         let node = Node::new(1);
         let (hub, mut sent) = mpsc::channel(4);
         let (frames, heard) = mpsc::channel(4);
-        let mut line = CanLine::new(node, hub, heard);
+        let may_send = MaySend {
+            state: watch::channel(Arc::default()).1,
+            client: "e87".into(),
+        };
+        let mut line = CanLine::new(node, hub, may_send, heard);
         let first: Payload = "100D62F197627574".parse().unwrap();
         frames.send((node.response_id(), first)).await.unwrap();
         drop(frames);

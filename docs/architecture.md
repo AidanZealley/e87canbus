@@ -105,6 +105,16 @@ Settings, readings and faults use four UDS services: read, write, start routine 
 - A write takes effect immediately and is lost on restart until `save`.
 - `revert` goes back to the saved settings. `defaults` uses the definition file's and leaves the
   module's access alone, because access is not in that file.
+- The saved value of a setting, access included, is read at `0x8000` plus its id. So ids in definition files stop below
+  `0x7000`, and never reach the ids every module answers.
+- The announcement holds a revision, from 0 to 31. It moves when anything in use or saved really
+  changes, access included, whoever changed it. It starts from 0 when the module does.
+- The module owns its settings. The engine's copy is right for one revision, like a web page and its
+  ETag. Once someone has read the settings, a new revision makes the engine read them again. After
+  trying a value it knows what one step means, so it updates just that value.
+- While the copy may be wrong and cannot be read, the engine shows none of it. That is usually because
+  sending to modules is off. It never sends unasked when the hub would refuse, and never shows a
+  failure nobody asked for.
 - Access is a setting too. Over K-CAN a module can be told to be silent, but only USB can undo that.
 - One laptop talks to a module at a time. The hub ensures it, because only one client may send.
 - The laptop sends eight frames of a long message, then waits for the module. That bounds what the

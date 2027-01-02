@@ -1,3 +1,4 @@
+use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
 use crate::link::{Link, LinkEvent};
-use crate::modules::{Happened, Module, ModuleRequest, ModuleStatus, Sessions};
+use crate::modules::{Happened, MaySend, Module, ModuleRequest, ModuleStatus, Sessions};
 use crate::project::Project;
 use crate::recording::{self, Recording};
 use crate::session::{Answer, Author, Lasted, Session, SessionInfo, What, folder_name};
@@ -46,8 +47,15 @@ pub fn start(project: Project, attended: bool) -> Engine {
     if let Err(error) = project.claim.serve(&engine) {
         eprintln!("e87 cannot join: {error}");
     }
+    let client = client_name();
+    let may_send = MaySend {
+        state: state.subscribe(),
+        client: client.as_str().into(),
+    };
+    let definitions = project.definitions.clone().into();
     let actor = Actor {
-        modules: Sessions::new(project.definitions.clone().into(), project.firmware()),
+        modules: Sessions::new(definitions, project.firmware(), may_send),
+        client,
         project,
         recording: None,
         link: None,
@@ -62,7 +70,13 @@ pub fn start(project: Project, attended: bool) -> Engine {
     engine
 }
 
+/// Different for every engine, so each can tell whether the hub means it or another laptop.
+fn client_name() -> String {
+    format!("e87 {:04x}", RandomState::new().hash_one(()) as u16)
+}
+
 struct Actor {
+    client: String,
     project: Project,
     /// The open session. [`State`] holds a copy of what it says.
     recording: Option<Recording>,
@@ -117,7 +131,7 @@ impl Actor {
         match command {
             Command::Connect { address } => {
                 self.forget_hub("switching to another");
-                self.link = Some(Link::open(address.clone(), "e87".into()));
+                self.link = Some(Link::open(address.clone(), self.client.clone()));
                 self.change(|state| {
                     state.connection = Connection::Connecting {
                         address,
