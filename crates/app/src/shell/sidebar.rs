@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use cancraft_core::can::Bus;
+use cancraft_core::hub::ON_THE_CABLE;
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_engine::{Command, Connection, Module};
 use gpui_kit::assets::IconName;
@@ -318,6 +319,18 @@ impl Shell {
                 "No hub chosen".into(),
                 palette.faint,
             ),
+            Connection::Connecting {
+                address,
+                problem: None,
+            } if address == ON_THE_CABLE => (
+                "No hub plugged in".into(),
+                "Finds one by itself".into(),
+                palette.faint,
+            ),
+            Connection::Connecting {
+                address,
+                problem: Some(_),
+            } => ("Hub not answering".into(), address.clone(), palette.warning),
             Connection::Connecting { address, .. } => {
                 ("Connecting…".into(), address.clone(), palette.warning)
             }

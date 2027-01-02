@@ -72,7 +72,8 @@ pub enum Connection {
     Disconnected,
     Connecting {
         address: String,
-        /// Why the previous attempt failed or the last connection ended.
+        /// Why the previous attempt failed or the last connection ended. None while waiting for a
+        /// hub to be plugged in.
         problem: Option<String>,
     },
     Connected {

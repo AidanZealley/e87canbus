@@ -115,4 +115,4 @@ for bus in kcan ptcan fcan; do
     fi
 done
 [[ $ready == yes ]] || exit 1
-echo "Ready. With the Pi on the laptop's USB cable, connect the app to ${pi#*@}"
+echo "Ready. Connect the Pi to the laptop with one USB-C cable, and the app finds it"

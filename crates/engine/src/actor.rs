@@ -1087,14 +1087,14 @@ impl Actor {
     fn heard(&mut self, event: LinkEvent) {
         match event {
             LinkEvent::Lost(problem) => {
-                self.forget_hub(&problem);
+                self.forget_hub(problem.as_deref().unwrap_or("it was unplugged"));
                 self.change(|state| {
                     if let Connection::Connecting { address, .. }
                     | Connection::Connected { address, .. } = &state.connection
                     {
                         state.connection = Connection::Connecting {
                             address: address.clone(),
-                            problem: Some(problem),
+                            problem,
                         };
                     }
                 });

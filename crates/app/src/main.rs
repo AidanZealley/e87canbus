@@ -24,8 +24,10 @@ mod startup;
 mod tests;
 mod traffic;
 
+use std::convert::Infallible;
 use std::path::PathBuf;
 
+use cancraft_core::hub::address;
 use clap::Parser;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{
@@ -43,7 +45,7 @@ struct Options {
     #[arg(long)]
     project: Option<PathBuf>,
     /// Address of the hub to connect to, instead of the one used last.
-    #[arg(long)]
+    #[arg(long, value_parser = |it: &str| Ok::<_, Infallible>(address(it)))]
     hub: Option<String>,
 }
 
