@@ -9,7 +9,7 @@ mod signal_text;
 use std::collections::BTreeMap;
 
 use cancraft_core::can::Bus;
-use cancraft_core::catalogue::Confidence;
+use cancraft_core::catalogue::{Confidence, Signal};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{ButtonVariants as _, Toggle, ToggleVariants as _};
@@ -135,6 +135,22 @@ impl Traffic {
     pub fn show_id(&mut self, key: Key, cx: &mut Context<Self>) {
         self.selected = Some(key);
         cx.notify();
+    }
+
+    /// Begins saving a number that an investigation found in an id.
+    pub fn save_value(
+        &mut self,
+        key: Key,
+        signal: &Signal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_id(key, cx);
+        if !self.drafts.contains_key(&key) {
+            self.edit(key, window, cx);
+        }
+        let editor = self.drafts[&key].clone();
+        editor.update(cx, |editor, cx| editor.suggest(signal, window, cx));
     }
 
     /// Every change to the rows goes through here. `edit` returns whether any row moved.

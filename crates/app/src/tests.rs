@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cancraft_core::can::{Access, Bus, CanId, Frame};
-use cancraft_core::catalogue::{Confidence, Messages};
+use cancraft_core::catalogue::{ByteOrder, Confidence, Messages, Signal};
 use cancraft_core::hub::HubRole;
 use cancraft_engine::{Command, Connection, Engine, Project};
 use cancraft_hub::buses::Received;
@@ -23,7 +23,7 @@ use cancraft_hub::simulated::Simulated;
 use gpui_kit::component::{IndexPath, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, ElementId, Entity, Pixels, Point, TestAppContext, VisualTestContext,
+    AppContext as _, ElementId, Entity, Pixels, Point, TestAppContext, VisualTestContext, px, size,
 };
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -396,6 +396,69 @@ fn an_unknown_id_can_be_named_in_place(cx: &mut TestAppContext) {
     assert_eq!(saved.confidence, Confidence::Reported);
     let file = fs::read_to_string(app.folder.path().join("car/messages.toml")).unwrap();
     assert_eq!(Messages::parse(&file).unwrap(), state.messages);
+}
+
+#[gpui_kit::test]
+fn a_found_value_is_saved_with_units_from_two_readings(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let key = (Bus::Ptcan, CanId::new(0x0D7));
+    let counter = Signal {
+        name: String::new(),
+        start: 0,
+        length: 8,
+        order: ByteOrder::Little,
+        signed: false,
+        scale: 1.,
+        offset: 0.,
+        unit: String::new(),
+        values: Vec::new(),
+    };
+    let traffic = app
+        .shell
+        .read_with(app.cx, |shell, _| shell.traffic().clone());
+    app.cx.simulate_resize(size(px(1200.), px(1600.)));
+    app.press("secondary-2");
+    traffic.update_in(app.cx, |traffic, window, cx| {
+        traffic.save_value(key, &counter, window, cx);
+        // Asking twice adds nothing.
+        traffic.save_value(key, &counter, window, cx);
+    });
+    app.wait("the form", |app| app.shows("signal-0-read"));
+    assert!(!app.shows("signal-1-read"));
+    app.type_text("Wheel speeds");
+
+    let now = |app: &App| {
+        let trace = app.live.read_with(app.cx, |live, _| live.trace().clone());
+        trace.read_with(app.cx, |trace, _| {
+            trace.latest().rows[&key].latest.frame.data
+        })
+    };
+    app.click("signal-0-real");
+    app.type_text("10");
+    app.click("signal-0-read");
+    let first = now(&app);
+    app.wait("it to move", |app| now(app) != first);
+    app.click("signal-0-real");
+    app.type_text("20");
+    app.click("signal-0-read");
+    app.click("save-message");
+    app.wait("the name to be asked for", |app| {
+        app.shows("message-editor")
+    });
+    app.click("signal-0-name");
+    app.type_text("Counter");
+    app.click("save-message");
+    app.wait("the editor to close", |app| !app.shows("message-editor"));
+
+    let state = app.engine.state().borrow().clone();
+    let saved = state.messages.get(key.0, key.1).unwrap();
+    assert_eq!(saved.confidence, Confidence::Likely);
+    let [signal] = &saved.signals[..] else {
+        panic!("{:?}", saved.signals);
+    };
+    assert_ne!((signal.scale, signal.offset), (1., 0.));
+    let difference = 10. / signal.scale;
+    assert!((difference - difference.round()).abs() < 0.1, "{signal:?}");
 }
 
 #[gpui_kit::test]

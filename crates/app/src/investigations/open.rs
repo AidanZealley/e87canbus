@@ -27,7 +27,7 @@ use super::evidence::name;
 use super::flow::{self, FEW, Labels, Pointed, flow};
 use super::hunt::{Chosen, Found, looked_at};
 use super::words::Presence;
-use super::{Investigations, OpenId, countdown, text, words};
+use super::{Investigations, OpenId, countdown, says_something_here, text, words};
 use crate::functions::{self, Draft, lines_of, render_proposed};
 use crate::inspector::mono;
 use crate::known::Key;
@@ -831,7 +831,7 @@ impl Investigations {
             text.clone(),
         );
         let kcan: Vec<CanId> = kcan.map(|(_, id)| *id).collect();
-        let allowed = !state.car().is_real() || investigation.info.car.is_real();
+        let allowed = says_something_here(state, investigation);
         let make = (allowed && !kcan.is_empty()).then(|| {
             button(SharedString::from(format!("make-function-{number}")))
                 .ghost()

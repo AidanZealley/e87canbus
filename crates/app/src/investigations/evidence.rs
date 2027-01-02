@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 
 use super::hunt::{Chosen, Evidence, Found, Row, has_reached};
-use super::{Investigations, OpenId, words};
+use super::{Investigations, OpenId, SaveValue, says_something_here, words};
 use crate::inspector::mono;
 use crate::known::{Key, known};
 use crate::look::{Look as _, Palette, button};
@@ -118,6 +118,21 @@ impl Investigations {
             ),
             Chosen::Latest | Chosen::Step(..) => None,
         };
+        let dial = match chosen {
+            Chosen::Id(key) => {
+                let id = narrowing.ids.iter().find(|id| (id.bus, id.id) == key);
+                id.and_then(|id| Some((key, id.dial.as_ref()?.signal.clone())))
+            }
+            Chosen::Latest | Chosen::Step(..) => None,
+        };
+        let dial = dial.filter(|_| says_something_here(state, investigation));
+        let save = dial.map(|(key, signal)| {
+            button("save-value")
+                .outline()
+                .label("Save this value…")
+                .tooltip("Give it a name and units, so that Traffic always shows it")
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(SaveValue(key, signal.clone()))))
+        });
         let back = (chosen != Chosen::Latest).then(|| {
             button("latest")
                 .ghost()
@@ -191,6 +206,7 @@ impl Investigations {
                                 .child(about),
                         )
                         .children(put_back)
+                        .children(save)
                         .children(traffic)
                         .children(back),
                 )

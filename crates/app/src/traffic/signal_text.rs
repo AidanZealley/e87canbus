@@ -106,6 +106,32 @@ impl From<&Signal> for SignalText {
     }
 }
 
+/// What was read from a message, and what it really was.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub raw: f64,
+    pub real: f64,
+}
+
+/// What to multiply by and then add, so that both readings come out right. `None` when they are too
+/// alike to tell.
+pub fn units(one: Reading, other: Reading) -> Option<(f64, f64)> {
+    let scale = (other.real - one.real) / (other.raw - one.raw);
+    if scale == 0.0 || !scale.is_finite() {
+        return None;
+    }
+    // Nobody reads a gauge better than this, and more digits would only look exact.
+    let scale = rounded(scale);
+    Some((scale, rounded(one.real - one.raw * scale)))
+}
+
+/// To four digits that say something.
+fn rounded(value: f64) -> f64 {
+    let text = format!("{value:.3e}");
+    // Adding 0 makes -0 into 0.
+    text.parse::<f64>().expect("a number reads back") + 0.0
+}
+
 fn named_values(text: &str) -> Result<Vec<NamedValue>, Mistake> {
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     lines
@@ -148,6 +174,18 @@ pub fn covered(signal: &Signal) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_readings_give_the_units() {
+        let at = |raw, real| Reading { raw, real };
+        // A steering wheel held straight and then half a turn to the left, by eye.
+        assert_eq!(units(at(0., 0.), at(4101., 180.)), Some((0.04389, 0.)));
+        // An outside temperature, whose zero is not 0.
+        assert_eq!(units(at(100., 10.), at(120., 20.)), Some((0.5, -40.)));
+        assert_eq!(units(at(100., 20.), at(50., 70.)), Some((-1., 120.)));
+        assert_eq!(units(at(100., 20.), at(100., 30.)), None);
+        assert_eq!(units(at(100., 20.), at(120., 20.)), None);
+    }
     use cancraft_core::catalogue::Messages;
 
     #[test]
