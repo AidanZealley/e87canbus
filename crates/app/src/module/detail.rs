@@ -85,6 +85,7 @@ impl ModulePage {
         });
 
         v_flex()
+            .children(self.render_chosen_button(definition, cx))
             .children((!wrong.is_empty()).then(|| section("Faults", palette).children(wrong)))
             .children((!definition.readings.is_empty()).then(|| {
                 let title = if ready {

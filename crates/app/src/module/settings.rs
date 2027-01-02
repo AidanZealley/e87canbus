@@ -1,9 +1,8 @@
 //! Each setting with its control. A change is sent once, when the person has finished making it.
 
-use e87_core::action::Button as PadButton;
 use e87_core::module::curve::Curve;
 use e87_core::module::{Definition, Kind, Setting, Value};
-use e87_engine::{ModuleRequest, State};
+use e87_engine::ModuleRequest;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -12,14 +11,12 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::{
     Anchor, AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, Rgba, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window, div, px,
 };
 
 use super::{ModulePage, Reach, kept, reach};
 use crate::known::decimals;
 use crate::look::{self, Look as _, button};
-use crate::shell::dot;
 
 /// How a setting differs from the module's own word for it.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,7 +95,7 @@ impl ModulePage {
     }
 
     /// What the module is using, or is about to be.
-    fn shown(&self, id: u16, cx: &Context<Self>) -> Option<Value> {
+    pub(super) fn shown(&self, id: u16, cx: &Context<Self>) -> Option<Value> {
         if let Some(Edit::Trying(value)) = self.edits.get(&id) {
             return Some(value.clone());
         }
@@ -106,7 +103,7 @@ impl ModulePage {
         module.settings.get(&id).cloned()
     }
 
-    fn can_change(&self, id: u16, cx: &Context<Self>) -> bool {
+    pub(super) fn can_change(&self, id: u16, cx: &Context<Self>) -> bool {
         let state = self.live.read(cx).state();
         reach(state, &self.address) == Reach::Ready && self.shown(id, cx).is_some()
     }
@@ -120,7 +117,7 @@ impl ModulePage {
 
     /// The person has finished with this setting. False when the value makes no sense, which they
     /// are told.
-    fn finish(
+    pub(super) fn finish(
         &mut self,
         id: u16,
         value: Option<Value>,
@@ -175,10 +172,15 @@ impl ModulePage {
     pub(super) fn render_settings(
         &self,
         definition: &Definition,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let mut rows = Vec::new();
         for setting in &definition.settings {
+            if let Kind::Button = setting.kind {
+                rows.push(self.render_pad(setting, window, cx).into_any_element());
+                continue;
+            }
             for (index, id) in setting.ids().enumerate() {
                 let (name, about) = match setting.count {
                     1 => (setting.name.clone(), setting.description.clone()),
@@ -332,7 +334,6 @@ impl ModulePage {
                     }))
                     .into_any_element()
             }
-            (_, Value::Button(button)) => self.render_button(button.as_ref(), cx),
             (_, Value::SteeringCurve(curve)) => div()
                 .text_color(palette.text)
                 .child(ends(&curve))
@@ -340,30 +341,6 @@ impl ModulePage {
             // The file changed under it.
             _ => div().into_any_element(),
         }
-    }
-
-    fn render_button(&self, button: Option<&PadButton>, cx: &Context<Self>) -> AnyElement {
-        let palette = cx.palette();
-        let Some(button) = button else {
-            return div()
-                .text_color(palette.faint)
-                .child("Does nothing")
-                .into_any_element();
-        };
-        let [r, g, b] = button.colour.map(|part| f32::from(part) / 255.);
-        h_flex()
-            .min_w_0()
-            .gap_2()
-            .text_color(palette.text)
-            // The colour it is lit in.
-            .child(dot(Rgba { r, g, b, a: 1. }))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(does(self.live.read(cx).state(), button)),
-            )
-            .into_any_element()
     }
 }
 
@@ -447,18 +424,6 @@ fn not_changed(kind: &Kind) -> String {
             format!("Not changed. It can be {}.", range.trim_end())
         }
         _ => "Not changed. The module has no such value.".into(),
-    }
-}
-
-/// What pressing it does, by the name of the action it was pointed at.
-fn does(state: &State, button: &PadButton) -> String {
-    let mut actions = state.actions.iter();
-    match actions.find(|action| action.sequence == button.sequence) {
-        Some(action) => action.name.clone(),
-        None => match button.sequence.steps.as_slice() {
-            [step] => format!("Sends {}", step.id),
-            steps => format!("Sends {} messages", steps.len()),
-        },
     }
 }
 
