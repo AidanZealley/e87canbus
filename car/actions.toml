@@ -1,0 +1,39 @@
+# Things a button can make the car do. All of these are reported for a related car and none has
+# been tried on this one.
+
+[[action]]
+key = "dsc-off"
+name = "DSC off"
+description = "Turns stability control fully off, unless it is intervening."
+repeat = 2
+steps = [{ id = "0x398", data = "CFE7", wait_ms = 20 }]
+blocked_when = { id = "0x19E", byte = 0, mask = 0x07, differs = 0 }
+lit_when = { id = "0x19E", byte = 1, mask = 0x1C, equals = 0x04 }
+
+[[action]]
+key = "dsc-on"
+name = "DSC on"
+repeat = 2
+steps = [{ id = "0x398", data = "CFE3", wait_ms = 20 }]
+lit_when = { id = "0x19E", byte = 1, mask = 0x1C, equals = 0x00 }
+
+[[action]]
+key = "fog-strobe"
+name = "Fog strobe"
+description = "Switches both front fogs on and off for about a second."
+repeat = 12
+steps = [
+    { id = "0x6F1", data = "7206300307060064" },
+    { id = "0x6F1", data = "7206300307070064", wait_ms = 40 },
+    { id = "0x6F1", data = "7206300307060000" },
+    { id = "0x6F1", data = "7206300307070000", wait_ms = 40 },
+]
+
+[[action]]
+key = "xenon-flash"
+name = "Xenon flash"
+description = "Asks the car to flash the main beams at its own speed for about a second."
+steps = [
+    { id = "0x2B4", data = "0200", wait_ms = 1000 },
+    { id = "0x2B4", data = "0000" },
+]

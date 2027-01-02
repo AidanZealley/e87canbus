@@ -1,0 +1,178 @@
+# Architecture
+
+```text
+ laptop                                     car or bench
+┌──────────────────────────────┐   USB-C   ┌─────────────┐  K-CAN   ┌──────────────┐
+│ app ──────┐                  │◄─────────►│ hub (Pi 4)  │◄────────►│ button pad   │
+│           ├─ engine          │  network  │             │  PT-CAN  │ steering     │
+│ cancraft ─┘    │             │           │             │◄───────  │ car's units  │
+│    car/, investigations/     │           └─────────────┘  F-CAN   └──────────────┘
+│                              │   USB serial, one module at a time        ▲
+│                              │◄──────────────────────────────────────────┘
+└──────────────────────────────┘
+```
+
+A module works with the hub and laptop unplugged. The hub works with no modules fitted.
+
+## Who owns what
+
+Every piece of state has one writer. Everything else reads it or asks the owner to change it.
+
+| State | Owner | Notes |
+|---|---|---|
+| A module's settings | The module | The app reads them, edits a draft and writes it back. None are saved on the laptop |
+| Who may send on a bus | The hub | Belongs to one connection and ends with it. Any client may stop it |
+| Live traffic, known messages, the open investigation | The engine | One task. The app and `cancraft` both send it commands |
+| One conversation with a module | That module's task in the engine | Ends with the cable or the hub connection, so a late answer has nowhere to go |
+| What a person is pretending the car says, on a bench | The app's `Bench` | Only what they asked for, such as a target speed. What is being sent now is the engine's |
+| `car/` and `investigations/` files | The engine | Nothing else writes them while it is running |
+| Meaning of a module's settings | `modules/*.toml` | Read by the app and used to generate firmware headers |
+
+## Rules that must always hold
+
+1. Every hub bus starts at `listen`, which is electrically silent. So does a new module, and one whose
+   saved settings are damaged. Only its own saved setting lets a module start any higher.
+2. F-CAN is never above `listen`.
+3. A hub returns to `listen` when the client that asked for more goes away, for any reason.
+4. A hub wired into the car never imitates the car's own units, by repeating frames or playing a
+   recording.
+5. Steering assistance is off unless road speed is current and plausible.
+6. A module's button never turns DSC off while DSC is intervening, or when it cannot tell.
+7. Lost frames are counted and shown, never hidden.
+8. Only a person raises access, in the app. An agent sends only frames a person approved in the open
+   investigation, and only while access allows them. The engine enforces this.
+
+`Access` in `crates/core/src/can.rs` has three levels. `listen` sends nothing, not even
+acknowledgements. `modules` may send only our reserved ids. `car` may send messages the car's own
+units act on.
+
+## Investigations
+
+An investigation is one sitting with the car: a title, a goal and numbered entries. People and
+agents add markers, notes, findings and requests to the same list. An agent asks for something with
+`Ask`. The person marks each try against that request, then answers it. Asking with frames asks
+permission to send them, and a yes approves exactly those frames until the investigation ends.
+
+Each investigation is a folder in `investigations/`, named after the date and title:
+
+| File | Contents |
+|---|---|
+| `investigation.toml` | Title, goal, entries, approved frames, and counts of frames saved and lost |
+| `frames.log` | Every frame, in the text format of `candump -L`, which most CAN tools open |
+
+Both are complete at every moment, so a crash leaves a usable investigation without an end time.
+`frames.log` is not compressed: at the most the three buses can carry it grows by about 1.5 GB an
+hour, and plain text opens everywhere. `zstd` makes it about five times smaller for keeping.
+
+Changing a bus's access restarts it, which misses a few frames, so the engine notes each change in
+the investigation.
+
+All times are microseconds since 1970 by the laptop's clock. The hub's clock has no battery and can
+be days out, so the engine corrects it once per connection.
+
+### Playing an investigation to a bench
+
+A person can play a saved investigation to a bench hub, so modules see the traffic that the car
+sent. The engine keeps the time and the hub sends. Only buses at `car` are played, so never F-CAN.
+Frames that the hub sent at the time are left out, and so are our modules' own ids, because the real
+modules are on the bench. Playing ends with the recording, the access or the connection, and never
+resumes.
+
+### Sharing one engine
+
+One process owns these files at a time: the app or, without a screen, `cancraft serve`. It holds a
+lock on `investigations/engine.lock`, which the system releases even after a crash. The file holds
+the path of the Unix socket where `cancraft` joins. Joining gives the same `Engine` handle as
+starting one, so nothing else needs to know which process it is in.
+
+Every engine handle speaks for a person or an agent. The app's speaks for a person and everything
+arriving through `cancraft` speaks for an agent, so a command cannot claim to be someone else. An
+agent may read a module but not change it.
+
+An agent's repeating frames are part of their approvals. The engine compares what should be
+repeating with what it last told the hub after everything it does, so ending an approval, an
+investigation or access always ends the repeat. So does another computer taking the bus.
+
+The app's Bench page is how a person repeats frames. Only one of them speaks for the car at a time.
+A person and an agent cannot repeat the same message, and whoever started first keeps it. Playing a
+recording ends every repeat of the car's ids, and none can start until it is over. Our modules' own
+ids are never played, so those can still be repeated.
+
+## Module ids on K-CAN
+
+Each module type has a node number from 1 to 15 and four ids:
+
+| Id | Direction | Use |
+|---|---|---|
+| `0x700 + node` | From the module | Announcement, once a second |
+| `0x710 + node` | To the module | UDS requests over ISO-TP |
+| `0x720 + node` | From the module | UDS responses over ISO-TP |
+| `0x730 + node` | To the module | One-frame commands, such as from a button |
+
+No published E9x message uses this range. Confirm that against recordings from this car before a
+module goes above `listen` in it.
+
+## Talking to a module
+
+Settings, readings and faults use four UDS services: read, write, start routine and restart. See
+`crates/core/src/module/uds.rs`.
+
+- A write takes effect immediately and is lost on restart until `save`.
+- `revert` goes back to the saved settings. `defaults` uses the definition file's and leaves the
+  module's access alone, because access is not in that file.
+- The saved value of a setting, access included, is read at `0x8000` plus its id. So ids in definition files stop below
+  `0x7000`, and never reach the ids every module answers.
+- The announcement holds a revision, from 0 to 31. It moves when anything in use or saved really
+  changes, access included, whoever changed it. It starts from 0 when the module does.
+- The module owns its settings. The engine's copy is right for one revision, like a web page and its
+  ETag. Once someone has read the settings, a new revision makes the engine read them again. After
+  trying a value it knows what one step means, so it updates just that value.
+- While the copy may be wrong and cannot be read, the engine shows none of it. That is usually because
+  sending to modules is off. It never sends unasked when the hub would refuse, and never shows a
+  failure nobody asked for.
+- Access is a setting too. Over K-CAN a module can be told to be silent, but only USB can undo that.
+- One laptop talks to a module at a time. The hub ensures it, because only one client may send.
+- The laptop sends eight frames of a long message, then waits for the module. That bounds what the
+  hub's CAN controller has to hold.
+- Over USB the same messages travel as text lines beside the debug log. See
+  `crates/core/src/module/usb.rs`. One module on a desk needs no hub and no CAN bus.
+- Firmware is flashed over USB only. K-CAN would take several minutes.
+- A built file says which module it is for and its version, from the same constant the module
+  announces. The engine reads that from the file, and installs nothing that names another module.
+- Every ESP32 board looks the same over USB, so a board is asked what it is. One that does not answer
+  is shown as silent, which may mean blank.
+
+An alone-on-the-bench CAN bus needs two active nodes, because something must acknowledge each frame.
+A hub at `listen` does not.
+
+## Adding a module
+
+1. Add `modules/<name>.toml` with a new `type` and `node`.
+2. Write its firmware in `firmware/<name>/`, using the shared library. Its `main.cpp` holds its
+   version and defines `esp_app_desc` from it, or the engine will not install it.
+
+The app shows its settings, readings, faults and version with no app changes, and the button pad can
+target its actions. A custom screen is worth building only when the standard one is awkward, as it is
+for the steering curve and button mapping.
+
+## The hub connection
+
+One JSON value per line over TCP, defined in `crates/core/src/hub.rs`. A client says hello, pings
+once a second, and is treated as gone after three seconds of silence.
+
+## The hub's buses
+
+`crates/hub/src/socketcan.rs` uses Linux's own CAN support, with an interface per bus named `kcan`,
+`ptcan` and `fcan`.
+
+- `listen` is the controller's listen-only mode. Changing it means taking the link down, setting it up
+  again and bringing it back, which takes a few milliseconds.
+- A link is up only while the hub has it open. Anything that goes wrong closes it, so a bus is
+  listening, doing what a client asked, or off.
+- A bus that disappears or switches itself off after too many errors goes back to `listen`, and the
+  client that had it is told. It never starts sending again by itself.
+- Frames carry the kernel's own receive time. Frames the hub sent come back once they are really on
+  the bus, and only then count as sent.
+- Losses are the sum of what the controller, the kernel and the hub's own connection dropped.
+
+`/etc/cancraft-hub.toml` holds the hub's name and whether its role is `car` or `bench`.

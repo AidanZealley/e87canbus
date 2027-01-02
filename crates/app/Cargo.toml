@@ -1,0 +1,30 @@
+[package]
+name = "cancraft-app"
+description = "The desktop app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+dirs = "6"
+cancraft-core.workspace = true
+cancraft-engine.workspace = true
+gpui-kit = "1.2"
+serde.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+cancraft-hub.workspace = true
+gpui-kit = { version = "1.2", features = ["test-support"] }
+tempfile.workspace = true
+
+[features]
+# Lets a script or agent click through and screenshot the app. Debug builds only.
+driver = ["gpui-kit/driver"]

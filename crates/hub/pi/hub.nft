@@ -1,0 +1,12 @@
+# The hub has no password, so only the laptop on the USB cable can reach it. Adding "wlan0" below lets
+# everyone on the Wi-Fi network send to the car.
+#
+# By name, because the interface is replaced each time the laptop's network sharing is switched.
+table inet hub
+delete table inet hub
+table inet hub {
+    chain input {
+        type filter hook input priority filter
+        iifname != { "lo", "usb0" } tcp dport 8735 drop
+    }
+}

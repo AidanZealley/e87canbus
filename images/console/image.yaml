@@ -1,5 +1,0 @@
-include:
-  file: ../common/image.yaml
-
-layer:
-  console: e87-console

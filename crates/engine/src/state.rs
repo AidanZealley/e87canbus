@@ -1,0 +1,222 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use cancraft_core::action::Action;
+use cancraft_core::can::{Access, Bus, CanId, TimedFrame};
+use cancraft_core::catalogue::{Messages, Units};
+use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
+use cancraft_core::module::{Announcement, Definition};
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::investigation::{Investigation, InvestigationInfo};
+use crate::modules::Modules;
+
+/// The default is an engine that knows nothing and is connected to nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct State {
+    pub connection: Connection,
+    /// What this engine calls itself to the hub, as [`BusStatus::held_by`] would show it.
+    pub client: String,
+    /// The hub's most recent refusal, until the next command succeeds in reaching it.
+    pub refusal: Option<String>,
+    /// Modules heard since connecting, whether or not they are still there, and USB boards that
+    /// are plugged in now.
+    #[serde(with = "pairs")]
+    pub modules: Modules,
+    /// Whether boards plugged in by USB are being looked for.
+    pub usb: bool,
+    pub messages: Messages,
+    pub units: Units,
+    /// Everything a button can be pointed at, including other modules' commands.
+    pub actions: Vec<Action>,
+    pub definitions: Vec<Definition>,
+    /// Whether someone at the app can see and answer requests.
+    pub attended: bool,
+    pub investigation: Option<Investigation>,
+    /// What the person is repeating. An agent's repeats are in the investigation's approvals.
+    pub repeating: Vec<RepeatingFrame>,
+    /// The saved investigation being sent to a bench.
+    pub playing: Option<Playing>,
+    /// Every investigation on disk, newest first, including the open one.
+    pub investigations: Vec<InvestigationInfo>,
+    /// Ids to draw attention to on every screen.
+    pub highlights: BTreeSet<(Bus, CanId)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Connection {
+    #[default]
+    Disconnected,
+    Connecting {
+        address: String,
+        /// Why the previous attempt failed or the last connection ended.
+        problem: Option<String>,
+    },
+    Connected {
+        address: String,
+        hub: HubInfo,
+        buses: Vec<BusStatus>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Playing {
+    /// Its folder in `investigations/`.
+    pub investigation: String,
+    pub position_us: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubInfo {
+    pub name: String,
+    pub version: String,
+    pub role: HubRole,
+}
+
+impl std::fmt::Display for HubInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let role = match self.role {
+            HubRole::Car => "in the car",
+            HubRole::Bench => "on the bench",
+            HubRole::Simulated => "invented traffic",
+        };
+        write!(f, "{} ({role})", self.name)
+    }
+}
+
+/// One row per id, as a sniffer shows it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(from = "Vec<TraceRow>")]
+pub struct Trace {
+    pub rows: BTreeMap<(Bus, CanId), TraceRow>,
+}
+
+/// Writes a map as a list, because JSON's keys can only be text.
+mod pairs {
+    use super::{BTreeMap, Deserialize, Serialize, Serializer};
+    use serde::Deserializer;
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        map: &BTreeMap<K, V>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, K, V, D>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    {
+        Vec::<(K, V)>::deserialize(deserializer).map(|pairs| pairs.into_iter().collect())
+    }
+}
+
+/// Only the rows, which hold their own keys. JSON has no keys made of two parts.
+impl Serialize for Trace {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.rows.values())
+    }
+}
+
+impl From<Vec<TraceRow>> for Trace {
+    fn from(rows: Vec<TraceRow>) -> Self {
+        let key = |row: &TraceRow| (row.latest.frame.bus, row.latest.frame.id);
+        Self {
+            rows: rows.into_iter().map(|row| (key(&row), row)).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TraceRow {
+    pub latest: TimedFrame,
+    pub count: u64,
+    /// Smoothed gap between frames. `None` until the second one.
+    pub every_ms: Option<f32>,
+    /// When each byte last changed, on the same clock as frames. Zero if it never has.
+    pub changed_us: [u64; 8],
+}
+
+impl Trace {
+    pub(crate) fn record(&mut self, frame: TimedFrame) {
+        let key = (frame.frame.bus, frame.frame.id);
+        let Some(row) = self.rows.get_mut(&key) else {
+            self.rows.insert(
+                key,
+                TraceRow {
+                    latest: frame,
+                    count: 1,
+                    every_ms: None,
+                    changed_us: [0; 8],
+                },
+            );
+            return;
+        };
+        let (before, after) = (row.latest.frame.data, frame.frame.data);
+        for (index, changed) in row.changed_us.iter_mut().enumerate() {
+            if before.as_slice().get(index) != after.as_slice().get(index) {
+                *changed = frame.at_us;
+            }
+        }
+        let gap = frame.at_us.saturating_sub(row.latest.at_us) as f32 / 1000.0;
+        row.every_ms = Some(row.every_ms.map_or(gap, |mean| mean + (gap - mean) * 0.1));
+        row.count += 1;
+        row.latest = frame;
+    }
+}
+
+impl State {
+    /// Everything the hub should be repeating, whoever asked for it.
+    pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
+        let agents = self.investigation.iter().flat_map(Investigation::repeats);
+        self.repeating.iter().copied().chain(agents).collect()
+    }
+
+    /// What the hub currently allows on a bus.
+    pub fn access(&self, bus: Bus) -> Access {
+        self.bus(bus).map_or(Access::Listen, |status| status.access)
+    }
+
+    /// What this engine may do on a bus, as the hub last said. [`Self::access`] is the same whoever
+    /// holds the bus.
+    pub(crate) fn own_access(&self, bus: Bus) -> Access {
+        let own = self
+            .bus(bus)
+            .filter(|it| it.held_by.as_ref() == Some(&self.client));
+        own.map_or(Access::Listen, |it| it.access)
+    }
+
+    /// The buses a recording would be played on, as they allow this engine the car's ids.
+    pub fn plays_on(&self) -> BTreeSet<Bus> {
+        let buses = Bus::ALL.into_iter();
+        buses
+            .filter(|bus| self.own_access(*bus) == Access::Car)
+            .collect()
+    }
+
+    /// Whether the hub would pass this on if this engine sent it.
+    pub fn may_send(&self, bus: Bus, id: CanId) -> bool {
+        self.own_access(bus).permits(id)
+    }
+
+    /// Whether this engine may send to our modules on K-CAN.
+    pub fn reaches_modules(&self) -> bool {
+        self.own_access(Bus::Kcan) >= Access::Modules
+    }
+
+    /// What the hub last said about a bus. `None` while there is no hub.
+    pub fn bus(&self, bus: Bus) -> Option<&BusStatus> {
+        match &self.connection {
+            Connection::Connected { buses, .. } => buses.iter().find(|status| status.bus == bus),
+            _ => None,
+        }
+    }
+
+    pub fn definition(&self, module: &Announcement) -> Option<&Definition> {
+        self.definitions
+            .iter()
+            .find(|definition| definition.module_type == module.module_type)
+    }
+}

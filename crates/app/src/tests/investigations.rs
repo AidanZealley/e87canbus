@@ -1,0 +1,228 @@
+//! Working through an investigation from both sides: the person in the window, the agent by its
+//! handle.
+
+use cancraft_core::can::{Frame, Payload};
+use cancraft_engine::{Done, EntryNumber, Investigation, Lasted, What};
+use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString};
+
+use super::*;
+
+impl App<'_> {
+    fn start_investigation(&mut self) {
+        self.press("secondary-3");
+        self.run(Command::StartInvestigation {
+            title: "DTC button".into(),
+            goal: "Which message turns DSC off".into(),
+        });
+        self.wait("the investigation", |app| app.shows("end-investigation"));
+    }
+
+    /// Asks as the agent does, and waits for it to reach the screen.
+    fn ask(&mut self, text: &str, frames: Vec<Frame>) -> EntryNumber {
+        let agent = self.engine.for_agent();
+        let command = Command::Ask {
+            text: text.into(),
+            frames,
+        };
+        let done = self.runtime.block_on(agent.run(command)).unwrap();
+        let Done::Added(number) = done else {
+            panic!("no entry was added");
+        };
+        self.wait("the request", |app| app.shows("waiting"));
+        number
+    }
+
+    /// What was asked, found and so on, without what the engine notes by itself.
+    fn entry(&self, number: EntryNumber) -> What {
+        self.investigation().entry(number).unwrap().what.clone()
+    }
+
+    /// Lets the shortest time for a marker pass.
+    fn pass_shortest(&mut self) {
+        self.cx.executor().advance_clock(Duration::from_millis(600));
+    }
+
+    fn investigation(&self) -> Investigation {
+        self.engine.state().borrow().investigation.clone().unwrap()
+    }
+
+    /// Every marker so far: its request, and how long it lasted once it has ended.
+    fn markers(&self) -> Vec<(Option<u32>, Option<Duration>)> {
+        let investigation = self.investigation();
+        let markers = investigation.entries.iter().filter_map(|entry| {
+            let What::Marker { ask, lasted, .. } = &entry.what else {
+                return None;
+            };
+            let lasted = match lasted {
+                Lasted::Until(until_us) => Some(Duration::from_micros(until_us - entry.at_us)),
+                Lasted::Moment | Lasted::Ongoing => None,
+            };
+            Some((*ask, lasted))
+        });
+        markers.collect()
+    }
+
+    fn hold(&mut self, key: &'static str) {
+        self.cx.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+    }
+
+    fn let_go(&mut self, key: &'static str) {
+        self.cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+    }
+}
+
+/// One control on a request's card.
+fn part(name: &str, request: EntryNumber) -> SharedString {
+    format!("{name}-{request}").into()
+}
+
+fn button(data: [u8; 2]) -> Frame {
+    Frame {
+        bus: Bus::Kcan,
+        id: CanId::new(0x316),
+        data: Payload::new(&data).unwrap(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_marker_lasts_as_long_as_its_key_is_held(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    let request = app.ask("Hold the DTC button", Vec::new());
+    // From any page.
+    app.press("secondary-2");
+    app.hold("m");
+    app.wait("the marker to start", |app| {
+        app.markers() == [(Some(request), None)]
+    });
+    app.pass_shortest();
+    std::thread::sleep(Duration::from_millis(300));
+    app.hold("m");
+    app.wait("a repeat to do nothing", |_| true);
+    assert_eq!(app.markers(), [(Some(request), None)]);
+    app.let_go("m");
+    app.wait("the marker to end", |app| {
+        matches!(app.markers()[..], [(_, Some(_))])
+    });
+    assert!(app.markers()[0].1.unwrap() >= Duration::from_millis(300));
+}
+
+#[gpui_kit::test]
+fn a_tap_still_makes_a_marker_worth_comparing(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    app.hold("m");
+    // Let go before the engine has answered.
+    app.let_go("m");
+    app.wait("the marker to start", |app| app.markers().len() == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    app.wait("anything that would end it", |_| true);
+    assert_eq!(app.markers(), [(None, None)]);
+    app.pass_shortest();
+    app.wait("the marker to end", |app| app.markers()[0].1.is_some());
+}
+
+#[gpui_kit::test]
+fn a_marker_held_when_its_investigation_ends_does_not_touch_the_next(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    app.click("mark");
+    app.wait("the marker", |app| app.markers().len() == 1);
+    app.run(Command::EndInvestigation);
+    app.wait("the investigation to end", |app| {
+        !app.shows("end-investigation")
+    });
+    app.start_investigation();
+    app.click("mark");
+    app.wait("a second marker", |app| app.markers().len() == 1);
+    app.pass_shortest();
+    std::thread::sleep(Duration::from_millis(100));
+    app.wait("the first marker to be forgotten", |_| true);
+    assert_eq!(app.markers(), [(None, None)]);
+    app.click("mark");
+    app.wait("the second to end", |app| app.markers()[0].1.is_some());
+}
+
+#[gpui_kit::test]
+fn m_is_a_letter_while_typing_a_finding(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    app.click("said");
+    app.press("m");
+    app.type_text("y guess is kcan:0x316");
+    app.click("add-finding");
+    app.wait("the finding", |app| app.shows("open-2-0"));
+    let What::Finding { text, ids } = app.entry(2) else {
+        panic!("not a finding");
+    };
+    assert_eq!(text, "my guess is kcan:0x316");
+    assert_eq!(ids, [(Bus::Kcan, CanId::new(0x316))]);
+    assert!(app.markers().is_empty());
+    // And it leads to the traffic.
+    app.click("open-2-0");
+    app.wait("the detail", |app| app.shows("detail"));
+}
+
+#[gpui_kit::test]
+fn allowing_a_request_allows_only_its_frames(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    let (wanted, refused) = (button([0xFD, 0xFF]), button([0xFC, 0xFF]));
+    let first = app.ask("Can I press the button?", vec![wanted]);
+    let second = app.ask("And let go of it?", vec![refused]);
+    app.wait("both requests", |app| app.shows(part("yes", second)));
+    app.click(part("yes", first));
+    app.wait("the first answer", |app| !app.shows(part("yes", first)));
+    app.click(part("no", second));
+    app.wait("the second answer", |app| !app.shows("waiting"));
+    let investigation = app.investigation();
+    assert!(investigation.has_approved(&wanted));
+    assert!(!investigation.has_approved(&refused));
+
+    app.click(("take-back", 0_usize));
+    app.wait("it to be taken back", |app| {
+        app.investigation().approved.is_empty()
+    });
+}
+
+#[gpui_kit::test]
+fn a_reply_stays_with_its_request(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    let fogs = app.ask("Turn the fogs on", Vec::new());
+    app.click(part("reply", fogs));
+    app.type_text("They are broken");
+    // The agent asks for something else meanwhile, and the person looks elsewhere.
+    let brake = app.ask("Press the brake", Vec::new());
+    app.press("secondary-2");
+    app.click("waiting");
+    app.wait("both requests", |app| app.shows(part("yes", brake)));
+    app.click(part("no", fogs));
+    app.wait("the answer", |app| !app.shows(part("no", fogs)));
+    let What::Ask { answer, .. } = app.entry(fogs) else {
+        panic!("not a request");
+    };
+    let answer = answer.unwrap();
+    assert!(!answer.yes);
+    assert_eq!(answer.text, "They are broken");
+}
+
+#[gpui_kit::test]
+fn a_investigation_is_started_and_handed_to_an_agent(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.press("secondary-3");
+    app.click("investigation-title");
+    app.type_text("Fog lights");
+    app.click("start-investigation");
+    app.wait("the investigation", |app| app.shows("end-investigation"));
+    app.click("invite-agent");
+    let copied = app.cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(copied.contains("\"Fog lights\""));
+    assert!(copied.contains("docs/sniffing.md"));
+}

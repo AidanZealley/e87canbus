@@ -1,5 +1,0 @@
-include:
-  file: ../common/image.yaml
-
-layer:
-  coordinator: e87-coordinator

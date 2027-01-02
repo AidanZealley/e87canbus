@@ -1,0 +1,755 @@
+use std::hash::{BuildHasher, RandomState};
+use std::io::ErrorKind;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cancraft_core::can::{Access, Frame, TimedFrame};
+use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
+use cancraft_core::module::is_module_id;
+use cancraft_core::module::uds::ModuleAddress;
+use tokio::sync::{broadcast, mpsc, watch};
+use tokio::time::{MissedTickBehavior, interval};
+
+use crate::clock::now_us;
+use crate::investigation::{
+    Answer, Author, Investigation, InvestigationInfo, Lasted, What, folder_name,
+};
+use crate::link::{Link, LinkEvent};
+use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatus};
+use crate::playback::Playback;
+use crate::project::Project;
+use crate::recording::{self, Recording, SavedInvestigation};
+use crate::state::{Connection, HubInfo, Playing, State, Trace};
+use crate::{Command, CommandError, Done, Engine, Reply, Request};
+
+const TRACE_REFRESH: Duration = Duration::from_millis(33);
+
+pub fn start(project: Project, attended: bool) -> Engine {
+    let investigations = recording::list(&project.investigations()).unwrap_or_else(|error| {
+        eprintln!("could not list investigations: {error}");
+        Vec::new()
+    });
+    let (requests, inbox) = mpsc::channel(64);
+    let (state, state_view) = watch::channel(Arc::new(State {
+        client: client_name(),
+        messages: project.messages.clone(),
+        units: project.units.clone(),
+        actions: project.actions.clone(),
+        definitions: project.definitions.clone(),
+        attended,
+        investigations,
+        ..State::default()
+    }));
+    let (trace, trace_view) = watch::channel(Arc::default());
+    let (frames, _) = broadcast::channel(1024);
+    let engine = Engine {
+        speaker: Author::Person,
+        requests,
+        state: state_view,
+        trace: trace_view,
+        frames: Some(frames.downgrade()),
+    };
+    if let Err(error) = project.claim.serve(&engine) {
+        eprintln!("cancraft cannot join: {error}");
+    }
+    let definitions = project.definitions.clone().into();
+    let actor = Actor {
+        modules: Conversations::new(definitions, project.firmware(), state.subscribe()),
+        project,
+        recording: None,
+        link: None,
+        latest: Trace::default(),
+        trace_changed: false,
+        hub_repeats: Vec::new(),
+        playback: None,
+        state,
+        trace,
+        frames,
+    };
+    tokio::spawn(actor.run(inbox));
+    engine
+}
+
+/// Why the hub would refuse to send this, if it would.
+fn why_not(state: &State, frame: &Frame) -> Option<String> {
+    let (bus, id) = (frame.bus, frame.id);
+    let access = state.access(bus);
+    if state.may_send(bus, id) {
+        None
+    } else if access.permits(id) {
+        let bus = bus.label();
+        Some(format!("another computer on this hub has {bus}"))
+    } else {
+        let bus = bus.label();
+        Some(format!("{bus} is at {access:?}, which does not allow {id}"))
+    }
+}
+
+/// Whether a recording being played is already speaking for the car. Our modules' own ids are never
+/// played, so those can still be repeated.
+fn is_played_over(state: &State, frame: &Frame) -> bool {
+    state.playing.is_some() && !is_module_id(frame.id)
+}
+
+/// Different for every engine, so each can tell whether the hub means it or another laptop.
+fn client_name() -> String {
+    format!("cancraft {:04x}", RandomState::new().hash_one(()) as u16)
+}
+
+struct Actor {
+    project: Project,
+    /// The open investigation. [`State`] holds a copy of what it says.
+    recording: Option<Recording>,
+    link: Option<(Link, mpsc::Receiver<LinkEvent>)>,
+    modules: Conversations,
+    latest: Trace,
+    trace_changed: bool,
+    /// What the hub was last told to repeat. Empty for a new connection.
+    hub_repeats: Vec<RepeatingFrame>,
+    /// [`State`] says which investigation this is, and how far it has got.
+    playback: Option<Playback>,
+    state: watch::Sender<Arc<State>>,
+    trace: watch::Sender<Arc<Trace>>,
+    frames: broadcast::Sender<Arc<[TimedFrame]>>,
+}
+
+impl Actor {
+    async fn run(mut self, mut inbox: mpsc::Receiver<Request>) {
+        let mut refresh = interval(TRACE_REFRESH);
+        refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                request = inbox.recv() => {
+                    let Some(request) = request else { return };
+                    self.handle(request);
+                }
+                happened = self.modules.next() => self.module_did(happened),
+                Some(event) = next_event(&mut self.link) => self.heard(event),
+                position = progress(&mut self.playback) => self.played(position),
+                _ = refresh.tick() => self.refresh(),
+            }
+            self.update_repeats();
+            self.check_playback();
+        }
+    }
+
+    /// The one place where commands arrive, so nothing an agent asks for skips the check.
+    fn handle(&mut self, Request { command, by, reply }: Request) {
+        let allowed = match by {
+            Author::Agent => self.check_agent_may(&command),
+            Author::Person | Author::Engine => Ok(()),
+        };
+        let result = match (allowed, command) {
+            (Err(refused), _) => Err(refused),
+            (Ok(()), Command::Module { address, request }) => {
+                return self.ask_module(address, request, reply);
+            }
+            (Ok(()), command) => self.obey(command, by),
+        };
+        // The caller may have stopped waiting, which is fine.
+        let _ = reply.send(result);
+    }
+
+    fn obey(&mut self, command: Command, by: Author) -> Result<Done, CommandError> {
+        let at_us = now_us();
+        match command {
+            Command::Connect { address } => {
+                self.forget_hub("switching to another");
+                let client = self.state.borrow().client.clone();
+                self.link = Some(Link::open(address.clone(), client));
+                self.change(|state| {
+                    state.connection = Connection::Connecting {
+                        address,
+                        problem: None,
+                    };
+                });
+                Ok(Done::Done)
+            }
+            Command::Disconnect => {
+                self.link = None;
+                self.forget_hub("disconnected on request");
+                self.change(|state| state.connection = Connection::Disconnected);
+                Ok(Done::Done)
+            }
+            Command::SetAccess { bus, access } => self.ask(ToHub::SetAccess { bus, access }),
+            Command::Send { frames } => self.ask(ToHub::Send { frames }),
+            Command::SetRepeating { frames } => self.set_repeating(frames, by),
+            Command::Play { investigation } => self.play(investigation),
+            Command::StopPlaying => {
+                self.played(None);
+                Ok(Done::Done)
+            }
+            Command::SaveMessage { message } => {
+                self.edit_messages(|messages| messages.upsert(message))
+            }
+            Command::RemoveMessage { bus, id } => {
+                self.edit_messages(|messages| messages.remove(bus, id))
+            }
+            Command::UseUsb { on } => {
+                self.modules.use_usb(on);
+                self.change(|state| {
+                    state.usb = on;
+                    if !on {
+                        state.modules.retain(|address, _| is_can(address));
+                    }
+                });
+                Ok(Done::Done)
+            }
+            Command::StartInvestigation { title, goal } => {
+                self.start_investigation(title, goal, at_us)
+            }
+            Command::EndInvestigation => self.end_investigation(at_us),
+            Command::Mark {
+                label,
+                ask,
+                ongoing,
+            } => self.in_investigation(|investigation| {
+                if let Some(ask) = ask {
+                    investigation.check_ask(ask)?;
+                }
+                let lasted = if ongoing {
+                    Lasted::Ongoing
+                } else {
+                    Lasted::Moment
+                };
+                let marker = What::Marker { label, ask, lasted };
+                Ok(Done::Added(investigation.add(at_us, by, marker)))
+            }),
+            Command::EndMark { entry } => self.in_investigation(|investigation| {
+                investigation.end_marker(entry, at_us)?;
+                Ok(Done::Done)
+            }),
+            Command::Note { text } => self.add_entry(at_us, by, What::Note { text }),
+            Command::Finding { text, ids } => {
+                self.add_entry(at_us, by, What::Finding { text, ids })
+            }
+            Command::Ask { text, frames } => {
+                check_sendable(&frames)?;
+                if !self.state.borrow().attended {
+                    return Err(CommandError::NoOneThere);
+                }
+                let ask = What::Ask {
+                    text,
+                    frames,
+                    answer: None,
+                };
+                self.add_entry(at_us, by, ask)
+            }
+            Command::Answer { entry, yes, text } => self.in_investigation(|investigation| {
+                investigation.answer(entry, Answer { at_us, yes, text })?;
+                Ok(Done::Done)
+            }),
+            Command::Approve { frames } => {
+                check_sendable(&frames)?;
+                self.in_investigation(|investigation| {
+                    investigation.approve(frames);
+                    Ok(Done::Done)
+                })
+            }
+            Command::Highlight { ids } => {
+                self.change(|state| state.highlights = ids);
+                Ok(Done::Done)
+            }
+            Command::Module { .. } => unreachable!("answered by the module's own task"),
+        }
+    }
+
+    fn ask_module(&mut self, address: ModuleAddress, request: ModuleRequest, reply: Reply) {
+        if is_can(&address) && !self.state.borrow().reaches_modules() {
+            let _ = reply.send(Err(CommandError::NeedsAccess));
+            return;
+        }
+        self.modules.ask(address, request, reply);
+    }
+
+    fn module_did(&mut self, happened: Happened) {
+        match happened {
+            Happened::Said(address, event) => {
+                let mut finished = None;
+                self.change(|state| {
+                    if let Some(module) = state.modules.get_mut(&address) {
+                        finished = module.apply(event);
+                    }
+                });
+                if let Some((reply, result)) = finished {
+                    let _ = reply.send(result.map(|()| Done::Done));
+                }
+            }
+            Happened::Ports(now) => {
+                let added = self.modules.match_ports(&now);
+                self.change(|state| {
+                    state
+                        .modules
+                        .retain(|address, _| is_can(address) || now.contains(address));
+                });
+                for address in added {
+                    self.add_module(address);
+                }
+            }
+        }
+    }
+
+    fn add_module(&self, address: ModuleAddress) {
+        self.change(|state| {
+            let module = Module::new(ModuleStatus::Asking);
+            state.modules.insert(address, module);
+        });
+    }
+
+    /// An agent never raises access, and sends only what a person approved. The hub still checks
+    /// access when the frames reach it.
+    fn check_agent_may(&self, command: &Command) -> Result<(), CommandError> {
+        let refuse = |reason: String| Err(CommandError::NotAllowed(reason));
+        let state = self.state.borrow();
+        let approved = |frame: &Frame| {
+            let investigation = state.investigation.as_ref();
+            investigation.is_some_and(|investigation| investigation.has_approved(frame))
+        };
+        let frames: Vec<&Frame> = match command {
+            Command::SetAccess { access, .. } if *access > Access::Listen => {
+                return refuse("only a person can raise access, in the app".into());
+            }
+            Command::Answer { .. } | Command::Approve { .. } => {
+                return refuse("only a person can answer or approve, in the app".into());
+            }
+            Command::Play { .. } => {
+                return refuse("only a person can play a recording, in the app".into());
+            }
+            Command::UseUsb { .. } => {
+                return refuse("only a person can use USB boards, in the app".into());
+            }
+            Command::Send { frames } => frames.iter().collect(),
+            Command::SetRepeating { frames } => frames.iter().map(|it| &it.frame).collect(),
+            Command::Module { request, .. } if request.changes_the_module() => {
+                return refuse("only a person can change a module, in the app".into());
+            }
+            // Listed one by one so that a new command does not compile until someone decides.
+            Command::Connect { .. }
+            | Command::Disconnect
+            | Command::SetAccess { .. }
+            | Command::StopPlaying
+            | Command::SaveMessage { .. }
+            | Command::RemoveMessage { .. }
+            | Command::Module { .. }
+            | Command::StartInvestigation { .. }
+            | Command::EndInvestigation
+            | Command::Mark { .. }
+            | Command::EndMark { .. }
+            | Command::Note { .. }
+            | Command::Finding { .. }
+            | Command::Ask { .. }
+            | Command::Highlight { .. } => return Ok(()),
+        };
+        for frame in frames {
+            if !approved(frame) {
+                return refuse(format!(
+                    "{}:{}#{} has not been approved by the person",
+                    frame.bus, frame.id, frame.data
+                ));
+            }
+            if let Some(reason) = why_not(&state, frame) {
+                return refuse(reason);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_repeating(
+        &mut self,
+        frames: Vec<RepeatingFrame>,
+        by: Author,
+    ) -> Result<Done, CommandError> {
+        {
+            let state = self.state.borrow();
+            let Connection::Connected { hub, .. } = &state.connection else {
+                return Err(CommandError::NotConnected);
+            };
+            let refuse = |reason: String| Err(CommandError::Failed(reason));
+            if hub.role == HubRole::Car && !frames.is_empty() {
+                return refuse("a hub in the car never repeats frames".into());
+            }
+            if frames.iter().any(|it| it.every_ms < FASTEST_REPEAT_MS) {
+                return refuse(format!(
+                    "frames repeat every {FASTEST_REPEAT_MS} ms at most"
+                ));
+            }
+            if let Some(reason) = frames.iter().find_map(|it| why_not(&state, &it.frame)) {
+                return refuse(reason);
+            }
+            if frames.iter().any(|it| is_played_over(&state, &it.frame)) {
+                return refuse("a recording is being played as the car".into());
+            }
+            // Two of one message would tell a module two things at once.
+            let others = match by {
+                Author::Agent => state.repeating.clone(),
+                Author::Person | Author::Engine => {
+                    let open = state.investigation.iter();
+                    open.flat_map(Investigation::repeats).collect()
+                }
+            };
+            let id = |it: &RepeatingFrame| (it.frame.bus, it.frame.id);
+            let mut taken = frames.iter().map(id);
+            if let Some((_, id)) = taken.find(|mine| others.iter().any(|it| id(it) == *mine)) {
+                let who = match by {
+                    Author::Agent => "the person",
+                    Author::Person | Author::Engine => "an agent",
+                };
+                return refuse(format!("{who} is already repeating {id}"));
+            }
+        }
+        if by == Author::Agent {
+            return self.in_investigation(|investigation| {
+                investigation.repeat(&frames);
+                Ok(Done::Done)
+            });
+        }
+        self.change(|state| state.repeating = frames);
+        Ok(Done::Done)
+    }
+
+    /// Brings the hub's repeats into line with the state, which is the only record of what should
+    /// be repeating. Repeats end with access, as they do in the hub, and when a recording starts
+    /// speaking for the car. None resume by themselves afterwards.
+    fn update_repeats(&mut self) {
+        let state = self.state.borrow().clone();
+        let allowed = |it: &RepeatingFrame| {
+            state.may_send(it.frame.bus, it.frame.id) && !is_played_over(&state, &it.frame)
+        };
+        let wanted = state.repeats();
+        let (kept, ended): (Vec<_>, Vec<_>) = wanted.into_iter().partition(allowed);
+        if !ended.is_empty() {
+            self.change(|state| state.repeating.retain(allowed));
+            let still = self.in_investigation(|investigation| {
+                let agents: Vec<_> = investigation.repeats().filter(allowed).collect();
+                investigation.repeat(&agents);
+                Ok(())
+            });
+            if let Err(error @ CommandError::Failed(_)) = still {
+                eprintln!("could not save that a repeat ended: {error}");
+            }
+        }
+        if kept != self.hub_repeats {
+            let frames = kept.clone();
+            if self.ask(ToHub::SetRepeating { frames }).is_ok() {
+                self.hub_repeats = kept;
+            }
+        }
+    }
+
+    fn play(&mut self, investigation: String) -> Result<Done, CommandError> {
+        let failed = |reason: String| Err(CommandError::Failed(reason));
+        let state = self.state.borrow().clone();
+        let (Connection::Connected { hub, .. }, Some((link, _))) = (&state.connection, &self.link)
+        else {
+            return Err(CommandError::NotConnected);
+        };
+        if hub.role == HubRole::Car {
+            return failed("a hub in the car never plays recordings".into());
+        }
+        let buses = state.plays_on();
+        if buses.is_empty() {
+            return failed("allow sending the car's messages on a bus first".into());
+        }
+        let playback = SavedInvestigation::read(self.project.root(), &investigation)
+            .and_then(|recording| Playback::start(&recording, buses, link.requests()));
+        match playback {
+            Ok(playback) => self.playback = Some(playback),
+            Err(error) => return failed(error.to_string()),
+        }
+        self.change(|state| {
+            state.playing = Some(Playing {
+                investigation,
+                position_us: 0,
+            });
+        });
+        Ok(Done::Done)
+    }
+
+    /// `None` means that it is over.
+    fn played(&mut self, position: Option<u64>) {
+        if position.is_none() {
+            self.playback = None;
+        }
+        self.change(|state| match (position, &mut state.playing) {
+            (Some(position_us), Some(playing)) => playing.position_us = position_us,
+            _ => state.playing = None,
+        });
+    }
+
+    /// Playing ends with the access it started with, including when the hub goes away or another computer
+    /// takes the bus, so it never resumes by itself.
+    fn check_playback(&mut self) {
+        let state = self.state.borrow().clone();
+        if let Some(playback) = &self.playback
+            && !playback.buses.is_subset(&state.plays_on())
+        {
+            self.played(None);
+        }
+    }
+
+    fn start_investigation(
+        &mut self,
+        title: String,
+        goal: String,
+        at_us: u64,
+    ) -> Result<Done, CommandError> {
+        if let Some(open) = &self.recording {
+            let problem = format!("end {:?} first", open.investigation().info.title);
+            return Err(CommandError::Failed(problem));
+        }
+        let date = jiff::Zoned::now().date().to_string();
+        let first_choice = folder_name(&date, &title);
+        let mut info = InvestigationInfo {
+            name: first_choice.clone(),
+            title,
+            goal,
+            started_us: at_us,
+            ended_us: None,
+        };
+        let mut attempt = 1;
+        let recording = loop {
+            match Recording::start(&self.project.investigations(), info.clone()) {
+                Ok(recording) => break recording,
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    info.name = format!("{first_choice}-{attempt}");
+                }
+                Err(error) => return Err(CommandError::Failed(error.to_string())),
+            }
+        };
+        self.recording = Some(recording);
+        self.change(|state| state.investigations.insert(0, info));
+        let source = match &self.state.borrow().connection {
+            Connection::Connected { hub, .. } => hub.to_string(),
+            _ => "nothing yet: no hub is connected".into(),
+        };
+        self.note(format!("Recording from {source}"));
+        Ok(Done::Done)
+    }
+
+    fn end_investigation(&mut self, at_us: u64) -> Result<Done, CommandError> {
+        let ended = self.in_investigation(|investigation| {
+            investigation.end(at_us);
+            Ok(investigation.info.clone())
+        })?;
+        self.recording = None;
+        self.change(|state| {
+            state.investigation = None;
+            state.investigations[0] = ended;
+        });
+        Ok(Done::Done)
+    }
+
+    fn add_entry(&mut self, at_us: u64, by: Author, what: What) -> Result<Done, CommandError> {
+        self.in_investigation(|investigation| Ok(Done::Added(investigation.add(at_us, by, what))))
+    }
+
+    /// Changes the open investigation, or leaves it untouched when `edit` or saving fails.
+    fn in_investigation<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Investigation) -> Result<T, String>,
+    ) -> Result<T, CommandError> {
+        let recording = self
+            .recording
+            .as_mut()
+            .ok_or(CommandError::NoInvestigation)?;
+        let result = recording.edit(edit).map_err(CommandError::Failed)?;
+        self.publish_investigation();
+        Ok(result)
+    }
+
+    fn publish_investigation(&self) {
+        let investigation = self.recording.as_ref().map(|it| it.investigation().clone());
+        self.change(|state| state.investigation = investigation);
+    }
+
+    /// Notes something the engine noticed, when an investigation is open to note it in.
+    fn note(&mut self, text: String) {
+        match self.add_entry(now_us(), Author::Engine, What::Note { text }) {
+            Ok(_) | Err(CommandError::NoInvestigation) => {}
+            Err(error) => eprintln!("could not add a note: {error}"),
+        }
+    }
+
+    fn ask(&mut self, request: ToHub) -> Result<Done, CommandError> {
+        let connected = matches!(self.state.borrow().connection, Connection::Connected { .. });
+        let Some((link, _)) = self.link.as_ref().filter(|_| connected) else {
+            return Err(CommandError::NotConnected);
+        };
+        link.send(request).map_err(CommandError::Failed)?;
+        self.change(|state| state.refusal = None);
+        Ok(Done::Done)
+    }
+
+    /// Saves first, so what is shown is always what is on disk.
+    fn edit_messages(
+        &mut self,
+        edit: impl FnOnce(&mut cancraft_core::catalogue::Messages),
+    ) -> Result<Done, CommandError> {
+        let mut messages = self.state.borrow().messages.clone();
+        edit(&mut messages);
+        self.project
+            .save_messages(&messages)
+            .map_err(|error| CommandError::Failed(error.to_string()))?;
+        self.change(|state| state.messages = messages);
+        Ok(Done::Done)
+    }
+
+    fn heard(&mut self, event: LinkEvent) {
+        match event {
+            LinkEvent::Lost(problem) => {
+                self.forget_hub(&problem);
+                self.change(|state| {
+                    if let Connection::Connecting { address, .. }
+                    | Connection::Connected { address, .. } = &state.connection
+                    {
+                        state.connection = Connection::Connecting {
+                            address: address.clone(),
+                            problem: Some(problem),
+                        };
+                    }
+                });
+            }
+            LinkEvent::Heard(FromHub::Welcome {
+                version,
+                name,
+                role,
+                ..
+            }) => {
+                let hub = HubInfo {
+                    name,
+                    version,
+                    role,
+                };
+                self.note(format!("Recording from {hub}"));
+                self.change(|state| {
+                    if let Connection::Connecting { address, .. } = &state.connection {
+                        state.connection = Connection::Connected {
+                            address: address.clone(),
+                            hub,
+                            buses: Vec::new(),
+                        };
+                    }
+                });
+            }
+            LinkEvent::Heard(FromHub::Buses { buses }) => self.heard_status(buses),
+            LinkEvent::Heard(FromHub::Refused { reason }) => {
+                self.change(|state| state.refusal = Some(reason));
+            }
+            LinkEvent::Heard(FromHub::Frames { frames }) => self.record(frames),
+            LinkEvent::Heard(FromHub::Pong) => {}
+        }
+    }
+
+    /// Arrives about once a second, which is also how often the investigation's counts are shown.
+    fn heard_status(&mut self, latest: Vec<BusStatus>) {
+        let mut lost = Vec::new();
+        let mut changed = Vec::new();
+        self.change(|state| {
+            if let Connection::Connected { buses, .. } = &mut state.connection {
+                for (before, now) in buses.iter().zip(&latest) {
+                    let more = now.dropped.saturating_sub(before.dropped);
+                    if more > 0 {
+                        lost.push((now.bus, more));
+                    }
+                    if now.access != before.access {
+                        changed.push((now.bus, now.access));
+                    }
+                }
+                *buses = latest;
+            }
+        });
+        let frames = lost.iter().map(|(_, frames)| frames).sum();
+        let new_trouble = self.recording.as_mut().is_some_and(|it| it.lost(frames));
+        if new_trouble {
+            let buses: Vec<_> = lost.iter().map(|(bus, _)| bus.label()).collect();
+            self.note(format!("Started losing frames on {}", buses.join(" and ")));
+        }
+        for (bus, access) in changed {
+            // The hub restarts the bus to change it, and hears nothing meanwhile.
+            self.note(format!(
+                "{} changed to {access:?}. Frames may be missing for a moment",
+                bus.label()
+            ));
+        }
+        self.publish_investigation();
+    }
+
+    fn record(&mut self, frames: Vec<TimedFrame>) {
+        if let Some(recording) = &mut self.recording {
+            recording.record(&frames);
+        }
+        for frame in &frames {
+            self.latest.record(*frame);
+            if let Some((link, _)) = &self.link
+                && let Some(address) = self.modules.hear(frame, &link.requests())
+            {
+                self.add_module(address);
+            }
+        }
+        self.trace_changed = true;
+        // Nobody has to be listening.
+        let _ = self.frames.send(frames.into());
+    }
+
+    fn refresh(&mut self) {
+        if self.trace_changed {
+            self.trace.send_replace(Arc::new(self.latest.clone()));
+            self.trace_changed = false;
+        }
+    }
+
+    /// Live values from one hub must never be shown as another's.
+    fn forget_hub(&mut self, why: &str) {
+        let connected = matches!(self.state.borrow().connection, Connection::Connected { .. });
+        if connected {
+            self.note(format!(
+                "Lost the hub: {why}. Nothing is recorded until it returns"
+            ));
+        }
+        self.latest = Trace::default();
+        self.trace_changed = true;
+        self.modules.forget_hub();
+        self.hub_repeats.clear();
+        self.change(|state| {
+            state.modules.retain(|address, _| !is_can(address));
+            state.refusal = None;
+        });
+    }
+
+    fn change(&self, edit: impl FnOnce(&mut State)) {
+        self.state.send_modify(|state| edit(Arc::make_mut(state)));
+    }
+}
+
+fn is_can(address: &ModuleAddress) -> bool {
+    matches!(address, ModuleAddress::Can(_))
+}
+
+/// Refuses early what the hub would never send, so nobody is asked to approve it.
+fn check_sendable(frames: &[Frame]) -> Result<(), CommandError> {
+    match frames
+        .iter()
+        .find(|frame| !frame.bus.highest_access().permits(frame.id))
+    {
+        Some(frame) => Err(CommandError::Failed(format!(
+            "{} is read-only",
+            frame.bus.label()
+        ))),
+        None => Ok(()),
+    }
+}
+
+async fn progress(playback: &mut Option<Playback>) -> Option<u64> {
+    match playback {
+        Some(playback) => playback.progress().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_event(link: &mut Option<(Link, mpsc::Receiver<LinkEvent>)>) -> Option<LinkEvent> {
+    match link {
+        Some((_, events)) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}

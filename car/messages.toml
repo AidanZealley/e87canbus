@@ -1,0 +1,142 @@
+# Known CAN messages. The app rewrites this file, so put explanations in `notes`.
+
+[[message]]
+bus = "kcan"
+id = "0x0AA"
+name = "Engine speed"
+confidence = "reported"
+sender = "dme"
+evidence = ["https://github.com/nberlette/canbus/blob/main/dbc/bmw-e90.dbc"]
+
+[[message.signal]]
+name = "Engine speed"
+start = 32
+length = 16
+scale = 0.25
+unit = "rpm"
+
+[[message]]
+bus = "kcan"
+id = "0x130"
+name = "Ignition state"
+confidence = "reported"
+sender = "cas"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x19E"
+name = "DSC status"
+confidence = "reported"
+sender = "dsc"
+notes = "Repeats about every 200 ms on an E92 335i."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message.signal]]
+name = "Intervention"
+start = 0
+length = 8
+
+[[message.signal.values]]
+raw = 0
+name = "None"
+
+[[message.signal.values]]
+raw = 1
+name = "ABS"
+
+[[message.signal.values]]
+raw = 2
+name = "Traction control"
+
+[[message.signal.values]]
+raw = 4
+name = "Stability control"
+
+[[message.signal]]
+name = "Mode"
+start = 10
+length = 3
+
+[[message.signal.values]]
+raw = 0
+name = "On"
+
+[[message.signal.values]]
+raw = 1
+name = "Off"
+
+[[message.signal.values]]
+raw = 2
+name = "Fault"
+
+[[message.signal.values]]
+raw = 4
+name = "DTC"
+
+[[message]]
+bus = "kcan"
+id = "0x1A0"
+name = "Road speed"
+confidence = "reported"
+sender = "dsc"
+notes = "The low 12 bits are the real speed. The instrument cluster shows a little more."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message.signal]]
+name = "Road speed"
+start = 0
+length = 12
+scale = 0.1
+unit = "km/h"
+
+[[message]]
+bus = "kcan"
+id = "0x1D6"
+name = "Steering wheel buttons"
+confidence = "reported"
+sender = "szl"
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x1EE"
+name = "Indicator stalk"
+confidence = "reported"
+sender = "szl"
+notes = "Reports the stalk's position. BMW's manual says the lights follow direct wires from the stalk, so sending this probably does nothing."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x2B4"
+name = "Alarm light request"
+confidence = "reported"
+sender = "cas"
+notes = "First byte 2 flashes the xenons continuously and 0 stops. It may be ignored with the ignition on."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x316"
+name = "DTC button"
+confidence = "reported"
+sender = "jbe"
+notes = "FD FF about every 100 ms while held, FC FF when released. The DSC unit times the long press itself."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x398"
+name = "DSC mode request"
+confidence = "reported"
+notes = "CF E3 on, CF F3 DTC, CF E7 off. Recorded on K-CAN, but the E92 project sends it on PT-CAN. It needs an MK60E5 or DSC8 unit, and this car's unit has not been checked."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
+
+[[message]]
+bus = "kcan"
+id = "0x6F1"
+name = "Diagnostic request"
+confidence = "reported"
+notes = "Diagnostic tools use this id. Never send it while one is plugged in."
+evidence = ["https://github.com/superwofy/E9X-M-CAN-Integration-Module"]
