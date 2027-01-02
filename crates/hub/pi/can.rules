@@ -1,0 +1,5 @@
+# Linux numbers CAN interfaces unpredictably, so name them by how they are wired.
+# The queue has room for a burst of frames without keeping stale ones for long.
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi0.0", NAME="kcan", ATTR{tx_queue_len}="64"
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi1.1", NAME="ptcan", ATTR{tx_queue_len}="64"
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="can*", KERNELS=="spi1.2", NAME="fcan", ATTR{tx_queue_len}="64"
