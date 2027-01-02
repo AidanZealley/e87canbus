@@ -7,6 +7,7 @@ use cancraft_core::hub::{BusStatus, HubRole, RepeatingFrame};
 use cancraft_core::module::{Announcement, Definition};
 use serde::{Deserialize, Serialize, Serializer};
 
+use crate::countdown::Counting;
 use crate::investigation::{Investigation, InvestigationInfo};
 use crate::modules::Modules;
 
@@ -35,6 +36,8 @@ pub struct State {
     pub attended: bool,
     pub agent: Agent,
     pub investigation: Option<Investigation>,
+    /// A countdown for one of its unanswered requests. It is over as soon as that is not so.
+    pub counting: Option<Counting>,
     /// What the person is repeating. An agent's repeats are in the investigation's approvals.
     pub repeating: Vec<RepeatingFrame>,
     /// The saved investigation being sent to a bench.

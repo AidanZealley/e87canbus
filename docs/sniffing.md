@@ -48,13 +48,26 @@ back when you close that window.
 **New test** asks for quiet time, tries or a decoy without an agent, so you can do a whole search by
 yourself.
 
+### Being counted in
+
+Most requests come with a countdown. Nothing happens until you press **Start**. Then the app says
+**Get ready**, **Hold** and **Let go** in letters large enough to see from the driver's seat, with a
+sound each time to hold or let go, and marks every try for you. At the end it is done: there is
+nothing else to press.
+
+- **Stop** keeps none of it. The request waits, and you can start again.
+- **Do it again**, beside the name of a test, is for when it finished but went wrong, such as a missed
+  press. What was tried before stays in the activity but no longer counts.
+
+Only do this parked.
+
 On the right is everything between you and the agent. The dot is green while it is listening, which
 means it will notice what you do or write straight away. If it says no agent is there, copy the
 prompt again.
 
 ## For the person
 
-- **Mark as you press.** Hold the M key for as long as you hold the button, or click **Mark** at the
+- **Let the countdown mark it,** or mark as you press. For that, hold the M key for as long as you hold the button, or click **Mark** at the
   bottom when you start and again when you stop. Both work on every page. Being half a second early or
   late is fine.
 - **Three tries, a few seconds apart.** One try proves little, because something else always changes.
@@ -65,15 +78,20 @@ prompt again.
 
 Start with `cancraft status`. Then, for each question:
 
-1. **Get quiet time.** `cancraft ask "…" --expect quiet`, for 15 seconds with nothing touched. This
-   is how noise is recognised.
-2. **Ask for three tries** of one exact action with `--expect change`. Say how long to hold it.
+1. **Get quiet time.** `cancraft ask "Leave everything alone" --expect quiet --seconds 15`. This is how
+   noise is recognised.
+2. **Ask for three tries** of one exact action with `--expect change --times 3 --seconds 2`.
 3. **Try to prove it wrong.** With `--expect no-change`, ask for a similar action that should not
    change it, such as a neighbouring button.
 4. **Check the best candidate** with `cancraft history ID --entries REQUEST`. The data should change
    just after each press and again at each release.
 5. **Record it** with `cancraft finding`, and `cancraft highlight` it so the person can watch it
    live.
+
+With `--seconds` the app counts the person in and marks each try, so word the request as something to
+hold, such as "Press and hold the DTC button". They choose when to start, and it is answered by
+itself at the end. Leave `--seconds` out for anything that cannot be timed. They may also do one again
+because it went wrong: the first is then answered "no" and a new request takes its place.
 
 Each of those is a test. Every try at it rules out the ids that did something else, and the command
 prints how many are left and what they did. `cancraft narrow` prints it again. The person sees the

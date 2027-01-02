@@ -2,7 +2,8 @@
 //! handle.
 
 use cancraft_core::can::{Frame, Payload};
-use cancraft_engine::{Done, EntryNumber, Investigation, Lasted, What};
+use cancraft_engine::narrow::Expects;
+use cancraft_engine::{Countdown, Done, EntryNumber, Investigation, Lasted, What};
 use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, SharedString};
 
 use super::*;
@@ -25,6 +26,7 @@ impl App<'_> {
             frames,
             expects: None,
             why: String::new(),
+            countdown: None,
         };
         let done = self.runtime.block_on(agent.run(command)).unwrap();
         let Done::Added(number) = done else {
@@ -273,6 +275,45 @@ fn a_test_without_an_agent_shows_what_it_ruled_out(cx: &mut TestAppContext) {
     app.wait("that id", |app| app.shows("open-chosen"));
     app.click("open-chosen");
     app.wait("its traffic", |app| app.shows("detail"));
+}
+
+#[gpui_kit::test]
+fn a_countdown_marks_for_you_and_can_be_done_again(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.start_investigation();
+    let ask = Command::Ask {
+        text: "Hold the DTC button".into(),
+        frames: Vec::new(),
+        expects: Some(Expects::Change),
+        why: String::new(),
+        countdown: Some(Countdown {
+            times: 1,
+            hold_ms: 500,
+        }),
+    };
+    app.run(ask);
+    let request = app.investigation().unanswered().next().unwrap().number;
+    app.wait("the request", |app| app.shows(part("start", request)));
+    app.click(part("start", request));
+    app.wait("the countdown", |app| app.shows("countdown"));
+    assert!(!app.shows("search"));
+    assert!(!app.shows(part("start", request)));
+    app.click("stop-countdown");
+    app.wait("the search again", |app| app.shows("search"));
+    assert!(app.markers().is_empty());
+
+    app.click(part("start", request));
+    app.wait("the countdown", |app| app.shows("countdown"));
+    std::thread::sleep(Duration::from_millis(4600));
+    app.wait("its try", |app| app.shows(("step", 0_usize)));
+    let held = Duration::from_millis(500);
+    assert_eq!(app.markers(), [(Some(request), Some(held))]);
+    app.wait("a way to do it again", |app| app.shows("again"));
+    app.click("again");
+    app.wait("the same request again", |app| {
+        let waiting = app.investigation().unanswered().next().map(|it| it.number);
+        waiting.is_some_and(|number| number != request && app.shows(part("start", number)))
+    });
 }
 
 #[gpui_kit::test]

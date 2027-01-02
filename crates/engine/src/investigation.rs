@@ -5,6 +5,7 @@ use cancraft_core::hub::RepeatingFrame;
 use serde::{Deserialize, Serialize};
 
 use crate::compare::Try;
+use crate::countdown::{Countdown, Counting};
 use crate::narrow::{Expects, Step};
 
 /// The open investigation. Everything said in it is in `entries`, oldest first.
@@ -116,6 +117,9 @@ pub enum What {
         /// When present, the question is whether the agent may send these. Yes approves them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         frames: Vec<Frame>,
+        /// How the app can lead the person through it, instead of them marking it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        countdown: Option<Countdown>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answer: Option<Answer>,
     },
@@ -244,10 +248,95 @@ impl Investigation {
         steps
     }
 
-    /// Every time something was going on in the car.
+    /// Every time something was going on in the car. Quiet time is marked too, but is not that.
     pub fn marked(&self) -> Vec<Try> {
+        let steps = self.steps().into_iter();
+        let quiet = steps.filter(|step| step.expects == Expects::Quiet);
+        let quiet: Vec<EntryNumber> = quiet.filter_map(|step| step.marker).collect();
         let markers = self.entries.iter();
+        let markers = markers.filter(|entry| !quiet.contains(&entry.number));
         markers.filter_map(|entry| entry.when().ok()).collect()
+    }
+
+    /// What should come of something that was asked or marked, and why it was tried.
+    pub fn test_of(&self, number: EntryNumber) -> Option<(Expects, &str)> {
+        self.entries.iter().find_map(|entry| match &entry.what {
+            What::Test { expects, of, why } if of.contains(&number) => {
+                Some((*expects, why.as_str()))
+            }
+            _ => None,
+        })
+    }
+
+    /// The plan of a request that is waiting to be done.
+    pub fn countdown(&self, request: EntryNumber) -> Option<Countdown> {
+        match self.entry(request)?.what {
+            What::Ask {
+                countdown,
+                answer: None,
+                ..
+            } => countdown,
+            _ => None,
+        }
+    }
+
+    /// Marks every try of a countdown that ran to its end, and answers its request.
+    pub(crate) fn finish(&mut self, counting: Counting) -> Result<(), String> {
+        let Counting { ask, started_us } = counting;
+        let plan = self
+            .countdown(ask)
+            .ok_or_else(|| format!("request {ask} has no countdown to finish"))?;
+        for (index, Try { from_us, until_us }) in plan.tries(started_us).enumerate() {
+            let marker = What::Marker {
+                label: format!("Try {}", index + 1),
+                ask: Some(ask),
+                lasted: Lasted::Until(until_us),
+            };
+            self.add(from_us, Author::Person, marker);
+        }
+        let given = Answer {
+            at_us: started_us + plan.length_us(),
+            yes: true,
+            text: String::new(),
+        };
+        self.answer(ask, given)
+    }
+
+    /// Asks for the same again, with the same test, and takes back that it was done.
+    pub(crate) fn again(
+        &mut self,
+        number: EntryNumber,
+        at_us: u64,
+        by: Author,
+    ) -> Result<EntryNumber, String> {
+        let test = self.test_of(number);
+        let test = test.map(|(expects, why)| (expects, why.to_owned()));
+        let again = match self.what_mut(number) {
+            Some(What::Ask {
+                text,
+                frames,
+                countdown,
+                answer: Some(answer),
+            }) if frames.is_empty() => {
+                answer.at_us = at_us;
+                answer.yes = false;
+                if answer.text.is_empty() {
+                    answer.text = "It went wrong, so it is being done again".into();
+                }
+                What::Ask {
+                    text: text.clone(),
+                    frames: Vec::new(),
+                    countdown: *countdown,
+                    answer: None,
+                }
+            }
+            _ => return Err(format!("entry {number} is not something that was done")),
+        };
+        let again = self.add(at_us, by, again);
+        if let Some((expects, why)) = test {
+            self.test(at_us, by, expects, vec![again], why)?;
+        }
+        Ok(again)
     }
 
     pub(crate) fn test(

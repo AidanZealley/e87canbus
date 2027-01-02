@@ -272,9 +272,11 @@ async fn it_works_without_the_app() {
     let root = project_folder();
     let (car, received) = Car::start(Arc::default());
     let address = hub_with(car, received).await;
-    let mut serve = std::process::Command::new(env!("CARGO_BIN_EXE_cancraft"))
+    // Killed with this test, even one that fails.
+    let mut serve = tokio::process::Command::new(env!("CARGO_BIN_EXE_cancraft"))
         .current_dir(&root)
         .args(["serve", "--hub", &address])
+        .kill_on_drop(true)
         .spawn()
         .unwrap();
     while Engine::join(&root).await.unwrap().is_none() {
@@ -288,8 +290,7 @@ async fn it_works_without_the_app() {
         .await
         .unwrap();
     cancraft(&root, &["end"]).await.unwrap();
-    serve.kill().unwrap();
-    serve.wait().unwrap();
+    serve.kill().await.unwrap();
 
     let investigations = cancraft(&root, &["investigations"]).await.unwrap();
     assert!(investigations.contains("alone"), "{investigations}");

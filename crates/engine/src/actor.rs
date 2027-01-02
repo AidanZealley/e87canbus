@@ -12,8 +12,9 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::clock::now_us;
+use crate::countdown::Counting;
 use crate::investigation::{
-    Answer, Author, Investigation, InvestigationInfo, Lasted, What, folder_name,
+    Answer, Author, EntryNumber, Investigation, InvestigationInfo, Lasted, What, folder_name,
 };
 use crate::link::{Link, LinkEvent};
 use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatus};
@@ -123,6 +124,7 @@ impl Actor {
         let mut refresh = interval(TRACE_REFRESH);
         refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
+            let over = self.countdown_over();
             tokio::select! {
                 request = inbox.recv() => {
                     let Some(request) = request else { return };
@@ -131,6 +133,7 @@ impl Actor {
                 happened = self.modules.next() => self.module_did(happened),
                 Some(event) = next_event(&mut self.link) => self.heard(event),
                 position = progress(&mut self.playback) => self.played(position),
+                counted = counted(over) => self.finish_countdown(counted),
                 Ok(()) = self.agent.changed() => {
                     let agent = *self.agent.borrow_and_update();
                     self.change(|state| state.agent = agent);
@@ -139,6 +142,7 @@ impl Actor {
             }
             self.update_repeats();
             self.check_playback();
+            self.check_countdown();
         }
     }
 
@@ -212,18 +216,24 @@ impl Actor {
                 label,
                 ask,
                 ongoing,
-            } => self.in_investigation(|investigation| {
-                if let Some(ask) = ask {
-                    investigation.check_ask(ask)?;
+            } => {
+                if self.state.borrow().counting.is_some() {
+                    let reason = "the countdown marks this by itself";
+                    return Err(CommandError::Failed(reason.into()));
                 }
-                let lasted = if ongoing {
-                    Lasted::Ongoing
-                } else {
-                    Lasted::Moment
-                };
-                let marker = What::Marker { label, ask, lasted };
-                Ok(Done::Added(investigation.add(at_us, by, marker)))
-            }),
+                self.in_investigation(|investigation| {
+                    if let Some(ask) = ask {
+                        investigation.check_ask(ask)?;
+                    }
+                    let lasted = if ongoing {
+                        Lasted::Ongoing
+                    } else {
+                        Lasted::Moment
+                    };
+                    let marker = What::Marker { label, ask, lasted };
+                    Ok(Done::Added(investigation.add(at_us, by, marker)))
+                })
+            }
             Command::EndMark { entry } => self.in_investigation(|investigation| {
                 investigation.end_marker(entry, at_us)?;
                 Ok(Done::Done)
@@ -237,14 +247,23 @@ impl Actor {
                 frames,
                 expects,
                 why,
+                countdown,
             } => {
                 check_sendable(&frames)?;
+                if let Some(countdown) = countdown {
+                    countdown.check().map_err(CommandError::Failed)?;
+                    if !frames.is_empty() {
+                        let reason = "permission to send needs no countdown";
+                        return Err(CommandError::Failed(reason.into()));
+                    }
+                }
                 if !self.state.borrow().attended {
                     return Err(CommandError::NoOneThere);
                 }
                 let ask = What::Ask {
                     text,
                     frames,
+                    countdown,
                     answer: None,
                 };
                 self.in_investigation(|investigation| {
@@ -255,6 +274,14 @@ impl Actor {
                     Ok(Done::Added(of))
                 })
             }
+            Command::StartCountdown { entry } => self.start_countdown(entry, at_us),
+            Command::StopCountdown => {
+                self.change(|state| state.counting = None);
+                Ok(Done::Done)
+            }
+            Command::Again { entry } => self.in_investigation(|investigation| {
+                Ok(Done::Added(investigation.again(entry, at_us, by)?))
+            }),
             Command::Test { expects, of, why } => self.in_investigation(|investigation| {
                 let number = investigation.test(at_us, by, expects, of, why)?;
                 Ok(Done::Added(number))
@@ -336,6 +363,9 @@ impl Actor {
             Command::Answer { .. } | Command::Approve { .. } => {
                 return refuse("only a person can answer or approve, in the app".into());
             }
+            Command::StartCountdown { .. } | Command::Again { .. } => {
+                return refuse("only the person knows when they are ready, in the app".into());
+            }
             Command::Play { .. } => {
                 return refuse("only a person can play a recording, in the app".into());
             }
@@ -362,6 +392,7 @@ impl Actor {
             | Command::Note { .. }
             | Command::Finding { .. }
             | Command::Ask { .. }
+            | Command::StopCountdown
             | Command::Test { .. }
             | Command::Highlight { .. } => return Ok(()),
         };
@@ -509,6 +540,58 @@ impl Actor {
             && !playback.buses.is_subset(&state.plays_on())
         {
             self.played(None);
+        }
+    }
+
+    fn start_countdown(&mut self, ask: EntryNumber, at_us: u64) -> Result<Done, CommandError> {
+        {
+            let state = self.state.borrow();
+            let failed = |reason: String| Err(CommandError::Failed(reason));
+            let Some(investigation) = &state.investigation else {
+                return Err(CommandError::NoInvestigation);
+            };
+            if !matches!(state.connection, Connection::Connected { .. }) {
+                return Err(CommandError::NotConnected);
+            }
+            if state.counting.is_some() {
+                return failed("a countdown is already under way".into());
+            }
+            if investigation.is_marking() {
+                return failed("something is already being marked".into());
+            }
+            if investigation.countdown(ask).is_none() {
+                return failed(format!("request {ask} has no countdown to start"));
+            }
+        }
+        let started_us = at_us;
+        self.change(|state| state.counting = Some(Counting { ask, started_us }));
+        Ok(Done::Done)
+    }
+
+    /// The countdown under way, and when it is over.
+    fn countdown_over(&self) -> Option<(Counting, u64)> {
+        let state = self.state.borrow();
+        let counting = state.counting?;
+        let plan = state.investigation.as_ref()?.countdown(counting.ask)?;
+        Some((counting, counting.started_us + plan.length_us()))
+    }
+
+    fn finish_countdown(&mut self, counting: Counting) {
+        let saved = self.in_investigation(|investigation| investigation.finish(counting));
+        if let Err(error) = saved {
+            eprintln!("could not save what the countdown marked: {error}");
+        }
+        // Last, so whoever waits for it to be over finds what it marked.
+        self.change(|state| state.counting = None);
+    }
+
+    /// A countdown is over once its request has been answered, its investigation has ended or there
+    /// is nothing to hear.
+    fn check_countdown(&mut self) {
+        let connected = matches!(self.state.borrow().connection, Connection::Connected { .. });
+        let counting = self.state.borrow().counting.is_some();
+        if counting && (!connected || self.countdown_over().is_none()) {
+            self.change(|state| state.counting = None);
         }
     }
 
@@ -791,6 +874,17 @@ fn check_sendable(frames: &[Frame]) -> Result<(), CommandError> {
 async fn progress(playback: &mut Option<Playback>) -> Option<u64> {
     match playback {
         Some(playback) => playback.progress().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Waits for the end of the countdown under way, if there is one.
+async fn counted(over: Option<(Counting, u64)>) -> Counting {
+    match over {
+        Some((counting, at_us)) => {
+            tokio::time::sleep(Duration::from_micros(at_us.saturating_sub(now_us()))).await;
+            counting
+        }
         None => std::future::pending().await,
     }
 }

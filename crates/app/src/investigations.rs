@@ -2,6 +2,7 @@
 //!
 //! The engine owns all of it. This page holds only what has been typed and not yet sent.
 
+mod countdown;
 mod evidence;
 mod flow;
 mod hunt;
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cancraft_core::can::Frame;
-use cancraft_engine::{Command, EntryNumber, Investigation, InvestigationInfo, State};
+use cancraft_engine::{Command, Counting, EntryNumber, Investigation, InvestigationInfo, State};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -22,7 +23,7 @@ use gpui_kit::component::{Disableable as _, StyledExt as _, WindowExt as _, h_fl
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, rems,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point, px, rems,
 };
 
 use hunt::Arrived;
@@ -51,6 +52,9 @@ pub struct Investigations {
     steps_scrolled: ScrollHandle,
     /// The line under the pointer.
     pointed_at: Option<Key>,
+    /// The countdown that `sound` belongs to, or that another window sounds for.
+    counting: Option<Counting>,
+    sound: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -101,6 +105,7 @@ impl Investigations {
             cx.observe(&marking, |_, _, cx| cx.notify()),
             cx.observe_in(&live, window, |this, _, window, cx| {
                 this.match_replies(window, cx);
+                this.match_sound(window, cx);
                 cx.notify();
             }),
         ];
@@ -114,6 +119,8 @@ impl Investigations {
             hunt,
             steps_scrolled: ScrollHandle::new(),
             pointed_at: None,
+            counting: None,
+            sound: None,
             replies: BTreeMap::new(),
             _subscriptions,
         };
@@ -376,14 +383,14 @@ fn text(input: &Entity<InputState>, cx: &App) -> String {
 }
 
 impl Render for Investigations {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.live.read(cx).state().clone();
         div()
             .id("investigations")
             .test_support()
             .size_full()
             .child(match &state.investigation {
-                Some(investigation) => self.render_open(&state, investigation, cx),
+                Some(investigation) => self.render_open(&state, investigation, window, cx),
                 None => self.render_closed(&state, cx),
             })
     }

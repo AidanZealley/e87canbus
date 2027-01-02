@@ -235,8 +235,14 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
         What::Ask {
             text,
             frames,
+            countdown,
             answer,
         } => {
+            let countdown = countdown.map(|plan| {
+                let hold = seconds(u64::from(plan.hold_ms) * 1000);
+                format!(" ({} times {hold}, by countdown)", plan.times)
+            });
+            let countdown = countdown.unwrap_or_default();
             let frames: String = frames
                 .iter()
                 .map(|it| format!(" {}:{}#{}", it.bus, it.id, it.data))
@@ -248,7 +254,7 @@ pub fn entry_line(entry: &Entry, investigation: &Investigation) -> String {
                     format!("{yes} {}", answer.text)
                 }
             };
-            format!("asked: {text}{frames} -> {}", answer.trim_end())
+            format!("asked: {text}{countdown}{frames} -> {}", answer.trim_end())
         }
     };
     let at = when(entry.at_us, investigation);

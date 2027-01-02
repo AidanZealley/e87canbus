@@ -7,6 +7,7 @@
 mod actor;
 mod clock;
 pub mod compare;
+mod countdown;
 mod investigation;
 mod link;
 mod modules;
@@ -18,6 +19,7 @@ mod socket;
 mod state;
 
 pub use clock::now_us;
+pub use countdown::{Countdown, Counting, Cue, Doing};
 pub use investigation::{
     Answer, Approved, Author, Entry, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
 };
@@ -117,6 +119,21 @@ pub enum Command {
         expects: Option<Expects>,
         #[serde(default)]
         why: String,
+        /// Say when to start and stop, and mark every try.
+        #[serde(default)]
+        countdown: Option<Countdown>,
+    },
+    /// Begin a request's countdown. At its end every try is marked and the request is answered.
+    /// Only for people.
+    StartCountdown {
+        entry: EntryNumber,
+    },
+    /// Give up on the countdown, which leaves the request waiting as if it had never begun.
+    StopCountdown,
+    /// Ask for the same again, because it did not go as it should have. What was tried before no
+    /// longer counts. Only for people.
+    Again {
+        entry: EntryNumber,
     },
     /// Say what the right id should have done while these were tried, which rules out the rest.
     Test {

@@ -25,10 +25,10 @@ const GUIDE: &str = "\
 How to find what a button does:
   cancraft status                                 is the hub connected, is an investigation open?
   cancraft start \"DTC button\" --goal \"Find its message\"
-  cancraft ask \"Leave everything alone for 15 seconds, then press Done\" --expect quiet
-  cancraft ask \"Hold the DTC button for 2 s, three times. Mark each try, then press Done\" \\
-      --expect change --why \"Its message should change every time, and not by itself\"
-  cancraft ask \"Now hold the lock button, three times\" --expect no-change
+  cancraft ask \"Leave everything alone\" --expect quiet --seconds 15
+  cancraft ask \"Press and hold the DTC button\" --expect change --times 3 --seconds 2 \\
+      --why \"Its message should change every time, and not by itself\"
+  cancraft ask \"Press and hold the lock button\" --expect no-change --times 3 --seconds 2
   cancraft narrow                                 which ids are left after each of those?
   cancraft next                                   wait for whatever the person does next
   cancraft history kcan:0x316 --entries 5         check one candidate closely
@@ -43,6 +43,10 @@ Buses are kcan (body), ptcan (engine, DSC) and fcan (steering angle, yaw).
 Sending: ask first with `cancraft ask \"Why\" --send FRAME`. A yes approves exactly those frames until
 the investigation ends. Only the person can allow sending on a bus, in the app. `cancraft quiet`
 stops it at once.
+
+With --seconds, the app counts the person in, says when to start and stop, and marks each try, so word
+the request as something to hold or keep doing. Without it they mark each try themselves and press
+Done, which suits anything that cannot be timed. Never use either while the car is moving.
 
 Commands that wait give up after --timeout seconds and exit with an error. Waiting again is safe.
 docs/sniffing.md explains how to run a good investigation.";
@@ -93,6 +97,13 @@ pub enum Action {
         /// Why this helps, shown to the person beside it.
         #[arg(long, default_value = "", requires = "expect")]
         why: String,
+        /// Lead them through it: the app counts down, says when to start and stop, and marks each
+        /// try. They press Start when they are ready. This is how long one try lasts.
+        #[arg(long, conflicts_with = "send")]
+        seconds: Option<f64>,
+        /// How many tries the countdown has.
+        #[arg(long, default_value_t = 1, requires = "seconds")]
+        times: u32,
         /// Ask whether you may send this frame. Repeat it for several.
         #[arg(long, value_name = "FRAME", conflicts_with = "expect")]
         send: Vec<FrameArg>,
