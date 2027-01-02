@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use cancraft_core::module::uds::ModuleAddress;
 use cancraft_core::profile::{Placed, Profile};
-use cancraft_engine::{Command, State};
+use cancraft_engine::{CarKind, Command, State};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{
     Button, ButtonVariant, ButtonVariants as _, Toggle, ToggleGroup,
@@ -388,12 +388,19 @@ impl Render for ProfilesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.palette();
         let state = self.live.read(cx).state().clone();
-        let practice = state.is_practice().then(|| {
-            let text = "This is the practice car. What you make here is forgotten when you leave \
-                        it, and your own profiles come back.";
-            notice("practice-profiles", text.into(), palette)
-        });
-        let page = v_flex().size_full().children(practice);
+        let text = match state.car() {
+            CarKind::Real => None,
+            CarKind::Fake => Some(
+                "This is a fake car. Functions found in it are forgotten when you leave it, so no \
+                 profile can use them.",
+            ),
+            CarKind::Practice => Some(
+                "This is the practice car. What you make here is forgotten when you leave it, and \
+                 your own profiles come back.",
+            ),
+        };
+        let fake = text.map(|text| notice("fake-profiles", text.into(), palette));
+        let page = v_flex().size_full().children(fake);
         let Some(profile) = self.profile(&state) else {
             return page.child(self.render_none(cx));
         };

@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cancraft_core::action::WHILE_STABILITY_CONTROL_WORKS;
+use cancraft_core::action::{Sequence, WHILE_STABILITY_CONTROL_WORKS};
 use cancraft_core::can::{Access, Frame, TimedFrame};
 use cancraft_core::catalogue::{Actions, ActionsError, CarAction, Confidence, Messages};
 use cancraft_core::hub::{BusStatus, FASTEST_REPEAT_MS, FromHub, HubRole, RepeatingFrame, ToHub};
@@ -16,7 +16,8 @@ use tokio::time::{MissedTickBehavior, interval};
 use crate::clock::now_us;
 use crate::countdown::Counting;
 use crate::investigation::{
-    Answer, Author, EntryNumber, Investigation, InvestigationInfo, Lasted, What, folder_name,
+    Answer, Author, CarKind, EntryNumber, Investigation, InvestigationInfo, Lasted, What,
+    folder_name,
 };
 use crate::link::{Link, LinkEvent};
 use crate::modules::{Conversations, Happened, Module, ModuleRequest, ModuleStatus};
@@ -383,12 +384,28 @@ impl Actor {
             let _ = reply.send(Err(CommandError::NeedsAccess));
             return;
         }
-        if self.state.borrow().is_practice() && !is_can(&address) && sends_to_the_car(&request) {
-            let reason = "this was found in a practice car, and that pad is a real one";
+        if !is_can(&address) && self.was_found_in_a_fake(&request) {
+            let reason = "this was found in a fake car, and that pad is a real one";
             let _ = reply.send(Err(CommandError::NotAllowed(reason.into())));
             return;
         }
         self.modules.ask(address, request, reply);
+    }
+
+    /// Whether this would make a button do what is only thought to work because a fake car did it. What
+    /// is saved about the real one may still be put on a pad, except while practising, as the real
+    /// one's ids mean something else there.
+    fn was_found_in_a_fake(&self, request: &ModuleRequest) -> bool {
+        let sent = sent_to_the_car(request);
+        let saved = |sequence: &&Sequence| {
+            let mut actions = self.project.actions.actions.iter();
+            actions.any(|it| it.action.sequence == **sequence)
+        };
+        match self.state.borrow().car() {
+            CarKind::Real => false,
+            CarKind::Fake => !sent.iter().all(saved),
+            CarKind::Practice => !sent.is_empty(),
+        }
     }
 
     fn module_did(&mut self, happened: Happened) {
@@ -705,7 +722,7 @@ impl Actor {
             goal,
             started_us: at_us,
             ended_us: None,
-            practice: self.state.borrow().is_practice(),
+            car: self.state.borrow().car(),
         };
         let mut attempt = 1;
         let recording = loop {
@@ -820,19 +837,19 @@ impl Actor {
         self.change(|state| state.investigation = investigation);
     }
 
-    /// The open investigation is recording a practice car from now on.
-    fn now_practice(&mut self) {
-        if !self.is_recording() {
+    /// The open investigation is recording this kind of car from now on.
+    fn now_from(&mut self, car: CarKind) {
+        if car.is_real() || !self.is_recording() {
             return;
         }
         let marked = self.in_investigation(|investigation| {
-            investigation.info.practice = true;
+            investigation.info.car = investigation.info.car.max(car);
             Ok(investigation.info.clone())
         });
         match marked {
             Ok(info) => self.list(info),
             Err(CommandError::NoInvestigation) => {}
-            Err(error) => eprintln!("could not say that this is practice: {error}"),
+            Err(error) => eprintln!("could not say that this is a fake car: {error}"),
         }
     }
 
@@ -912,7 +929,7 @@ impl Actor {
         }
     }
 
-    /// Saves first, and apart from a practice car's, as for messages.
+    /// Saves first, and apart from a fake car's, as for messages.
     fn edit_actions(&mut self, edit: impl FnOnce(&mut Actions)) -> Result<Done, CommandError> {
         let mut actions = self.state.borrow().actions.clone();
         edit(&mut actions);
@@ -925,15 +942,15 @@ impl Actor {
         Ok(Done::Done)
     }
 
-    /// Whether what a person says now belongs in the files. What is found in a practice car must never
+    /// Whether what a person says now belongs in the files. What is found in a fake car must never
     /// end up among what is known about the real one, even when it is looked through later.
     fn is_about_the_car(&self) -> Result<bool, CommandError> {
-        if self.state.borrow().is_practice() {
+        if !self.state.borrow().car().is_real() {
             return Ok(false);
         }
         let open = self.recording.as_ref().map(Recording::investigation);
-        if open.is_some_and(|it| it.info.practice) {
-            let reason = "the open investigation is of a practice car, so close it first";
+        if open.is_some_and(|it| !it.info.car.is_real()) {
+            let reason = "the open investigation is of a fake car, so close it first";
             return Err(CommandError::Failed(reason.into()));
         }
         Ok(true)
@@ -947,7 +964,7 @@ impl Actor {
     ) -> Result<Done, CommandError> {
         let mut profiles = self.state.borrow().profiles.clone();
         edit(&mut profiles).map_err(|error| CommandError::Failed(error.to_string()))?;
-        if !self.state.borrow().is_practice() {
+        if self.state.borrow().car() != CarKind::Practice {
             self.project
                 .save_profiles(profiles.clone())
                 .map_err(|error| CommandError::Failed(error.to_string()))?;
@@ -958,18 +975,27 @@ impl Actor {
 
     fn check_action(&self, key: &str) -> Result<(), CommandError> {
         let state = self.state.borrow();
-        let known = state.button_actions().any(|it| it.key == key);
-        let missing = || CommandError::Failed(format!("there is no function {key:?}"));
-        known.then_some(()).ok_or_else(missing)
+        let refuse = |reason: String| Err(CommandError::Failed(reason));
+        if !state.button_actions().any(|it| it.key == key) {
+            return refuse(format!("there is no function {key:?}"));
+        }
+        let only_here =
+            || state.actions.get(key).is_some() && self.project.actions.get(key).is_none();
+        if state.car() == CarKind::Fake && only_here() {
+            return refuse(format!(
+                "{key:?} was found in a fake car, so no profile can use it"
+            ));
+        }
+        Ok(())
     }
 
-    /// A recording of a practice car says nothing about the real one, whichever is connected now.
+    /// A recording of a fake car says nothing about the real one, whichever is connected now.
     fn check_evidence(&self, evidence: &[String]) -> Result<(), CommandError> {
         let state = self.state.borrow();
-        let practice = |it: &&InvestigationInfo| it.practice && evidence.contains(&it.name);
-        match state.investigations.iter().find(practice) {
-            Some(it) if !state.is_practice() => Err(CommandError::Failed(format!(
-                "{:?} was a practice car, so it is no evidence about the real one",
+        let fake = |it: &&InvestigationInfo| !it.car.is_real() && evidence.contains(&it.name);
+        match state.investigations.iter().find(fake) {
+            Some(it) if state.car().is_real() => Err(CommandError::Failed(format!(
+                "{:?} was a fake car, so it is no evidence about the real one",
                 it.title
             ))),
             _ => Ok(()),
@@ -1003,12 +1029,9 @@ impl Actor {
                     role,
                 };
                 self.note(format!("Recording from {hub}"));
-                let practice = role == HubRole::Practice;
-                if practice {
-                    self.now_practice();
-                }
+                self.now_from(role.into());
                 self.change(|state| {
-                    if practice {
+                    if role == HubRole::Practice {
                         (state.messages, state.units) = Default::default();
                         (state.actions, state.profiles) = Default::default();
                     }
@@ -1115,20 +1138,19 @@ impl Actor {
     }
 }
 
-/// Whether this gives a button something to send that is not for one of our own modules.
-fn sends_to_the_car(request: &ModuleRequest) -> bool {
-    let button = |value: &Value| match value {
-        Value::Button(Some(button)) => {
-            let mut steps = button.sequence.steps.iter();
-            steps.any(|step| !is_module_id(step.id))
-        }
-        _ => false,
+/// What this gives buttons to send that is not for one of our own modules.
+fn sent_to_the_car(request: &ModuleRequest) -> Vec<&Sequence> {
+    let values: Vec<&Value> = match request {
+        ModuleRequest::Try { value, .. } => vec![value],
+        ModuleRequest::SaveTogether { values } => values.iter().map(|(_, value)| value).collect(),
+        _ => Vec::new(),
     };
-    match request {
-        ModuleRequest::Try { value, .. } => button(value),
-        ModuleRequest::SaveTogether { values } => values.iter().any(|(_, value)| button(value)),
-        _ => false,
-    }
+    let sequences = values.into_iter().filter_map(|value| match value {
+        Value::Button(Some(button)) => Some(&button.sequence),
+        _ => None,
+    });
+    let to_the_car = |it: &&Sequence| it.steps.iter().any(|step| !is_module_id(step.id));
+    sequences.filter(to_the_car).collect()
 }
 
 fn is_can(address: &ModuleAddress) -> bool {

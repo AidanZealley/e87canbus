@@ -75,9 +75,10 @@ pub enum HubRole {
     Car,
     /// On the bench, standing in for the car.
     Bench,
-    /// No CAN hardware at all: invented traffic for developing the app.
+    /// No CAN hardware at all: a fake car for developing the app. Nothing found in it is true of the
+    /// real one.
     Simulated,
-    /// A pretend car to learn on. Nothing found in it is true of the real one.
+    /// The same with its ids hidden, to learn on.
     Practice,
 }
 

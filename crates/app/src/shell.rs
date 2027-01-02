@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use cancraft_core::can::{Access, Bus};
 use cancraft_core::module::uds::ModuleAddress;
-use cancraft_engine::{Command, Connection};
+use cancraft_engine::{CarKind, Command, Connection};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -386,7 +386,7 @@ impl Shell {
     fn change_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = match &self.shared.live.read(cx).state().connection {
             Connection::Connecting { address, .. } | Connection::Connected { address, .. }
-                if !self.shared.live.read(cx).state().is_practice() =>
+                if self.shared.live.read(cx).state().car() != CarKind::Practice =>
             {
                 address.clone()
             }

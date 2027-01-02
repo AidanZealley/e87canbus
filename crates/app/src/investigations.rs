@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cancraft_core::can::Frame;
-use cancraft_engine::{Command, Counting, EntryNumber, Investigation, InvestigationInfo, State};
+use cancraft_engine::{
+    CarKind, Command, Counting, EntryNumber, Investigation, InvestigationInfo, State,
+};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -357,9 +359,12 @@ impl Investigations {
                     .child(about.text_color(palette.quiet)),
             )
             .children(
-                investigation
-                    .practice
-                    .then(|| div().text_color(palette.quiet).child("Practice car")),
+                match investigation.car {
+                    CarKind::Real => None,
+                    CarKind::Fake => Some("Fake car"),
+                    CarKind::Practice => Some("Practice car"),
+                }
+                .map(|car| div().text_color(palette.quiet).child(car)),
             )
             .child(
                 div()

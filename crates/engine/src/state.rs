@@ -9,7 +9,7 @@ use cancraft_core::profile::Profiles;
 use serde::{Deserialize, Serialize, Serializer};
 
 use crate::countdown::Counting;
-use crate::investigation::{Investigation, InvestigationInfo};
+use crate::investigation::{CarKind, Investigation, InvestigationInfo};
 use crate::modules::Modules;
 
 /// The default is an engine that knows nothing and is connected to nothing.
@@ -26,14 +26,15 @@ pub struct State {
     pub modules: Modules,
     /// Whether boards plugged in by USB are being looked for.
     pub usb: bool,
-    /// What is known about the real car, or about a practice car while one is connected. That starts
-    /// as nothing and is forgotten when it is left.
+    /// What is known about the real car. Anything added while the car is a fake one is forgotten when
+    /// it is left, and a practice car starts with nothing.
     pub messages: Messages,
     pub units: Units,
-    /// What a button can make the car do. A practice car has its own, like `messages`.
+    /// What a button can make the car do. The same goes for these as for `messages`.
     /// [`Self::button_actions`] adds what it can make our modules do.
     pub actions: Actions,
-    /// Layouts for button pads. A practice car has its own of these too.
+    /// Layouts for button pads. Only a practice car has its own of these. Any other fake car uses the
+    /// real one's, which name nothing that was found there.
     pub profiles: Profiles,
     pub definitions: Vec<Definition>,
     /// Whether someone at the app can see and answer requests.
@@ -193,6 +194,16 @@ impl Trace {
     }
 }
 
+impl From<HubRole> for CarKind {
+    fn from(role: HubRole) -> Self {
+        match role {
+            HubRole::Car | HubRole::Bench => Self::Real,
+            HubRole::Simulated => Self::Fake,
+            HubRole::Practice => Self::Practice,
+        }
+    }
+}
+
 impl State {
     /// Everything the hub should be repeating, whoever asked for it.
     pub(crate) fn repeats(&self) -> Vec<RepeatingFrame> {
@@ -200,9 +211,12 @@ impl State {
         self.repeating.iter().copied().chain(agents).collect()
     }
 
-    /// Whether this is a pretend car, which has messages of its own.
-    pub fn is_practice(&self) -> bool {
-        matches!(&self.connection, Connection::Connected { hub, .. } if hub.role == HubRole::Practice)
+    /// Where the traffic comes from.
+    pub fn car(&self) -> CarKind {
+        match &self.connection {
+            Connection::Connected { hub, .. } => hub.role.into(),
+            _ => CarKind::Real,
+        }
     }
 
     /// Whether traffic is being recorded, rather than an old investigation being open or none.

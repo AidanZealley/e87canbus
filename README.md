@@ -16,7 +16,7 @@ Start with [the architecture](docs/architecture.md). To set up a board, see
 ## Try it without a car
 
 Install [Rust](https://rustup.rs). On a Mac, also install Xcode. Then start the app and choose **Use
-the practice car**, a parked one with hidden controls to find:
+the practice car**, a parked fake one with hidden controls to find:
 
 ```sh
 cargo run -p cancraft-app

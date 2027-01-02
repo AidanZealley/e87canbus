@@ -21,8 +21,8 @@ use cancraft_core::hub::RepeatingFrame;
 use cancraft_engine::compare::{Try, compare};
 use cancraft_engine::narrow::{Narrowing, narrow};
 use cancraft_engine::{
-    Command, Countdown, Done, Engine, EntryNumber, Investigation, Project, SavedInvestigation,
-    What, now_us,
+    CarKind, Command, Countdown, Done, Engine, EntryNumber, Investigation, Project,
+    SavedInvestigation, What, now_us,
 };
 use clap::Parser;
 use wait::News;
@@ -456,15 +456,19 @@ async fn saved(root: &Path, name: Option<String>) -> anyhow::Result<SavedInvesti
 }
 
 /// What is known about the car that was recorded. It comes from the project's files, so it is right
-/// even when nothing is running. Only the running engine knows about a practice car.
+/// even when nothing is running. Only the running engine knows what was found in a fake car.
 async fn names(root: &Path, recording: &SavedInvestigation) -> anyhow::Result<Messages> {
-    if !recording.investigation.info.practice {
+    let car = recording.investigation.info.car;
+    if car.is_real() {
         return Ok(Project::known_messages(root)?);
     }
     let engine = Engine::join(root).await?;
     let state = engine.map(|engine| engine.state().borrow().clone());
-    let practising = state.filter(|state| state.is_practice());
-    Ok(practising.map_or_else(Messages::default, |state| state.messages.clone()))
+    match state.filter(|state| state.car() == car) {
+        Some(state) => Ok(state.messages.clone()),
+        None if car == CarKind::Practice => Ok(Messages::default()),
+        None => Ok(Project::known_messages(root)?),
+    }
 }
 
 async fn narrowed(recording: &SavedInvestigation) -> anyhow::Result<Narrowing> {

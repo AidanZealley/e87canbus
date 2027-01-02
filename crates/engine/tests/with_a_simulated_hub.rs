@@ -55,7 +55,7 @@ async fn live_traffic_and_modules_appear() {
     .unwrap();
     let every = trace.rows[&speed].every_ms.unwrap();
     assert!(
-        (10.0..40.0).contains(&every),
+        (80.0..120.0).contains(&every),
         "speed arrived every {every} ms"
     );
 }

@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use cancraft_core::can::{Access, Bus, Frame, TimedFrame};
+use cancraft_core::fake_car::{Answer, Control};
 use cancraft_core::hub::{HubRole, Link};
 use cancraft_engine::{Command, Done, Engine, Project, State, now_us};
 use cancraft_hub::buses::{Buses, Health, Received};
-use cancraft_hub::simulated::practice;
+use cancraft_hub::simulated::Simulated;
 use common::{connected_in, hub_as, hub_with, project_folder, until};
 use tokio::sync::mpsc;
 
@@ -277,14 +278,13 @@ async fn an_agent_and_a_person_find_a_button() {
 #[tokio::test]
 async fn a_button_hidden_in_a_practice_car_can_be_found() {
     let root = project_folder();
-    let (cockpit, buses, received) = practice::start(7);
+    let (cockpit, buses, received) = Simulated::practice(7);
     let person = connected_in(&root, &hub_as(HubRole::Practice, buses, received).await).await;
     cancraft(&root, &["start", "Lock"]).await.unwrap();
     let wait = |ms| tokio::time::sleep(Duration::from_millis(ms));
     wait(4000).await;
-    let (lock, hazards) = (0, 1);
-    let press = async |control: usize| {
-        let turn = |to| cockpit.positions.send_modify(|it| it[control] = to);
+    let press = async |control: Control, then_ms| {
+        let turn = |to| cockpit.controls.send_modify(|it| it.set(control, to));
         let mark = Command::Mark {
             label: String::new(),
             ask: None,
@@ -297,11 +297,16 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
         wait(600).await;
         turn(0.);
         person.run(Command::EndMark { entry }).await.unwrap();
-        wait(1400).await;
+        wait(then_ms).await;
         entry.to_string()
     };
-    let right = [press(lock).await, press(lock).await, press(lock).await];
-    let wrong = press(hazards).await;
+    let mut right = Vec::new();
+    // The key says nothing between presses, and has to have been silent for three seconds for the next
+    // to be news. An even beat would let counters that keep the same time look right.
+    for then_ms in [3600, 5600, 3600] {
+        right.push(press(Control::Lock, then_ms).await);
+    }
+    let wrong = press(Control::Hazards, 3600).await;
     let mut change = vec!["test", "change"];
     change.extend(right.iter().map(String::as_str));
     cancraft(&root, &change).await.unwrap();
@@ -312,7 +317,9 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
     assert!(again.unwrap_err().contains("already tested"));
 
     let found = cancraft(&root, &["narrow"]).await.unwrap();
-    for answer in cockpit.answers.iter().filter(|it| it.control == lock) {
+    // What follows from it changes only the first time, as the car is locked already.
+    let itself = |it: &&Answer| it.control == Control::Lock && it.itself;
+    for answer in cockpit.answers.iter().filter(itself) {
         let id = format!("{}:{}", answer.bus.interface(), answer.id);
         assert!(found.contains(&id), "{id} is not in {found}");
     }
@@ -320,18 +327,28 @@ async fn a_button_hidden_in_a_practice_car_can_be_found() {
     assert!(!found.contains("DTC"), "named after the real car: {found}");
 }
 
-/// Someone turns the steering wheel after a target, a little late and never quite right.
 #[tokio::test]
-async fn a_dial_hidden_in_a_practice_car_can_be_found() {
+async fn a_steering_wheel_hidden_in_a_practice_car_can_be_found() {
+    let found = follow(Control::Steering, &["Left", "Right", "--from-middle"]).await;
+    assert!(found.contains("signed = true"), "{found}");
+}
+
+#[tokio::test]
+async fn an_accelerator_hidden_in_a_practice_car_can_be_found() {
+    follow(Control::Accelerator, &["Released", "Pressed"]).await;
+}
+
+/// Someone moves it after a target, a little late and never quite right.
+async fn follow(control: Control, between: &[&'static str]) -> String {
     let root = project_folder();
-    let (cockpit, buses, received) = practice::start(7);
+    let (cockpit, buses, received) = Simulated::practice(7);
     let person = connected_in(&root, &hub_as(HubRole::Practice, buses, received).await).await;
-    cancraft(&root, &["start", "Steering"]).await.unwrap();
+    cancraft(&root, &["start", "Dial"]).await.unwrap();
     let asking = tokio::spawn({
         let root = root.clone();
-        let ask = ["ask", "Turn the wheel", "--expect", "follow", "--seconds"];
-        let led = ["10", "--between", "Left", "Right", "--from-middle"];
-        async move { cancraft(&root, &[ask.as_slice(), &led].concat()).await }
+        let ask = ["ask", "Move it", "--expect", "follow", "--seconds", "10"];
+        let ask = [ask.as_slice(), &["--between"], between].concat();
+        async move { cancraft(&root, &ask).await }
     });
     let asked = until(&person, |state| {
         let open = state.investigation.as_ref();
@@ -350,14 +367,13 @@ async fn a_dial_hidden_in_a_practice_car_can_be_found() {
     person.run(Command::StartCountdown { entry }).await.unwrap();
     let counting = until(&person, |state| state.counting.is_some()).await;
     let started_us = counting.counting.unwrap().started_us;
-    let steering = 4;
     let mut shake = 0_f64;
     while let Some(cue) = plan.cue(started_us, now_us()) {
         shake += 0.11;
         let place = plan.target(cue.into_us - 300_000).unwrap() + shake.sin() * 0.03;
         cockpit
-            .positions
-            .send_modify(|it| it[steering] = place.clamp(0., 1.) as f32);
+            .controls
+            .send_modify(|it| it.set(control, place.clamp(0., 1.) as f32));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let told = asking.await.unwrap().unwrap();
@@ -367,12 +383,18 @@ async fn a_dial_hidden_in_a_practice_car_can_be_found() {
     let itself = cockpit
         .answers
         .iter()
-        .find(|it| it.control == steering && it.itself)
+        .find(|it| it.control == control && it.itself)
         .unwrap();
     let id = format!("{}:{} ", itself.bus.interface(), itself.id);
     assert!(found.contains(&id), "{id} is not in {found}");
-    assert!(found.contains("signed = true"), "{found}");
-    assert!(found.matches("alike").count() < 6, "{found}");
+    // Others follow it too, such as the engine's speed. Few do so by chance.
+    let follows = |line: &&str| {
+        let mut answers = cockpit.answers.iter().filter(|it| it.control == control);
+        answers.any(|it| line.starts_with(&format!("{}:{} ", it.bus.interface(), it.id)))
+    };
+    let alike = found.lines().filter(|line| line.contains("alike"));
+    assert!(alike.filter(|line| !follows(line)).count() < 3, "{found}");
+    found
 }
 
 #[tokio::test]

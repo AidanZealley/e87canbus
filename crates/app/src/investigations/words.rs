@@ -3,7 +3,7 @@
 use cancraft_core::can::{Access, Bus, CanId, Frame};
 use cancraft_engine::narrow::{Expects, Narrowed, Narrowing, Out, Step, Why};
 use cancraft_engine::{
-    Agent, Author, Dial, Entry, InvestigationInfo, Lasted, Playing, State, What,
+    Agent, Author, CarKind, Dial, Entry, InvestigationInfo, Lasted, Playing, State, What,
 };
 
 use crate::known::{Key, known};
@@ -19,10 +19,12 @@ pub fn invitation(investigation: &InvestigationInfo) -> String {
         "" => "Ask me what I want to find out.".to_owned(),
         goal => format!("What I want to find out: {goal}"),
     };
-    let place = if investigation.practice {
-        "at a practice car, a pretend one in the app with hidden controls to find,"
-    } else {
-        "in the car with the app open,"
+    let place = match investigation.car {
+        CarKind::Real => "in the car with the app open,",
+        CarKind::Fake => "at a fake car, which sends what the real one is thought to,",
+        CarKind::Practice => {
+            "at a practice car, a pretend one in the app with hidden controls to find,"
+        }
     };
     format!(
         "I am {place} and the investigation \"{}\" is recording. Join \
@@ -519,7 +521,7 @@ mod tests {
             goal: String::new(),
             started_us: 1_000_000,
             ended_us: None,
-            practice: false,
+            car: CarKind::Real,
         };
         assert_eq!(clock(1_000_000, &investigation), "0:00.0");
         assert_eq!(clock(66_250_000, &investigation), "1:05.2");

@@ -305,6 +305,7 @@ fn seek_to(file: &mut (impl BufRead + Seek), from_us: u64) -> io::Result<()> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use crate::investigation::CarKind;
     use cancraft_core::can::{Bus, Frame, Payload};
 
     #[test]
@@ -318,7 +319,7 @@ mod tests {
             goal: String::new(),
             started_us: 1,
             ended_us: None,
-            practice: false,
+            car: CarKind::Real,
         };
         let mut recording = Recording::start(&investigations, info).unwrap();
         let frame = TimedFrame {
@@ -400,5 +401,21 @@ mod tests {
             let skipped = found.take_while(|at_us| *at_us < wanted).count();
             assert!(skipped < 3000, "read {skipped} lines too many");
         }
+    }
+
+    #[test]
+    fn what_was_recorded_is_known_however_it_was_written() {
+        let about = "name = \"lock\"\ntitle = \"Lock\"\nstarted_us = 1\n";
+        let car = |more: &str| {
+            let info: InvestigationInfo = toml::from_str(&format!("{about}{more}")).unwrap();
+            let again: InvestigationInfo =
+                toml::from_str(&toml::to_string(&info).unwrap()).unwrap();
+            assert_eq!(again, info);
+            info.car
+        };
+        assert_eq!(car(""), CarKind::Real);
+        // As it was before there were other fake cars.
+        assert_eq!(car("practice = true"), CarKind::Practice);
+        assert_eq!(car("car = \"fake\""), CarKind::Fake);
     }
 }
